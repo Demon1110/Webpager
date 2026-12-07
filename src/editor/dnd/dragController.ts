@@ -1,0 +1,141 @@
+/**
+ * 拖拽（§5.6 落点规则）：Pointer Events 自研，支持
+ * - 片段库 → 画布（按落点上下半区决定插入位置）
+ * - 片段实例 slot：组名匹配 allowedGroups、受 maxItems 限制
+ * - 画布内节点移动（Alt 拖动整块）
+ */
+import type { ElementNode, Node } from '../model/types';
+import { getFragment } from '../fragments/registry';
+
+export interface DropTarget {
+  /** 目标容器节点的 id 链 */
+  parentPath: string[];
+  index: number;
+  /** 片段 slot 名（落到片段实例内部时） */
+  slot?: string;
+}
+
+export interface DragPayload {
+  kind: 'fragment' | 'node';
+  fragmentId?: string;
+  nodeId?: string;
+}
+
+export interface DragControllerOptions {
+  canvas: HTMLElement;
+  /** 节点 id → 组名（片段取 group，其余为 "inline"） */
+  groupOf: (nodeId: string) => string;
+  pathOf: (nodeId: string) => string[] | null;
+  findNode: (nodeId: string) => Node | null;
+  onDrop: (payload: DragPayload, target: DropTarget) => void;
+  onDragStateChange?: (active: boolean) => void;
+}
+
+const INDICATOR_ID = '__wp_drop_indicator';
+
+export class DragController {
+  private payload: DragPayload | null = null;
+  private indicator: HTMLElement | null = null;
+  private dropTarget: DropTarget | null = null;
+
+  constructor(private readonly options: DragControllerOptions) {
+    this.onPointerMove = this.onPointerMove.bind(this);
+    this.onPointerUp = this.onPointerUp.bind(this);
+  }
+
+  start(event: PointerEvent, payload: DragPayload): void {
+    this.payload = payload;
+    this.options.onDragStateChange?.(true);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    this.onPointerMove(event);
+  }
+
+  private elementAt(x: number, y: number): HTMLElement | null {
+    const el = document.elementFromPoint(x, y);
+    return el instanceof HTMLElement ? el.closest<HTMLElement>('[data-wp-id]') : null;
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    if (!this.payload) return;
+    const hit = this.elementAt(event.clientX, event.clientY);
+    this.dropTarget = hit ? this.resolveTarget(hit, event.clientY) : null;
+    this.paintIndicator(hit);
+  }
+
+  /** 计算容器 + 插入下标；落到片段实例的 slot 时校验组名与容量 */
+  private resolveTarget(hit: HTMLElement, clientY: number): DropTarget | null {
+    const nodeId = hit.dataset.wpId!;
+    const node = this.options.findNode(nodeId);
+    if (!node || node.kind === 'text') return null;
+
+    // 片段实例：优先落到 slot
+    if (node.fragment) {
+      const fragment = getFragment(node.fragment.id);
+      const group = this.payload?.kind === 'fragment' && this.payload.fragmentId
+        ? getFragment(this.payload.fragmentId)?.group ?? 'inline'
+        : 'inline';
+      const slot = fragment?.slots.find((spec) => {
+        const allowed = spec.allowedGroups.length === 0 || spec.allowedGroups.includes(group);
+        const used = (node.slots?.[spec.name] ?? []).length;
+        return allowed && used < spec.maxItems;
+      });
+      const path = this.options.pathOf(nodeId);
+      if (slot && path) {
+        const used = (node.slots?.[slot.name] ?? []).length;
+        return { parentPath: path, index: used, slot: slot.name };
+      }
+      return null;
+    }
+
+    if (!node.children) return null;
+    const path = this.options.pathOf(nodeId);
+    if (!path) return null;
+
+    const rect = hit.getBoundingClientRect();
+    const insertAfter = clientY > rect.top + rect.height / 2;
+    const index = (node.children.findIndex((child) => child.kind === 'element') === -1 ? 0 : node.children.length) + (insertAfter ? 1 : 0);
+    return { parentPath: path, index: Math.min(index, node.children.length) };
+  }
+
+  private paintIndicator(hit: HTMLElement | null): void {
+    this.indicator?.remove();
+    if (!hit || !this.dropTarget) return;
+    const rect = hit.getBoundingClientRect();
+    const line = document.createElement('div');
+    line.id = INDICATOR_ID;
+    line.style.cssText = `position:fixed;left:${rect.left}px;width:${rect.width}px;height:2px;background:#0d9488;z-index:9999;pointer-events:none;border-radius:2px;`;
+    line.style.top = `${this.dropTarget.slot ? rect.top + 8 : rect.top + rect.height / 2}px`;
+    document.body.append(line);
+    this.indicator = line;
+  }
+
+  private onPointerUp(): void {
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    const payload = this.payload;
+    const target = this.dropTarget;
+    this.payload = null;
+    this.dropTarget = null;
+    this.indicator?.remove();
+    this.indicator = null;
+    this.options.onDragStateChange?.(false);
+    if (payload && target) this.options.onDrop(payload, target);
+  }
+
+  dispose(): void {
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    this.indicator?.remove();
+  }
+}
+
+/** 判断一个节点是否可以被放进某容器的 slot（导出给 UI 做候选提示） */
+export function canDropIntoSlot(container: ElementNode, slotName: string, group: string): boolean {
+  const fragment = container.fragment ? getFragment(container.fragment.id) : null;
+  const spec = fragment?.slots.find((item) => item.name === slotName);
+  if (!spec) return false;
+  const allowed = spec.allowedGroups.length === 0 || spec.allowedGroups.includes(group);
+  const used = (container.slots?.[slotName] ?? []).length;
+  return allowed && used < spec.maxItems;
+}

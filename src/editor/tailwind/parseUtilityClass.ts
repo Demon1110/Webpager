@@ -19,7 +19,7 @@ export interface UtilityToken {
   isColorGroup: boolean;
 }
 
-const INTENT_SORTED = [...INTENT_GROUPS].sort((a, b) => b.length - a.length);
+const INTENT_SORTED: string[] = [...INTENT_GROUPS].sort((a, b) => b.length - a.length);
 const COLOR_SET = new Set<string>(COLOR_GROUPS);
 
 const VARIANTS = new Set([

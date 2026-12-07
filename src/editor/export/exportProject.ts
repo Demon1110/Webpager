@@ -1,0 +1,132 @@
+/**
+ * 导出（§5.9 / §6.2）：内存文件表 → zip。
+ * 只有一种产物形态：独立静态站点。
+ */
+import type { AssetMeta, Project } from '../model/types';
+import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
+import { validate, hasBlocker, type ValidationRecord } from '../validate/validators';
+import { buildZip, type ZipEntry } from './zip';
+
+export interface Report {
+  projectUpdatedAt: string;
+  generatedAt: string;
+  runtimeMode: 'normal' | 'restricted';
+  validations: ValidationRecord[];
+  assets: { id: string; fileName: string; bytes: number; origin: AssetMeta['origin'] }[];
+  cssBytes: number;
+  jsBytes: number;
+  strippedScripts: number;
+  strippedTags: number;
+  strippedAttrs: number;
+  strippedStyles: number;
+  strippedComments: number;
+  convertedButtons: number;
+  skippedLazy: number;
+  previewSkipped: boolean;
+}
+
+export interface ExportOptions {
+  runtimeMode?: 'normal' | 'restricted';
+  /** 内部/测试用；正常导出恒产出 report.json */
+  includeReport?: false;
+  utilitiesCss?: string;
+  baseCss?: string;
+  fragmentsCss?: string;
+  motionJs?: string;
+  fragmentScripts?: Record<string, string>;
+  blobOfAsset?: (asset: AssetMeta) => Uint8Array | null;
+}
+
+export interface ExportResult {
+  name: string;
+  files: ZipEntry[];
+  report: Report;
+  blocked: boolean;
+}
+
+const encoder = new TextEncoder();
+const bytesOf = (text: string): Uint8Array => encoder.encode(text);
+
+export function exportProject(
+  project: Project,
+  knownFragmentIds: Set<string>,
+  options: ExportOptions = {}
+): ExportResult {
+  const runtimeMode = options.runtimeMode ?? 'normal';
+  const overrides = new Map<string, string[]>();
+  const files: ZipEntry[] = [];
+  const htmlByPage = new Map<string, string>();
+
+  for (const page of project.pages) {
+    const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides };
+    const html = renderDocument(page, ctx);
+    htmlByPage.set(page.id, html);
+    const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
+    files.push({ path, data: bytesOf(html) });
+  }
+
+  const siteCss = buildOverrideCss(overrides);
+  const utilitiesCss = runtimeMode === 'normal' ? (options.utilitiesCss ?? '') : '';
+  const cssFiles: ZipEntry[] = [
+    { path: 'css/base.css', data: bytesOf(options.baseCss ?? '') },
+    { path: 'css/fragments.css', data: bytesOf(options.fragmentsCss ?? '') }
+  ];
+  if (utilitiesCss) cssFiles.push({ path: 'css/utilities.css', data: bytesOf(utilitiesCss) });
+  cssFiles.push({ path: 'css/site.css', data: bytesOf(siteCss) });
+
+  const cssBytes = cssFiles.reduce((sum, file) => sum + file.data.length, 0);
+  files.push(...cssFiles);
+
+  const motionJs = options.motionJs ?? '';
+  const fragmentScripts = options.fragmentScripts ?? {};
+  const jsFiles: ZipEntry[] = [];
+  if (motionJs) jsFiles.push({ path: 'js/motion.js', data: bytesOf(motionJs) });
+  for (const [fragmentId, code] of Object.entries(fragmentScripts)) {
+    jsFiles.push({ path: `js/${fragmentId}.js`, data: bytesOf(code) });
+  }
+  const jsBytes = jsFiles.reduce((sum, file) => sum + file.data.length, 0);
+  files.push(...jsFiles);
+
+  let assetBytes = 0;
+  const assetReport: Report['assets'] = [];
+  for (const asset of Object.values(project.assets)) {
+    const data = options.blobOfAsset?.(asset) ?? null;
+    if (data) {
+      files.push({ path: `assets/${asset.fileName}`, data });
+      assetBytes += data.length;
+    }
+    assetReport.push({ id: asset.id, fileName: asset.fileName, bytes: asset.bytes, origin: asset.origin });
+  }
+
+  const validations = validate({ project, htmlByPage, cssBytes, knownFragmentIds });
+  const blocked = hasBlocker(validations);
+
+  const report: Report = {
+    projectUpdatedAt: project.updatedAt,
+    generatedAt: new Date().toISOString(),
+    runtimeMode,
+    validations,
+    assets: assetReport,
+    cssBytes,
+    jsBytes,
+    strippedScripts: 0,
+    strippedTags: 0,
+    strippedAttrs: 0,
+    strippedStyles: 0,
+    strippedComments: 0,
+    convertedButtons: 0,
+    skippedLazy: 0,
+    previewSkipped: true
+  };
+
+  if (options.includeReport !== false) {
+    files.push({ path: 'report.json', data: bytesOf(JSON.stringify(report, null, 2)) });
+  }
+
+  void assetBytes;
+  return { name: 'site.zip', files, report, blocked };
+}
+
+export function zipExport(exported: ExportResult): Uint8Array {
+  return buildZip(exported.files);
+}
