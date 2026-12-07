@@ -1,0 +1,44 @@
+# Step 9 评审报告：readiness / style（§5.1–§5.4、§6.1–§6.6、§10、§11、§9）
+
+## 元信息
+
+| 项 | 值 |
+| --- | --- |
+| 评审者 | egm-readiness、egm-style |
+| 步骤 | 9 |
+| 范围 | D1 字段与错误码（§5.1–§5.4、§6.1）；D2 导出静态化与失败路径（§6.2–§6.6）；D3 测试用例与风险对应（§10、§11）；D4 版本、回滚与兼容（§9） |
+| 对象类型 | technical |
+| 只读 | 是 |
+| 隔离模式 | fresh-subagent-query-leak |
+| 状态 | complete |
+
+只读依据：`design_draft.md`、`concepts_brief.md`（review_packet.md 第 3 节白名单）。仓库为空仓，代码核对关闭，未把清单外缺失引用（classGroups.ts、fragment.json、report.json 等）计为缺陷。
+
+## Findings
+
+| Finding | 严重度 | 位置 | 问题 | 依据 | 建议 |
+| --- | --- | --- | --- | --- | --- |
+| F9-01 | Major | [readiness] design_draft.md §6.1 错误码表 vs §5.9 `report.json.validations[]` | `validations[]` 只在 §5.9 列出字段名，未定义单条记录的 schema（code / level / message / location / assetId / nodeId 中的哪些必填、类型、取值范围）。未参加讨论的工程师无法确定校验结果落库时该写哪些字段、错误码表中“定位”列对应的字段名。 | §5.9：`report.json` 字段含 `validations[]`；§6.1 表“定位”列分别为“资产 id + 所在节点”“重复值列表”“两个 page id”“节点 id / 导航项 id”等，但 `validations[]` 元素结构未给出；§7 仅说“错误面板：渲染异常…五类均在界面可见”。 | 增加 `ValidationRecord` 接口：`{ code: E-*/F-*/W-*/Info, level: Blocker/Warning/Info, nodeId?, assetId?, pageId?, message, detail? }`，并逐条对齐 §6.1 表中“定位”列所落字段。 |
+| F9-02 | Major | [readiness] design_draft.md §5.2 `NodeBase` / `ElementNode` 接口 vs §5.2 末段、§5.11 第 5 条 | 三处状态/属性未在接口中声明：(a) `hidden?: Breakpoint[]` 只在 §5.2 末段散文里出现，`NodeBase` 接口字段列表中没有它；(b) `parseError` 状态在 §5.11 第 5 条与 §6.1 `E-PARSE` 中使用，但 `ElementNode` 未声明承载该状态的字段（如 `parseStatus?: "ok" | "parseError"`）；(c) §5.1 注释引用 `W-IMG-NOSIZE`，`AssetMeta` 已有 `width/height`，但节点/资产上没有对应的尺寸未知标识字段。 | §5.2 `NodeBase`：`{ id, style, anim }`；末段“`hidden` 用断点数组表达：`NodeBase.hidden?: Breakpoint[]`”；§5.11 第 5 条“节点进入 `parseError` 状态：保留 rawHtml…”；§6.1 `E-PARSE`：存在 `parseError` 状态的节点。 | 在 `NodeBase` 中补 `hidden?: Breakpoint[]`；在 `ElementNode` 中补 `parseStatus?: "ok" | "parseError"` 或等价字段，并在接口注释中说明 `rawHtml` 保留条件。 |
+| F9-03 | Major | [readiness] design_draft.md §5.9 `report.json.geometryFingerprint[]` | `geometryFingerprint[]` 的元素结构未定义：是否记录节点 id、视口档位（375/768/1280）、canvas rect、export rect、偏差 px、是否通过阈值。§6.2 第 7 条与 §10“几何一致性”行都依赖该数组，但字段粒度不明，无法实现比对与报告展示。 | §5.9 字段列表：`geometryFingerprint[]`；§6.2 第 7 条“对每个已解析节点在 375/768/1280 三档视口取 `getBoundingClientRect()`，写入 `report.json` 的 `geometryFingerprint`”；§10：“`report.json` 的 `geometryFingerprint`；断言最大偏差 ≤1px”。 | 定义 `FingerprintEntry`：`{ nodeId, viewport: 375|768|1280, canvasRect: {x,y,w,h}, exportRect: {...}, deltaPx: number, pass: boolean }`；明确惰性节点是否纳入（§6.6 一致性检测以 1 个占位元素计 1，指纹口径需对齐）。 |
+| F9-04 | Major | [readiness] design_draft.md §6.2 第 7 条 阈值口径 vs §10 几何一致性断言 | 阈值规则与验收断言之间存在未闭合的口径：§6.2 写“≤1px 通过；1–4px 记差异并列出前 10 个节点；>4px 阻断导出”，但 §10 用例只断言“最大偏差 ≤1px”，未说明 1–4px 区间在测试脚本里算通过、记 warning 还是不阻断；也未定义“列出前 10 个节点”写入 report 的字段。 | §6.2 第 7 条；§10“几何一致性”行；§13 成功判据 4“几何指纹最大偏差 ≤1px”。 | 明确三档验收：≤1px pass；1–4px warning 且导出可继续，`geometryFingerprint` 中带 `deltaPx` 与 `topDiff[]`；>4px 阻断并回写错误码（建议在 §6.1 表中新增对应码或复用 E-RENDER/新增 E-GEOMETRY）。§10 用例按三档各补一条断言。 |
+| F9-05 | Major | [readiness] design_draft.md §3 规模约束 vs §6.1 校验码 | 三项规模约束只有两项有错误码兜底：单页 ≤1000 节点、工程 ≤5MB、素材总量 ≤200MB。§6.1 `E-IMG-TOOBIG` 覆盖“单文件 >20MB 或素材总量 >200MB”，但“工程文件 >5MB”与“单页 >1000 节点”在表中没有对应触发条件或错误码；导入/存档/导出哪个阶段拦截也未写明。 | §3：“单页 ≤1000 节点；工程 ≤5MB；素材总量 ≤200MB（A5）”；§6.1 表 `E-IMG-TOOBIG`：“单文件 >20MB 或素材总量 >200MB”；§9.1 只做结构校验，未谈容量。 | 在 §6.1 补 `E-PROJECT-SIZE`（>5MB）与 `E-NODE-LIMIT`（单页 >1000）或明确“v1 不拦截、仅在面板提示”；写明拦截阶段（导入/存档/导出）。 |
+| F9-06 | Major | [readiness] design_draft.md §6.5、§6.6  prose 中出现的运行时标识未登记进 §6.1 错误码表 | `SCRIPT-FAIL`（交互片段脚本失败）与 `RENDER-DRIFT`（树/DOM 节点数不一致）在 §6.5、§6.6 中作为日志/面板标识使用，但 §6.1 表未登记其级别（Blocker/Warning/Info）、定位字段与是否阻断导出；错误面板（§7）按类别展示，这两个标识归属哪一类也未说明。 | §6.5：“控制台与日志面板记 `SCRIPT-FAIL`”；§6.6：“不一致触发整页重渲染并记 `RENDER-DRIFT`”；§6.1 表只列 E-/F-/W- 前缀码；§7“错误面板：渲染异常、粘贴净化结果、片段加载失败、存储失败、运行时降级五类”。 | 在 §6.1 表补这两条（或明确它们仅为日志 event、不进校验器），注明级别、是否阻断导出、所属面板分类。 |
+| F9-07 | Minor | [readiness] design_draft.md §5.1 `AssetMeta` | `mime`、`width`、`height`、`bytes` 的取值约束未给：`mime` 是否枚举 `image/png|jpeg|webp|gif`；`width/height=0` 与 `origin`/`altStatus` 的联动条件；`bytes` 是否允许 0（inline data URI 落盘前）。工程师实现导入分支时无法确定校验边界。 | §5.1 `AssetMeta`：`{ id, fileName, mime, width, height, bytes, origin, sourceUrl?, alt, altStatus }`；§6.4：“原图小于 800px 时按原尺寸输出，不升档”“量取失败记 0 并给 W-IMG-NOSIZE”。 | 补 `mime` 允许枚举、`width/height=0` 的前置条件（仅 `origin="url"` 量取失败时）、`bytes` 计算时点（落盘后写入）。 |
+| F9-08 | Minor | [readiness] design_draft.md §5.7 manifest `params[].type=link` | 参数类型枚举含 `link`，但 §5.7 表未说明 `link` 类型参数的字段结构（是否要求 `href`、`label`、target），§5.3 第 3 条只对 `richText` 走 `sanitizeRichText()`，`link` 参数在模板插值时是否再过 scheme 白名单未写明。 | §5.7 表：`params[].type` enum `text/richText/image/link/number/boolean`；§5.3 第 3 条：“`fragment.props` 中 `type:"richText"` 的参数经 `sanitizeRichText()`”；§5.5 URL scheme 白名单针对粘贴 HTML。 | 定义 `link` 参数结构 `{ href, label?, target? }`，并在 §5.3 明确其 `href` 复用 §5.5 scheme 校验。 |
+| F9-09 | Minor | [readiness] design_draft.md §6.3 受限模式导出 | 受限模式允许导出并弹一次性确认，但未说明：确认弹窗取消后是否留在编辑器；受限模式下导出的 `utilities.css` 是否为空文件仍写入包内；`E-SNAPSHOT` 与受限模式的边界（探针 2s 超时 = 受限，快照 cssRules 为空 = E-SNAPSHOT，两者触发条件与产物差异需对齐）。 | §6.3 表：“允许，但 CSS 只含覆盖类与片段样式，`report.json` 记 `runtimeMode:"restricted"`，导出前给一次性确认弹窗”；§6.2 末段：“轮询 `cssRules.length > 0`，上限 2s；超时按 E-SNAPSHOT 处理”。 | 补：弹窗取消行为；受限模式 `utilities.css` 是否产出空文件；探针失败与快照失败分别走哪条分支、`runtimeMode` 取值与是否阻断。 |
+| F9-10 | Minor | [readiness] design_draft.md §6.4 外链图片导出兜底 | `fetch` 转 blob 失败时“保留外链并写 `referrerpolicy="no-referrer"`，给 W-EXT-SRC”，但未规定：失败是否重试；整页外链图片超过多少比例时是否阻断导出；外链图片在 standalone / embed 两种模式下标签属性是否一致；`origin="url"` 资产在导出 HTML 上是否同时写 `alt` 兜底文案。 | §6.4 表“外链 URL”行；§6.1 `W-EXT-SRC`：“外链图片未能本地化”；§8“导出页外链自动补 `rel="noopener noreferrer"`”。 | 补重试次数/超时阈值、外链占比是否设阻断线、`referrerpolicy` 与 `rel` 在 a/img 上的分别适用规则。 |
+| F9-11 | Minor | [readiness] design_draft.md §10 vs §11 风险对应 | 三条风险在 §10 表中无对应用例：U4（第三方图片 CORS 无法本地化）只在风险表写 W-EXT-SRC，无打桩 fetch 失败用例；U7（Safari 17 `text/html` 结构差异）写“集成测试覆盖”，但 §10 行内无 Safari 降级纯文本的断言；U6（存量页面无法拆解）是第 2 周人工试验，无验收记录口径。 | §11 U4/U6/U7；§10 表列：XSS、往返丢真、拖拽、文本编辑、导出 CSS、几何一致性、性能、运行时失效、存储失败、两套 base.css、动效降级、无障碍与链接。 | 为 U4 补“打桩 fetch reject → 断言 W-EXT-SRC 保留外链”用例；为 U7 补 Safari 粘贴降级纯文本的断言步骤；为 U6 补“拆解试验结论写回简报”的记录位置与通过标准。 |
+| F9-12 | Minor | [readiness] design_draft.md §10 表内未覆盖的编辑器行为 | §5.12 定义的撤销栈 100 条、600ms 文本合并窗口、存档恢复清空撤销栈、§6.6 30s 重试 IDB 写入，在 §10 只有“存储失败”一条打桩用例；撤销上限、合并窗口关闭条件、存档恢复清栈均无对应断言。 | §5.12：“栈上限 100 条；文本输入的 mergeKey 在 600ms 窗口内合并…恢复存档会清空撤销栈”；§6.6：“每 30s 重试一次写入”；§10“存储失败”行：“断言红条出现、可导出 JSON、30s 后重试被调用”。 | §10 补两条：撤销栈满 100 条后最早命令出栈；连续文本输入 600ms 内合并为一条 Command，切页/失焦后关闭合并窗口。 |
+| F9-13 | Major | [readiness] design_draft.md §9.1 工程版本 vs §5.12 工程 JSON 交换 | 工程 JSON 的导入/导出结构未在契约中落地：§9.1 只说“字段缺失按 1 处理；版本号大于当前工具支持值则拒绝打开并提供原始 JSON 下载；结构校验失败同样拒绝并保留原文件”，但未定义导出 JSON 与内部 `Project` 模型是否同一结构、导入时是否重新生成 NodeId/AssetId、`<5MB` 校验在导入哪一步执行。非实现者无法照此写导入校验器。 | §9.1；§5.12“自动存档：IndexedDB 单份覆盖写…用户自行导出的工程 JSON”；§2.1“工程 JSON 导入”入口；§3 工程 ≤5MB。 | 定义工程 JSON 文件 schema（是否等于 `Project` 序列化）、导入步骤：读 JSON → schemaVersion 判定 → 容量校验 → 结构校验 → id 是否重生成 → 失败回写原文件路径。 |
+| F9-14 | Minor | [readiness] design_draft.md §9.2 片段版本兼容 | “minor/patch 差异视为兼容”但未规定：同仓加载时 minor/patch 不一致是否在面板提示；跨工程复用片段（§12 决策记录“跨工程复用片段时需同步升级”）时注册表版本与工程内记录 minor 不一致如何对齐；`FragmentRef.version` 字段在升级片段后是否自动回写工程节点。 | §9.2；§5.7 manifest `version`；§12“片段版本只比 major，不做兜底…跨工程复用片段时需同步升级”。 | 补：minor/patch 差异的提示策略；升级片段后 `props/slots` 是否迁移；工程内 `fragment.version` 何时被覆写。 |
+| F9-15 | Minor | [readiness] design_draft.md §9.4 产物级回滚 | “`report.json` 记录 `projectUpdatedAt`、`schemaVersion`、`runtimeMode`，可回溯是哪个工程版本、哪种模式下产出的包”，但未定义回溯动作：产物 zip 本身无版本清单，用户拿到旧包后如何据此回滚到对应工程 JSON；§7 又写“工具不承担产物归档”，两者边界需明确。 | §9.4；§7“回滚：撤销栈 + 单份自动存档 + 用户自行导出的工程 JSON；工具不承担产物归档”；concepts_brief.md §6“回滚靠工程快照（保留最近 20 个）”。 | 明确 v1 回滚只到工程层（撤销栈 + 单份存档 + 自导出 JSON），`report.json` 字段仅作溯源不作回滚入口；并消除与简报“最近 20 个快照”的口径冲突。 |
+| F9-16 | Minor | [style] design_draft.md §5.1 / §6.1 错误码命名 | §5.1 注释“未知时为 0（W-IMG-NOSIZE）”与 §6.1 表 `W-IMG-NOSIZE` 一致；但 §5.1 注释“空或 pending 触发 E-ALT（§6.1）”与表中触发条件“`altStatus != "confirmed"`（非 decorative）”措辞不完全对齐，decorative 分支在注释里未提。 | §5.1 `AssetMeta.alt` 注释；§6.1 `E-ALT` 行。 | 统一注释口径：`altStatus ∈ {pending, ""}` 且非 decorative 触发 E-ALT；decorative 豁免。 |
+| F9-17 | Nit | [style] design_draft.md §5.9 目录树注释 | 目录树中 `assets/ # 图片，单档 webp（长边 ≤1920）`与 §6.4 表存在口径差：§6.4“原图小于 800px 时按原尺寸输出，不升档”，目录树注释只写长边 ≤1920，未写不放大下限；同段 `js/<fragment>.js` 未标注多片段合计 6KB 已在上方 motion.js 行给出，但目录树自身读起来不完整。 | §5.9 目录树；§6.4“单图不放大”行。 | 在目录树注释中补“小于 800px 不放大”，或注明尺寸规则见 §6.4。 |
+| F9-18 | Minor | [readiness] design_draft.md §5.1 `NavItem` vs §5.8 路径归一化 | `NavItem.id` 未给格式约束（对比 `NodeId = "n_"+8 位 base36`、`AssetId = "a_"+8 位 base36`、`Project.id = "p_"+10 位 base36`）；`href` 三型在 §5.8 列了，但 `children` 最多 2 层的校验规则（环、空 label、空 href）未写明。 | §5.1 `nav: NavItem[]`；§5.8 `interface NavItem { id; label; href; children } // 最多 2 层`；§6.1 `E-NAV-LINK`。 | 补 `NavItem.id` 格式；定义 2 层深度校验、空 label/空 href 的处理（阻断或提示）。 |
+
+## 备注
+
+- 未读取清单外任何文件；reviews/round-01 下其他步骤报告与 voided-round-01 作废报告均未参考。
+- 清单 §8 列出的缺失引用（classGroups.ts、fragment.json、report.json 等）按规则不计为缺陷。
+- 状态 complete：三份白名单文件均可读取，上述 finding 均在文档内可复现。

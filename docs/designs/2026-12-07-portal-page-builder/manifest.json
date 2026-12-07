@@ -1,0 +1,39 @@
+{
+  "design_id": "2026-12-07-portal-page-builder",
+  "design": "docs/designs/2026-12-07-portal-page-builder/design_draft.md",
+  "object_type": "technical",
+  "code_check": false,
+  "generated_at": "2026-12-07 17:10",
+  "base": "D:/java/git/webpager",
+  "packet": "docs/designs/2026-12-07-portal-page-builder/review_packet.md",
+  "read_list": [
+    "docs/designs/2026-12-07-portal-page-builder/design_draft.md",
+    "docs/designs/2026-12-07-portal-page-builder/concepts_brief.md"
+  ],
+  "out_of_scope": [],
+  "urls": [],
+  "missing": [
+    "report.json",
+    "src/editor/tailwind/classGroups.ts",
+    "fragment.json",
+    "/",
+    "/about.html",
+    "/index.html",
+    "./about.html",
+    "script.js",
+    "mobile-drawer.js",
+    "carousel.js",
+    "/__wp-preview/",
+    "/__wp-preview/<page>.html",
+    "motion.js",
+    ".wp.json"
+  ],
+  "human_approved": [],
+  "isolation": {
+    "mode": "fresh-subagent-query-leak",
+    "host": "豆包 create_agent(OrganizerAgent)",
+    "zero_context": true,
+    "approved_by_human": false,
+    "notes": "仓库为空（git 无提交），code_check=off，仅评文档。子代理零上下文，但框架会透传用户本轮原始请求（L2）。decision_record.md 已移出白名单：含前几轮 finding 与裁决，避免前序结论污染本轮独立评审。"
+  }
+}
