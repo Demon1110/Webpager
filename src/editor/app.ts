@@ -40,7 +40,7 @@ import { ProjectStorage } from './storage/projectStorage';
 import { attrFieldsFor, BOOLEAN_ATTRS, isValidAttrName, urlAttrsOf, type AttrField } from './style/attrsSchema';
 import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, type CssField } from './style/cssProps';
 import { baseCss } from './styles/base';
-import { mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { validate } from './validate/validators';
 
 const SPACING_OPTIONS: { value: SpacingToken; label: string }[] = [
@@ -1157,7 +1157,7 @@ export class EditorApp {
     this.canvas.innerHTML = page.root.children?.length
       ? renderNode(page.root, ctx)
       : `<div class="wp-canvas-empty">从左侧拖一个片段到这里开始搭建页面</div>`;
-    this.runtime.ensure(collectClassNames(page.root));
+    this.runtime.replace(collectClassNames(page.root));
 
     // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本。
     // 断点隐藏只在导出时落媒体查询；画布按当前预览档用 `data-wp-hidden` + editor.css 规则，
@@ -2662,7 +2662,10 @@ export class EditorApp {
   // ---------- 导出 ----------
 
   private buildExport(geometryDrift?: { nodeId: string; viewport: number; deltaPx: number }[]) {
-    const utilitiesCss = this.runtime.snapshot();
+    // 不能直接用画布快照：画布只渲染当前页，其它页的类名会漏进 utilities.css
+    const allClasses: string[] = [];
+    for (const page of this.project.pages) allClasses.push(...collectClassNames(page.root));
+    const utilitiesCss = generateUtilityCss(allClasses);
     const usedFragments = new Set<string>();
     let usesMotion = false;
     const visit = (node: Node) => {

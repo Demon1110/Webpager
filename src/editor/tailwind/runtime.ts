@@ -1052,6 +1052,9 @@ export interface TailwindRuntimeHandle {
   /** 见到但没有对应规则（拼错 / 未支持的类名） */
   unresolved(): string[];
   ensure(classes: Iterable<string>): void;
+  /** 用当前页面的类名整体替换（删节点后画布与统计要跟着收敛） */
+  replace(classes: Iterable<string>): void;
+  ensure(classes: Iterable<string>): void;
   snapshot(): string;
   dispose(): void;
 }
@@ -1065,24 +1068,24 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
   style.setAttribute('data-tw', '');
   doc.head.append(style);
   const seen = new Set<string>();
+  // 编辑器自身的命名空间（wp-page / wp-n-* / wp-f-*）不是工具类，统计里不计
+  const twSeen = (): string[] => [...seen].filter((raw) => !raw.startsWith('wp-'));
 
   const countResolved = (): number => {
     let n = 0;
-    for (const raw of seen) if (ruleForClass(raw)) n += 1;
+    for (const raw of twSeen()) if (ruleForClass(raw)) n += 1;
     return n;
   };
 
   return {
     get size() {
-      return seen.size;
+      return twSeen().length;
     },
     get resolved() {
       return countResolved();
     },
     unresolved() {
-      const out: string[] = [];
-      for (const raw of seen) if (!ruleForClass(raw)) out.push(raw);
-      return out.sort();
+      return twSeen().filter((raw) => !ruleForClass(raw)).sort();
     },
     ensure(classes: Iterable<string>) {
       let added = false;
@@ -1092,6 +1095,23 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
         added = true;
       }
       if (added) style.textContent = generateUtilityCss(seen);
+    },
+    replace(classes: Iterable<string>) {
+      const next = new Set<string>();
+      for (const raw of classes) if (raw) next.add(raw);
+      if (next.size === seen.size) {
+        let same = true;
+        for (const raw of next) {
+          if (!seen.has(raw)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return;
+      }
+      seen.clear();
+      for (const raw of next) seen.add(raw);
+      style.textContent = generateUtilityCss(seen);
     },
     snapshot() {
       return style.textContent ?? '';

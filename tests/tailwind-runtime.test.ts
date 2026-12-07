@@ -172,6 +172,12 @@ describe('Tailwind 运行时覆盖', () => {
     expect((css.match(/@media/g) ?? []).length).toBe(5);
   });
 
+  it('栅格列跨度不重复拼接', () => {
+    expect(ruleForClass('col-span-2')).toContain('grid-column: span 2 / span 2;');
+    expect(ruleForClass('row-span-3')).toContain('grid-row: span 3 / span 3;');
+    expect(ruleForClass('col-span-full')).toContain('grid-column: 1 / -1;');
+  });
+
   it('!important 与不产无效声明', () => {
     expect(ruleForClass('!mt-0')).toContain('margin-top: 0px !important;');
     expect(ruleForClass('w-1/')).toBeNull();

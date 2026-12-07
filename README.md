@@ -62,7 +62,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 - 导航：`Project.nav` 是唯一真源，`<nav data-wp-nav="inline|stack|drawer">` 占位由 `injectNav()` 填充；检查器可增删改两级导航项，顶部导航 / 页脚 / 移动抽屉一次改动三处同步
 - 多页：画布上方页面标签，最多 3 页，可改标题与站内路径；`/` → `index.html`，其余按路径平铺导出
 - 撤销栈覆盖三类改动：节点 patch、导航快照、页面快照
-- Tailwind 运行时：22 族色板、间距/圆角/字号/字重/显示/弹性/网格/尺寸/边框/阴影/过渡/sr-only + sm|md|lg|xl|hover|focus 变体，按类名排序生成
+- **Tailwind 运行时**：22 族色板（含 `/透明度` 修饰）＋ 完整间距刻度（含 `0.5`/`1.5`…`96`、`px`、`auto`）、比例宽高（`w-1/2`…`11/12`）、`container`、`space-x/y`、`divide-x/y`、`ring`、渐变（`bg-gradient-to-r` + `from-*/via-*/to-*`）、`aspect-*`、`line-clamp-*`、`order-*`、过渡/位移/缩放/旋转、`text-*`/`bg-*`/`border-*`/`shadow-*` 系列；支持任意值（`w-[37%]`、`text-[13px]`、`bg-[#0d9488]`）、负值（`-mt-4`、`-translate-x-1/2`）、`!important`（`!mt-0`）与变体（`sm|md|lg|xl|2xl|max-md|dark|print|hover|focus|active|focus-visible|disabled|group-hover|peer-hover|first|last|odd|even`）。没有 preflight，所以设边框宽度的规则会自动补 `border-style: solid`；画布顶栏显示「N 类名 · M 生效」，鼠标悬停列出未生成规则的类名（已排除 `wp-` 自身命名空间）。导出时按**全部页面**收集类名生成 `css/utilities.css`，不是只快照当前页
 - 片段模板引擎：`{{param.x}}` 与 `<slot name>`，根元素自动补 `wp-f-<id>-<hash8>` 作用域类
 - 8 个内置片段：顶部导航、主视觉、特性卡片、图文区块、文本块、轮播、移动端抽屉、页脚（含 2 个 ≤2KB 脚本）
 - 16 个基础组件：布局（容器 / 两栏 / 分隔线）、文字（标题 / 段落 / 小字说明）、按钮（主 / 次）、链接、图片、视频、表单（输入框 / 多行文本 / 下拉选择 / 复选框 / 单选组）；片段库按“基础组件（分类网格）/ 内置片段 / 自建片段”三段组织，搜索会连带收起空分类
