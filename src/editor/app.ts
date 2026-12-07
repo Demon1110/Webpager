@@ -6,9 +6,10 @@ import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { applyCommand, undoCommand, type Command, type Patch } from './commands/patch';
 import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
-import { createFragmentFromHtml } from './fragments/createFromHtml';
+import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/createFromHtml';
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
 import { expandFragment } from './fragments/expand';
+import { templateHtmlFromNode } from './fragments/fromNodes';
 import { allFragments, BASIC_COMPONENTS, BUILTIN_FRAGMENTS, fragmentIds, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import {
@@ -65,6 +66,10 @@ export class EditorApp {
   private project: Project;
   private selectedPageId: string;
   private selectedId: string | null = null;
+  /** 右侧检查器的两个页签：页面设置 / 元素设置 */
+  private inspectorTab: 'page' | 'element' = 'page';
+  /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
+  private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
   private revealedId: string | null = null;
   private history: HistoryEntry[] = [];
@@ -261,7 +266,13 @@ export class EditorApp {
 
     this.canvas.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-id]');
+      // 画布里的链接 / 提交按钮只用于选中，不能真的导航或提交（否则编辑状态会丢）
+      if ((event.target as HTMLElement).closest('a, button, input[type="submit"], label[for]')) {
+        event.preventDefault();
+      }
       this.selectedId = target?.dataset.wpId ?? null;
+      // 页面根不是可编辑元素：点画布空白应回到“页面设置”，而不是选中整页
+      if (this.selectedId === this.page().root.id) this.selectedId = null;
       this.render();
     });
 
@@ -801,6 +812,7 @@ export class EditorApp {
       <button type="button" data-menu-action="down">下移一层</button>
       <button type="button" data-menu-action="select-parent">选中父级</button>
       <button type="button" data-menu-action="image">插入图片</button>
+      <button type="button" data-menu-action="save-fragment">另存为片段</button>
       <button type="button" data-menu-action="delete" class="wp-float-danger">删除节点</button>
     `;
     menu.addEventListener('click', (event) => {
@@ -810,6 +822,10 @@ export class EditorApp {
       this.hideFloatMenu();
       if (action === 'image') {
         this.must<HTMLInputElement>('#wp-file-image').click();
+        return;
+      }
+      if (action === 'save-fragment') {
+        this.openSaveFragmentDialog(this.selectedId);
         return;
       }
       this.runNodeAction(action, this.selectedId);
@@ -1073,8 +1089,96 @@ export class EditorApp {
     });
   }
 
-  // ---------- 页面与导航 ----------
+  /** 选中节点树 → 自建片段：复用模板约定，但不跑粘贴净化（数据源是本工程已净化的节点树） */
+  private openSaveFragmentDialog(nodeId: string): void {
+    const node = this.nodeOf(nodeId);
+    if (!node) return;
+    const built = templateHtmlFromNode(node, this.project);
+    const tag = node.kind === 'element' ? node.tag : 'p';
+    const sourceName = node.kind === 'element' && node.sourceFragmentId ? getFragment(node.sourceFragmentId)?.name : '';
+    const defaultName = (sourceName ? `${sourceName} 副本` : `${tag} 区块`).slice(0, 24);
+    const defaultGroup = ['nav', 'header', 'footer'].includes(tag) ? 'nav' : 'content';
+    const preview = built.html.length > 1200 ? `${built.html.slice(0, 1200)}…` : built.html;
 
+    document.querySelector('.wp-modal-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.className = 'wp-modal-overlay';
+    overlay.innerHTML = `
+      <div class="wp-modal wp-modal--wide" role="dialog" aria-modal="true" aria-labelledby="wp-save-frag-title">
+        <header class="wp-modal-head">
+          <div>
+            <h2 id="wp-save-frag-title">另存为自建片段</h2>
+            <p class="wp-modal-hint">把当前 &lt;${escapeHtml(tag)}&gt; 连同整棵子树收进片段库。覆盖类里的样式会写成 <code>style</code> 内联保留，<code>data-wp-nav</code> 保留成占位（导航仍跟站点导航走）；存下来的是快照，之后与原节点不再联动。</p>
+          </div>
+          <button class="wp-icon-btn" type="button" data-close aria-label="关闭">×</button>
+        </header>
+        <div class="wp-modal-body">
+          <div class="wp-row">
+            <label class="wp-field"><span>片段名称</span>
+              <input class="wp-input" id="wp-save-frag-name" maxlength="24" value="${escapeAttr(defaultName)}"></label>
+            <label class="wp-field"><span>分组</span>
+              <select class="wp-select" id="wp-save-frag-group">
+                ${['content', 'nav', 'media', 'custom']
+                  .map((value) => `<option value="${value}" ${value === defaultGroup ? 'selected' : ''}>${value}</option>`)
+                  .join('')}
+              </select></label>
+          </div>
+          <div class="wp-row">
+            <span class="wp-chip">${built.elementCount} 个元素</span>
+            <span class="wp-chip ${built.inlinedStyleNodes > 0 ? '' : 'wp-chip--warn'}">${built.inlinedStyleNodes} 个节点带内联样式</span>
+          </div>
+          <label class="wp-field"><span>模板预览</span>
+            <pre class="wp-frag-preview" id="wp-save-frag-preview">${escapeHtml(preview)}</pre></label>
+          <div class="wp-paste-msg" id="wp-save-frag-msg"></div>
+        </div>
+        <footer class="wp-modal-actions">
+          <button class="wp-btn" type="button" data-close>取消</button>
+          <button class="wp-btn" type="button" id="wp-save-frag-insert">存入并插入画布</button>
+          <button class="wp-btn wp-btn--primary" type="button" id="wp-save-frag-save">存入片段库</button>
+        </footer>
+      </div>`;
+
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+    overlay.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', close));
+    document.body.append(overlay);
+
+    const nameInput = overlay.querySelector<HTMLInputElement>('#wp-save-frag-name')!;
+    const groupSelect = overlay.querySelector<HTMLSelectElement>('#wp-save-frag-group')!;
+    const msg = overlay.querySelector<HTMLElement>('#wp-save-frag-msg')!;
+    nameInput.focus();
+    nameInput.select();
+
+    const submit = (insert: boolean) => {
+      const result = createFragmentFromTemplate({
+        name: nameInput.value || defaultName,
+        group: groupSelect.value,
+        templateHtml: built.html
+      });
+      if (!result.ok) {
+        msg.innerHTML = `<span class="wp-chip wp-chip--error">${escapeHtml(result.code)}</span> ${escapeHtml(result.message)}`;
+        return;
+      }
+      const list = addCustomFragment(result.record);
+      setCustomFragments(list);
+      this.renderRail();
+      close();
+      if (insert) this.insertFragment(result.fragment.id, this.page().root.id, undefined);
+      this.toast(`已存为片段「${result.record.name}」：${built.elementCount} 个元素`);
+      this.render();
+    };
+
+    overlay.querySelector('#wp-save-frag-save')?.addEventListener('click', () => submit(false));
+    overlay.querySelector('#wp-save-frag-insert')?.addEventListener('click', () => submit(true));
+    overlay.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submit(false);
+    });
+  }
+
+  // ---------- 页面与导航 ----------
   private renderPages(): void {
     const host = this.must<HTMLElement>('#wp-pages');
     const tabs = this.project.pages
@@ -1409,22 +1513,58 @@ export class EditorApp {
     </div></details>`;
   }
 
+  /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */
+  private inspectorTabsHtml(hasElement: boolean): string {
+    const tab = (id: 'page' | 'element', label: string, hint: string) => `
+      <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${id}"
+        aria-selected="${this.inspectorTab === id}" aria-label="${label}" ${id === 'element' && !hasElement ? 'disabled' : ''}
+        title="${hint}">${label}</button>`;
+    return `<div class="wp-insp-tabs" role="tablist" aria-label="检查器视图">
+      ${tab('page', '页面设置', '页面标题、路径与站点导航')}
+      ${tab('element', '元素设置', '选中节点的样式、属性与内容')}
+    </div>`;
+  }
+
+  private bindInspectorTabs(hasElement: boolean): void {
+    for (const button of this.inspector.querySelectorAll<HTMLButtonElement>('[data-insp-tab]')) {
+      button.addEventListener('click', () => {
+        const next = button.dataset.inspTab as 'page' | 'element';
+        if (next === 'element' && !hasElement) return;
+        if (this.inspectorTab === next) return;
+        this.inspectorTab = next;
+        this.renderInspector();
+      });
+    }
+  }
+
   private renderInspector(): void {
-    const node = this.selectedId ? this.nodeOf(this.selectedId) : null;
-    if (!node || node.kind !== 'element') {
+    const picked = this.selectedId ? this.nodeOf(this.selectedId) : null;
+    const element = picked && picked.kind === 'element' ? picked : null;
+    // 选中对象变了才自动切页签；手动切到“页面设置”后，重绘不会把人弹回元素页
+    if (this.selectedId !== this.lastInspectedId) {
+      this.inspectorTab = this.selectedId ? 'element' : 'page';
+      this.lastInspectedId = this.selectedId;
+    }
+
+    if (!element || this.inspectorTab === 'page') {
       this.inspector.innerHTML = `
         <div class="wp-inspector-head">
           <h2 class="wp-inspector-title">检查器</h2>
-          <p class="wp-inspector-sub">未选中节点</p>
+          <p class="wp-inspector-sub">${
+            element ? `当前选中 &lt;${escapeHtml(element.tag)}&gt;` : '未选中节点'
+          }</p>
         </div>
+        ${this.inspectorTabsHtml(Boolean(element))}
         ${this.pageSettingsHtml()}
         ${this.navEditorHtml()}
         <p class="wp-empty-hint">在画布上点选一个节点，或从左侧拖入片段。提示：按住 Alt 拖动画布节点可以调整顺序。</p>`;
+      this.bindInspectorTabs(Boolean(element));
       this.bindPageSettings();
       this.bindNavEditor();
       return;
     }
 
+    const node = element;
     const fragment = node.fragment ? getFragment(node.fragment.id) : null;
     const intent = node.intent ?? {};
 
@@ -1485,6 +1625,8 @@ export class EditorApp {
           node.sourceFragmentId ? `来自 ${escapeHtml(getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId)} · ` : ''
         }${node.id}</p>
       </div>
+
+      ${this.inspectorTabsHtml(true)}
 
       ${
         fragment
@@ -1574,13 +1716,15 @@ export class EditorApp {
       <details class="wp-section"><summary>更多</summary><div class="wp-section-body">
         <div class="wp-row">
           <button class="wp-btn" type="button" data-action="image">插入图片</button>
+          <button class="wp-btn" type="button" data-action="save-fragment">另存为片段</button>
         </div>
+        <span class="wp-empty-hint">“另存为片段”会把当前节点连同整棵子树收进自建片段库（样式转成内联、导航保留占位），下次可整块复用。</span>
         <span class="wp-empty-hint">上移、下移、复制、删除在画布选中节点右上角的悬浮工具条上，也可以按 Delete 键删除。</span>
       </div></details>
-      ${this.navEditorHtml()}`;
+      <p class="wp-empty-hint">站点导航在「页面设置」页签里维护。</p>`;
 
+    this.bindInspectorTabs(true);
     this.bindInspector(node, fragment);
-    this.bindNavEditor();
   }
 
   private bindPageSettings(): void {
@@ -1851,6 +1995,9 @@ export class EditorApp {
     this.inspector.querySelector('[data-action="delete"]')?.addEventListener('click', () => this.removeNode(node.id));
     this.inspector.querySelector('[data-action="image"]')?.addEventListener('click', () => {
       this.must<HTMLInputElement>('#wp-file-image').click();
+    });
+    this.inspector.querySelector('[data-action="save-fragment"]')?.addEventListener('click', () => {
+      this.openSaveFragmentDialog(node.id);
     });
 
     const altInput = this.inspector.querySelector<HTMLInputElement>('#wp-alt');

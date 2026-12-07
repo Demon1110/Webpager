@@ -122,6 +122,17 @@ describe('校验器新增编码', () => {
     project.nav = [{ id: 'v_1', label: '首页', href: '/#nope', children: [] }];
     expect(run(project).some((item) => item.code === 'E-NAV-LINK')).toBe(true);
   });
+
+  it('W-TW-UNDEFINED：同一个未定义颜色类只报一次', () => {
+    const project = createEmptyProject();
+    project.pages[0].root.children = [
+      createElementNode('div', { classList: ['bg-teal'] }),
+      createElementNode('div', { classList: ['bg-teal'] }),
+      createElementNode('div', { classList: ['text-teal'] })
+    ];
+    const codes = run(project).filter((item) => item.code === 'W-TW-UNDEFINED');
+    expect(codes).toHaveLength(2);
+  });
 });
 
 describe('多页导出', () => {

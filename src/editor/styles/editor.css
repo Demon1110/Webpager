@@ -606,6 +606,26 @@ textarea {
   border-bottom: 1px solid var(--wp-border-soft);
 }
 
+.wp-modal--wide {
+  width: min(820px, 100%);
+}
+
+.wp-frag-preview {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--wp-space-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid var(--wp-border-soft);
+  border-radius: var(--wp-radius-md);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .wp-modal-head h2 {
   margin: 0 0 4px;
   font-size: 16px;
@@ -874,6 +894,50 @@ textarea {
   align-items: center;
   gap: 2px;
   flex: none;
+}
+
+/* 检查器页签：页面设置 / 元素设置 */
+.wp-insp-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px var(--wp-space-4);
+  background: var(--wp-card);
+  border-bottom: 1px solid var(--wp-border-soft);
+}
+
+.wp-insp-tab {
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wp-muted-fg);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--wp-radius-sm, 6px);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wp-insp-tab:hover:not(:disabled) {
+  background: var(--wp-hover, #f0fdfa);
+  color: #0f766e;
+}
+
+.wp-insp-tab[aria-selected='true'] {
+  color: #0f766e;
+  background: #ecfdf9;
+  border-color: #b6e9e0;
+}
+
+.wp-insp-tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wp-insp-tab:focus-visible {
+  outline: 2px solid #0d9488;
+  outline-offset: 1px;
 }
 
 .wp-node-actions .wp-icon-btn {

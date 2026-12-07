@@ -100,6 +100,59 @@ export function createFragmentFromHtml(input: { name: string; group?: string; ht
   };
 }
 
+export type CreateTemplateFragmentResult =
+  | { ok: true; fragment: BuiltinFragment; record: CustomFragmentRecord }
+  | { ok: false; code: string; message: string };
+
+/**
+ * 用已经可信的模板 HTML 建片段（“选中节点树另存为片段”走这里）。
+ * 与粘贴通道的差别：不跑 sanitize（源是净化过的节点树），但仍校验名称与单一根元素。
+ */
+export function createFragmentFromTemplate(input: {
+  name: string;
+  group?: string;
+  templateHtml: string;
+}): CreateTemplateFragmentResult {
+  const name = input.name.trim();
+  if (!name) return { ok: false, code: 'E-FRAG-NAME', message: '片段名称不能为空' };
+  if (name.length > 24) return { ok: false, code: 'E-FRAG-NAME', message: '片段名称不超过 24 字' };
+
+  const templateHtml = input.templateHtml.trim();
+  if (!templateHtml) return { ok: false, code: 'E-FRAG-EMPTY', message: '选中内容为空' };
+  const roots = rootCount(templateHtml);
+  if (roots !== 1) {
+    return {
+      ok: false,
+      code: 'F-MULTIROOT',
+      message: `片段必须是单一根元素，当前有 ${roots} 个；请选中一个容器再另存`
+    };
+  }
+
+  const id = randomId();
+  const record: CustomFragmentRecord = {
+    id,
+    name,
+    group: input.group?.trim() || 'custom',
+    templateHtml,
+    createdAt: new Date().toISOString()
+  };
+  return {
+    ok: true,
+    record,
+    fragment: {
+      id,
+      name,
+      group: record.group,
+      scopeClass: `wp-f-${id}-${hash8(templateHtml)}`,
+      version: '1.0.0',
+      params: collectParams(templateHtml),
+      slots: [],
+      templateHtml,
+      styleCss: ''
+    }
+  };
+}
+
 /** 从存储记录还原成可渲染的片段 */
 export function fragmentFromRecord(record: CustomFragmentRecord): BuiltinFragment {
   return {

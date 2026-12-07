@@ -18,6 +18,11 @@ export interface RenderContext {
   assets: Record<string, AssetMeta>;
   /** 收集覆盖类声明：nodeId → decls */
   overrides: Map<string, string[]>;
+  /**
+   * 保留 `data-wp-nav` 占位、且不填充导航项。
+   * 仅“节点树另存为片段”时开启：模板里要留占位，不能把当时的导航项固化进去。
+   */
+  keepNavPlaceholder?: boolean;
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
@@ -98,8 +103,11 @@ export function renderNode(node: Node, ctx: RenderContext): string {
 
   const motionAttr = ctx.mode === 'export' && node.anim ? animAttrs(node.anim) : '';
   const navVariant = node.attrs['data-wp-nav'];
+  const keepNav = Boolean(navVariant) && ctx.keepNavPlaceholder === true;
   const attrs = attrsToHtml(
-    navVariant ? Object.fromEntries(Object.entries(node.attrs).filter(([key]) => key !== 'data-wp-nav')) : node.attrs
+    navVariant && !keepNav
+      ? Object.fromEntries(Object.entries(node.attrs).filter(([key]) => key !== 'data-wp-nav'))
+      : node.attrs
   );
 
   if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>`;
@@ -113,8 +121,8 @@ export function renderNode(node: Node, ctx: RenderContext): string {
           .map((child) => renderNode(child, ctx))
           .join('')
       : '';
-  // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充
-  const innerNav = navVariant ? navHtml(navVariant, ctx.nav) : '';
+  // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充；另存为片段时保留空占位
+  const innerNav = navVariant && !keepNav ? navHtml(navVariant, ctx.nav) : '';
 
   return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
 }
