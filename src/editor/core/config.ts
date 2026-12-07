@@ -1,0 +1,91 @@
+/**
+ * 编辑器配置（核心层，无 DOM 依赖）。
+ *
+ * 目标是「后期可灵活配置、动态扩展」：功能开关、插件清单、插件选项、错误出口都在这里声明，
+ * 宿主只需传一份普通对象，不需要改编辑器源码。
+ */
+import type { PluginEntry, PluginPersistenceOptions } from './plugins';
+
+export interface EditorFeatures {
+  /** 粘贴 HTML 建片段（顶栏按钮 + 片段库入口） */
+  pasteFragment?: boolean;
+  /** 选中节点“另存为片段” */
+  saveFragment?: boolean;
+  /** 导入 / 导出 `.wp.json` */
+  importProject?: boolean;
+  exportProject?: boolean;
+  /** 几何指纹 */
+  fingerprint?: boolean;
+  /** 导出站点 zip */
+  exportSite?: boolean;
+}
+
+export interface EditorStorageOptions {
+  /** 启动时读本地存档（关掉即每次从空工程开始，适合嵌入演示） */
+  autoRestore?: boolean;
+}
+
+export interface EditorChangeOptions {
+  /** 改动事件合并窗口（ms）；`0` = 每次改动立即广播（与合并前行为一致） */
+  coalesceMs?: number;
+  /** 最长等待（ms）：连续改动一直不断时，到点先广播一次 */
+  maxWaitMs?: number;
+}
+
+export interface EditorConfig<E = unknown> {
+  /** 插件清单：插件对象、已注册 id、或 `() => import(...)` 懒加载函数 */
+  plugins?: PluginEntry<E>[];
+  /** 按插件 id 传选项，与插件 `defaults` 深合并 */
+  pluginsOpts?: Record<string, Record<string, unknown>>;
+  /** 插件激活结果的持久化；`false` 关闭 */
+  pluginPersistence?: PluginPersistenceOptions | false;
+  features?: EditorFeatures;
+  storage?: EditorStorageOptions;
+  change?: EditorChangeOptions;
+  /** 全局错误出口：插件、命令、生命周期钩子的异常都汇到这里 */
+  onError?: (error: Error, context: string) => void;
+}
+
+export interface ResolvedEditorConfig<E = unknown> {
+  plugins: PluginEntry<E>[];
+  pluginsOpts: Record<string, Record<string, unknown>>;
+  pluginPersistence: PluginPersistenceOptions | false;
+  features: Required<EditorFeatures>;
+  storage: Required<EditorStorageOptions>;
+  change: Required<EditorChangeOptions>;
+  onError: (error: Error, context: string) => void;
+}
+
+export const DEFAULT_FEATURES: Required<EditorFeatures> = {
+  pasteFragment: true,
+  saveFragment: true,
+  importProject: true,
+  exportProject: true,
+  fingerprint: true,
+  exportSite: true
+};
+
+export const DEFAULT_STORAGE: Required<EditorStorageOptions> = {
+  autoRestore: true
+};
+
+export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
+  coalesceMs: 60,
+  maxWaitMs: 400
+};
+
+export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): ResolvedEditorConfig<E> {
+  return {
+    plugins: config.plugins ?? [],
+    pluginsOpts: config.pluginsOpts ?? {},
+    pluginPersistence: config.pluginPersistence ?? {},
+    features: { ...DEFAULT_FEATURES, ...(config.features ?? {}) },
+    storage: { ...DEFAULT_STORAGE, ...(config.storage ?? {}) },
+    change: { ...DEFAULT_CHANGE, ...(config.change ?? {}) },
+    onError:
+      config.onError ??
+      ((error, context) => {
+        console.error(`[webpager] ${context}`, error);
+      })
+  };
+}
