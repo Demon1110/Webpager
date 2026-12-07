@@ -41,9 +41,16 @@ export interface ElementNode {
   tag: string;
   attrs: Record<string, string>;
   classList: string[];
+  /** 入场动效；null/缺省 = 不动 */
+  anim?: AnimSpec | null;
   inlineStyle?: Record<string, string>;
   assetId?: AssetId;
   fragment: FragmentRef | null;
+  /**
+   * 展开自哪个片段/组件（组件插入后已展开为普通节点，该字段只作溯源：
+   * 导出时据此收集片段脚本与片段样式）。
+   */
+  sourceFragmentId?: string;
   props?: Record<string, PropValue>;
   slots?: Record<string, Node[]>;
   /** null = 惰性未解析（保留 rawHtml） */
@@ -107,8 +114,20 @@ export interface Project {
   assets: Record<AssetId, AssetMeta>;
 }
 
-/** 片段参数声明（§5.3） */
-export interface ParamSpec {
+/** 入场动效（§5.2 AnimSpec） */
+export interface AnimSpec {
+  preset: 'fade-up' | 'fade-in' | 'scale-in' | 'slide-left' | 'slide-right';
+  trigger: 'load' | 'scroll' | 'hover';
+  /** 0–2000，步长 50 */
+  delayMs: number;
+  /** 200–1200，步长 50 */
+  durationMs: number;
+  easing: 'ease-out' | 'ease-in-out' | 'linear';
+  /** scroll/hover 下"只播一次"；load 恒只播一次 */
+  once: boolean;
+}
+
+/** 片段参数声明（§5.3） */export interface ParamSpec {
   key: string;
   label: string;
   type: 'text' | 'number' | 'image' | 'richText' | 'boolean';

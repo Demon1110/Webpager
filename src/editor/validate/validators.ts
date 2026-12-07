@@ -181,6 +181,7 @@ export function validate(input: ValidationInput): ValidationRecord[] {
   visitNav(project.nav);
 
   // E-FRAG-MISSING / E-FRAG-PARAM / W-FRAG-PARAM / W-SLOT-EMPTY / E-PARSE / W-TW-UNDEFINED
+  const seenUndefinedColor = new Set<string>();
   const visitNode = (node: Node, path: string) => {
     if (node.kind === 'text') return;
     const label = path ? `${path}/${node.id}` : node.id;
@@ -246,6 +247,9 @@ export function validate(input: ValidationInput): ValidationRecord[] {
       if (!token || !token.isColorGroup) continue;
       if (!['text', 'bg', 'border', 'ring', 'divide', 'from', 'to', 'via'].includes(token.utility)) continue;
       if (!isPaletteColor(token.value)) {
+        // 同一个未定义类名只报一次：页面里重复使用不该刷屏
+        if (seenUndefinedColor.has(raw)) continue;
+        seenUndefinedColor.add(raw);
         records.push({
           code: 'W-TW-UNDEFINED',
           severity: 'Warning',

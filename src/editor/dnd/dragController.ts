@@ -33,6 +33,9 @@ export interface DragControllerOptions {
 
 const INDICATOR_ID = '__wp_drop_indicator';
 
+/** 不能往里塞子节点的标签：命中它们时按“插到前后”处理 */
+const LEAF_TAGS = new Set(['img', 'video', 'audio', 'input', 'textarea', 'select', 'button', 'br', 'hr', 'source', 'iframe', 'label']);
+
 export class DragController {
   private payload: DragPayload | null = null;
   private indicator: HTMLElement | null = null;
@@ -90,11 +93,24 @@ export class DragController {
       return this.siblingTarget(nodeId, path, insertAfter);
     }
 
-    if (!node.children) return null;
+    // 惰性子树（rawHtml）、纯文本容器、叶子节点：落在上半区/下半区 = 插到它前面/后面
+    const hasElementChildren = (node.children ?? []).some((child) => child.kind !== 'text');
+    if (node.children === null || !hasElementChildren) {
+      const emptyContainer = node.children?.length === 0 && !LEAF_TAGS.has(node.tag);
+      if (emptyContainer) return { parentPath: path, index: 0 };
+      return this.siblingTarget(nodeId, path, insertAfter) ?? { parentPath: path, index: 0 };
+    }
 
-    const rect2 = rect;
-    void rect2;
-    const index = insertAfter ? node.children.length : 0;
+    // 容器：按子元素中点决定插到第几个兄弟之前，支持“插到任意两个子元素之间”
+    const kids = Array.from(hit.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId
+    );
+    if (kids.length === 0) return { parentPath: path, index: insertAfter ? node.children.length : 0 };
+    let index = 0;
+    for (const kid of kids) {
+      const box = kid.getBoundingClientRect();
+      if (clientY > box.top + box.height / 2) index += 1;
+    }
     return { parentPath: path, index };
   }
 
@@ -115,12 +131,29 @@ export class DragController {
 
   private paintIndicator(hit: HTMLElement | null): void {
     this.indicator?.remove();
-    if (!hit || !this.dropTarget) return;
-    const rect = hit.getBoundingClientRect();
+    const target = this.dropTarget;
+    if (!hit || !target) return;
+    let box = hit.getBoundingClientRect();
+    let y = box.top + box.height / 2;
+
+    // 插到容器内部/两个兄弟之间时，把线画在真正落点上
+    const parentId = target.parentPath.at(-1);
+    if (parentId && parentId !== hit.dataset.wpId) {
+      const parentEl = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(parentId)}"]`);
+      const kids = parentEl
+        ? Array.from(parentEl.children).filter((child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId)
+        : [];
+      if (parentEl && kids.length > 0) {
+        const index = Math.max(0, Math.min(target.index, kids.length));
+        box = parentEl.getBoundingClientRect();
+        y = index < kids.length ? kids[index].getBoundingClientRect().top : kids[kids.length - 1].getBoundingClientRect().bottom;
+      }
+    }
+
     const line = document.createElement('div');
     line.id = INDICATOR_ID;
-    line.style.cssText = `position:fixed;left:${rect.left}px;width:${rect.width}px;height:2px;background:#0d9488;z-index:9999;pointer-events:none;border-radius:2px;`;
-    line.style.top = `${this.dropTarget.slot ? rect.top + 8 : rect.top + rect.height / 2}px`;
+    line.style.cssText = `position:fixed;left:${box.left + 4}px;width:${Math.max(0, box.width - 8)}px;height:2px;background:#0d9488;z-index:9999;pointer-events:none;border-radius:2px;box-shadow:0 0 0 1px rgba(13,148,136,.25);`;
+    line.style.top = `${y}px`;
     document.body.append(line);
     this.indicator = line;
   }

@@ -5,8 +5,10 @@
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
 import type { AssetMeta, ElementNode, Node, Page, Project } from '../model/types';
+import { animAttrs, withAnim } from '../motion/motion';
+import { styleDeclsOf } from './inlineStyle';
 import { applyIntent, overrideClassOf } from './intent';
-import { injectNav } from './nav';
+import { injectNav, navHtml } from './nav';
 
 export type RenderMode = 'editor' | 'export';
 
@@ -39,7 +41,7 @@ function attrsToHtml(attrs: Record<string, string>): string {
     .join('');
 }
 
-function renderImage(node: ElementNode, ctx: RenderContext): string {
+function renderImage(node: ElementNode, ctx: RenderContext, classAttr: string, idAttr: string): string {
   const asset = node.assetId ? ctx.assets[node.assetId] : undefined;
   const src = asset ? (asset.origin === 'url' && asset.sourceUrl ? asset.sourceUrl : `assets/${asset.fileName}`) : node.attrs.src ?? '';
   const alt = asset ? asset.alt : node.attrs.alt ?? '';
@@ -48,7 +50,7 @@ function renderImage(node: ElementNode, ctx: RenderContext): string {
       ? ` width="${asset.width}" height="${asset.height}"`
       : '';
   const referrer = asset?.origin === 'url' ? ' referrerpolicy="no-referrer"' : '';
-  return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${sizeAttrs}${referrer}${attrsToHtml(
+  return `<img${classAttr}${idAttr} src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${sizeAttrs}${referrer}${attrsToHtml(
     Object.fromEntries(Object.entries(node.attrs).filter(([k]) => !['src', 'alt', 'width', 'height'].includes(k)))
   )}>`;
 }
@@ -74,24 +76,33 @@ export function renderNode(node: Node, ctx: RenderContext): string {
     });
     const scoped = applyScopeClass(html, fragment.scopeClass);
     const withNav = injectNav(scoped, ctx.nav);
+    // 动效只在导出时落属性：画布保持静态终态，指纹才有稳定基准
+    const withMotion = ctx.mode === 'export' && node.anim ? withAnim(withNav, node.anim) : withNav;
     // 编辑模式给片段根元素挂 id，保证可点选、可测量；导出不加
-    return ctx.mode === 'editor' ? withNodeId(withNav, node.id) : withNav;
+    return ctx.mode === 'editor' ? withNodeId(withMotion, node.id) : withMotion;
   }
 
   const { classList, decls } = node.intent ? applyIntent(node, node.intent) : { classList: node.classList, decls: [] };
-  if (decls.length > 0) ctx.overrides.set(node.id, decls);
+  // 内联样式（面板写的 CSS 原生属性）并入同一个覆盖类，后写者覆盖先写者
+  const allDecls = [...decls, ...styleDeclsOf(node.inlineStyle)];
+  if (allDecls.length > 0) ctx.overrides.set(node.id, allDecls);
 
   const classes = [...classList];
-  if (decls.length > 0) classes.push(overrideClassOf(node.id));
-
-  if (node.tag === 'img') return renderImage(node, ctx);
+  if (allDecls.length > 0) classes.push(overrideClassOf(node.id));
 
   const tag = node.tag;
   const classAttr = classes.length > 0 ? ` class="${escapeHtml(classes.join(' '))}"` : '';
   const idAttr = ctx.mode === 'editor' ? ` data-wp-id="${escapeHtml(node.id)}"` : '';
-  const attrs = attrsToHtml(node.attrs);
 
-  if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${attrs}>`;
+  if (node.tag === 'img') return renderImage(node, ctx, classAttr, idAttr);
+
+  const motionAttr = ctx.mode === 'export' && node.anim ? animAttrs(node.anim) : '';
+  const navVariant = node.attrs['data-wp-nav'];
+  const attrs = attrsToHtml(
+    navVariant ? Object.fromEntries(Object.entries(node.attrs).filter(([key]) => key !== 'data-wp-nav')) : node.attrs
+  );
+
+  if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>`;
 
   // 惰性子树：rawHtml 原样输出（未编辑过）
   const inner = node.children === null ? (node.rawHtml ?? '') : node.children.map((child) => renderNode(child, ctx)).join('');
@@ -102,8 +113,10 @@ export function renderNode(node: Node, ctx: RenderContext): string {
           .map((child) => renderNode(child, ctx))
           .join('')
       : '';
+  // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充
+  const innerNav = navVariant ? navHtml(navVariant, ctx.nav) : '';
 
-  return `<${tag}${classAttr}${idAttr}${attrs}>${inner}${slotHtml}</${tag}>`;
+  return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */

@@ -45,9 +45,11 @@ export function createElementNode(
     tag,
     attrs: init.attrs ?? {},
     classList: init.classList ?? [],
+    anim: init.anim ?? null,
     inlineStyle: init.inlineStyle,
     assetId: init.assetId,
     fragment: init.fragment ?? null,
+    sourceFragmentId: init.sourceFragmentId,
     props: init.props,
     slots: init.slots,
     children: init.children ?? [],
@@ -59,6 +61,26 @@ export function createElementNode(
 
 export function createTextNode(text: string): Node {
   return { kind: 'text', id: newNodeId(), text };
+}
+
+/** 深拷贝子树并全部换新 id；片段实例的参数、插槽、动效一并保留 */
+export function cloneSubtree(node: Node): Node {
+  if (node.kind === 'text') return { kind: 'text', id: newNodeId(), text: node.text };
+  const copy: ElementNode = {
+    ...node,
+    id: newNodeId(),
+    attrs: { ...node.attrs },
+    classList: [...node.classList],
+    inlineStyle: node.inlineStyle ? { ...node.inlineStyle } : node.inlineStyle,
+    intent: node.intent ? { ...node.intent } : node.intent,
+    anim: node.anim ? { ...node.anim } : node.anim ?? null,
+    props: node.props ? { ...node.props } : node.props,
+    children: node.children ? node.children.map(cloneSubtree) : node.children
+  };
+  if (node.slots) {
+    copy.slots = Object.fromEntries(Object.entries(node.slots).map(([name, list]) => [name, list.map(cloneSubtree)]));
+  }
+  return copy;
 }
 
 export function createEmptyProject(name = '未命名站点'): Project {

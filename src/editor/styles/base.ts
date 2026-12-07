@@ -1,4 +1,5 @@
 /** 产物 base.css：常量 + preflight（§5.9，不另设 tokens.css） */
+import { MOTION_CSS } from '../motion/motion';
 
 export const baseCss = `:root {
   --wp-space-xs: 4px;
@@ -19,4 +20,4 @@ a { color: inherit; text-decoration: inherit; }
 img, svg, video { display: block; max-width: 100%; height: auto; }
 button { background: transparent; cursor: pointer; }
 .wp-page { width: 100%; }
-`;
+${MOTION_CSS}`;

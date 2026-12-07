@@ -1,0 +1,215 @@
+/**
+ * 通用 CSS 属性 schema（面板唯一来源）。
+ *
+ * 设计口径：
+ * - 属性名与取值一律用 CSS 原生写法，不做自造枚举；`select` 只用于取值集合封闭的属性（display / position 等）。
+ * - `inherited: true` 表示这是 CSS 可继承属性：本级不设值时展示父级计算值 + "继承"标记，重置即回到继承。
+ * - 列表只收常用项，新增属性往 `CSS_FIELDS` 里追加一行即可，面板与校验自动跟随。
+ */
+
+export type CssGroupId = 'layout' | 'size' | 'spacing' | 'typography' | 'background' | 'border' | 'effect' | 'position';
+
+export type CssFieldType = 'text' | 'number' | 'color' | 'select';
+
+export interface CssField {
+  /** CSS 属性名，同时是 `inlineStyle` 的键 */
+  prop: string;
+  label: string;
+  group: CssGroupId;
+  type: CssFieldType;
+  /** select 的封闭取值 */
+  options?: string[];
+  /** 输入提示（placeholder），只作引导不参与校验 */
+  hint?: string;
+  inherited?: boolean;
+}
+
+export interface CssGroupMeta {
+  id: CssGroupId;
+  label: string;
+}
+
+export const CSS_GROUPS: CssGroupMeta[] = [
+  { id: 'layout', label: '布局' },
+  { id: 'size', label: '尺寸' },
+  { id: 'spacing', label: '间距' },
+  { id: 'typography', label: '排版' },
+  { id: 'background', label: '背景' },
+  { id: 'border', label: '边框' },
+  { id: 'effect', label: '效果' },
+  { id: 'position', label: '定位' }
+];
+
+const f = (
+  prop: string,
+  label: string,
+  group: CssGroupId,
+  type: CssFieldType = 'text',
+  extra: Partial<CssField> = {}
+): CssField => ({ prop, label, group, type, ...extra });
+
+export const CSS_FIELDS: CssField[] = [
+  // ---------- 布局 ----------
+  f('display', 'display', 'layout', 'select', {
+    options: ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'none']
+  }),
+  f('flex-direction', 'flex 方向', 'layout', 'select', {
+    options: ['row', 'row-reverse', 'column', 'column-reverse']
+  }),
+  f('flex-wrap', 'flex 换行', 'layout', 'select', { options: ['nowrap', 'wrap', 'wrap-reverse'] }),
+  f('justify-content', '主轴对齐', 'layout', 'select', {
+    options: ['flex-start', 'center', 'flex-end', 'space-between', 'space-around', 'space-evenly']
+  }),
+  f('align-items', '交叉轴对齐', 'layout', 'select', {
+    options: ['stretch', 'flex-start', 'center', 'flex-end', 'baseline']
+  }),
+  f('align-content', '多行对齐', 'layout', 'select', {
+    options: ['stretch', 'flex-start', 'center', 'flex-end', 'space-between', 'space-around']
+  }),
+  f('justify-items', '网格单元对齐', 'layout', 'select', { options: ['start', 'center', 'end', 'stretch'] }),
+  f('place-items', 'place-items', 'layout', 'text', { hint: 'center / start end' }),
+  f('align-self', '自身对齐', 'layout', 'select', {
+    options: ['auto', 'stretch', 'flex-start', 'center', 'flex-end', 'baseline']
+  }),
+  f('flex-grow', 'flex-grow', 'layout', 'number'),
+  f('flex-shrink', 'flex-shrink', 'layout', 'number'),
+  f('flex-basis', 'flex-basis', 'layout', 'text', { hint: 'auto / 0 / 200px' }),
+  f('order', 'order', 'layout', 'number'),
+  f('gap', 'gap', 'layout', 'text', { hint: '16px / 1rem' }),
+  f('row-gap', '行间距', 'layout', 'text'),
+  f('column-gap', '列间距', 'layout', 'text'),
+  f('grid-template-columns', 'grid 列', 'layout', 'text', { hint: 'repeat(3, 1fr)' }),
+  f('grid-template-rows', 'grid 行', 'layout', 'text'),
+  f('grid-auto-flow', 'grid 流向', 'layout', 'select', {
+    options: ['row', 'column', 'dense', 'row dense', 'column dense']
+  }),
+  f('grid-column', 'grid-column', 'layout', 'text', { hint: '1 / 3' }),
+  f('grid-row', 'grid-row', 'layout', 'text', { hint: 'auto / span 2' }),
+
+  // ---------- 尺寸 ----------
+  f('width', 'width', 'size', 'text', { hint: 'auto / 100% / 320px' }),
+  f('height', 'height', 'size', 'text', { hint: 'auto / 240px' }),
+  f('min-width', 'min-width', 'size', 'text'),
+  f('min-height', 'min-height', 'size', 'text'),
+  f('max-width', 'max-width', 'size', 'text', { hint: '72rem' }),
+  f('max-height', 'max-height', 'size', 'text'),
+  f('aspect-ratio', '宽高比', 'size', 'text', { hint: '16 / 9' }),
+  f('overflow', 'overflow', 'size', 'select', { options: ['visible', 'hidden', 'clip', 'scroll', 'auto'] }),
+  f('overflow-x', 'overflow-x', 'size', 'select', { options: ['visible', 'hidden', 'scroll', 'auto'] }),
+  f('overflow-y', 'overflow-y', 'size', 'select', { options: ['visible', 'hidden', 'scroll', 'auto'] }),
+  f('object-fit', 'object-fit', 'size', 'select', { options: ['fill', 'contain', 'cover', 'none', 'scale-down'] }),
+  f('object-position', 'object-position', 'size', 'text', { hint: 'center / top' }),
+
+  // ---------- 间距 ----------
+  f('padding', 'padding', 'spacing', 'text', { hint: '16px 24px' }),
+  f('padding-top', 'padding-top', 'spacing', 'text'),
+  f('padding-right', 'padding-right', 'spacing', 'text'),
+  f('padding-bottom', 'padding-bottom', 'spacing', 'text'),
+  f('padding-left', 'padding-left', 'spacing', 'text'),
+  f('margin', 'margin', 'spacing', 'text', { hint: '0 auto' }),
+  f('margin-top', 'margin-top', 'spacing', 'text'),
+  f('margin-right', 'margin-right', 'spacing', 'text'),
+  f('margin-bottom', 'margin-bottom', 'spacing', 'text'),
+  f('margin-left', 'margin-left', 'spacing', 'text'),
+
+  // ---------- 排版（多数可继承）----------
+  f('font-family', '字体', 'typography', 'text', { inherited: true }),
+  f('font-size', '字号', 'typography', 'text', { hint: '16px / 1.5rem', inherited: true }),
+  f('font-weight', '字重', 'typography', 'select', {
+    options: ['300', '400', '500', '600', '700', '800'],
+    inherited: true
+  }),
+  f('font-style', '字形', 'typography', 'select', { options: ['normal', 'italic', 'oblique'], inherited: true }),
+  f('line-height', '行高', 'typography', 'text', { hint: '1.5 / 24px', inherited: true }),
+  f('letter-spacing', '字距', 'typography', 'text', { hint: '0.02em', inherited: true }),
+  f('word-spacing', '词距', 'typography', 'text', { inherited: true }),
+  f('text-align', '对齐', 'typography', 'select', {
+    options: ['left', 'center', 'right', 'justify'],
+    inherited: true
+  }),
+  f('text-indent', '首行缩进', 'typography', 'text', { inherited: true }),
+  f('text-transform', '大小写', 'typography', 'select', {
+    options: ['none', 'uppercase', 'lowercase', 'capitalize'],
+    inherited: true
+  }),
+  f('text-decoration', '修饰线', 'typography', 'text', { hint: 'underline / none' }),
+  f('color', '文字颜色', 'typography', 'color', { inherited: true }),
+  f('white-space', '空白处理', 'typography', 'select', { options: ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line'] }),
+  f('word-break', '断行', 'typography', 'select', { options: ['normal', 'break-all', 'keep-all', 'break-word'] }),
+  f('list-style-type', '列表符号', 'typography', 'text', { hint: 'disc / none', inherited: true }),
+
+  // ---------- 背景 ----------
+  f('background-color', '背景色', 'background', 'color'),
+  f('background-image', '背景图', 'background', 'text', { hint: 'url(assets/x.webp) / linear-gradient(...)' }),
+  f('background-size', '背景尺寸', 'background', 'text', { hint: 'cover / contain' }),
+  f('background-position', '背景位置', 'background', 'text', { hint: 'center' }),
+  f('background-repeat', '背景重复', 'background', 'select', {
+    options: ['no-repeat', 'repeat', 'repeat-x', 'repeat-y']
+  }),
+
+  // ---------- 边框 ----------
+  f('border-width', '边框宽度', 'border', 'text', { hint: '1px' }),
+  f('border-style', '边框线型', 'border', 'select', {
+    options: ['none', 'solid', 'dashed', 'dotted', 'double']
+  }),
+  f('border-color', '边框颜色', 'border', 'color'),
+  f('border-radius', '圆角', 'border', 'text', { hint: '12px / 9999px' }),
+
+  // ---------- 效果 ----------
+  f('box-shadow', '阴影', 'effect', 'text', { hint: '0 8px 24px rgba(0,0,0,.08)' }),
+  f('opacity', '不透明度', 'effect', 'number', { hint: '0 – 1' }),
+  f('transform', '变换', 'effect', 'text', { hint: 'translateY(-4px)' }),
+  f('transition', '过渡', 'effect', 'text', { hint: 'all .2s ease' }),
+  f('filter', '滤镜', 'effect', 'text', { hint: 'blur(2px) / grayscale(1)' }),
+  f('cursor', '鼠标指针', 'effect', 'select', { options: ['auto', 'default', 'pointer', 'text', 'move', 'not-allowed'] }),
+
+  // ---------- 定位 ----------
+  f('position', 'position', 'position', 'select', {
+    options: ['static', 'relative', 'absolute', 'fixed', 'sticky']
+  }),
+  f('top', 'top', 'position', 'text'),
+  f('right', 'right', 'position', 'text'),
+  f('bottom', 'bottom', 'position', 'text'),
+  f('left', 'left', 'position', 'text'),
+  f('inset', 'inset', 'position', 'text', { hint: '0' }),
+  f('z-index', 'z-index', 'position', 'number'),
+  f('float', 'float', 'position', 'select', { options: ['none', 'left', 'right'] }),
+  f('clear', 'clear', 'position', 'select', { options: ['none', 'left', 'right', 'both'] })
+];
+
+const BY_PROP = new Map(CSS_FIELDS.map((field) => [field.prop, field]));
+
+export function cssField(prop: string): CssField | undefined {
+  return BY_PROP.get(prop);
+}
+
+export function fieldsOfGroup(group: CssGroupId): CssField[] {
+  return CSS_FIELDS.filter((field) => field.group === group);
+}
+
+/** 允许的 CSS 属性名：只放行 schema 内属性 + `--*` 自定义属性，避免把任意字符串写进覆盖类 */
+export function isKnownCssProp(prop: string): boolean {
+  return BY_PROP.has(prop) || /^--[a-zA-Z0-9_-]+$/.test(prop);
+}
+
+const UNSAFE_VALUE = /javascript:|expression\s*\(|-moz-binding|<|>/i;
+
+/**
+ * 取值校验：语法交给浏览器 `CSS.supports`，另加注入字符黑名单。
+ * 无 `CSS` 全局（部分测试环境）时退化为黑名单校验。
+ */
+export function isValidCssValue(prop: string, value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed === '') return false;
+  if (UNSAFE_VALUE.test(trimmed)) return false;
+  if (prop.startsWith('--')) return true;
+  const css = (globalThis as { CSS?: typeof CSS }).CSS;
+  if (css && typeof css.supports === 'function') {
+    try {
+      return css.supports(prop, trimmed);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}

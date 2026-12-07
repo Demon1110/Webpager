@@ -44,6 +44,12 @@ function renderItems(items: NavItem[], variant: NavVariant, depth = 0): string {
     .join('');
 }
 
+/** 按变体渲染导航列表 HTML（展开后的普通节点也用它填内容） */
+export function navHtml(variant: string, nav: NavItem[]): string {
+  const resolved: NavVariant = variant === 'stack' ? 'stack' : variant === 'drawer' ? 'drawer' : 'inline';
+  return renderItems(nav, resolved);
+}
+
 /** 把模板里的 `data-wp-nav` 占位元素替换成导航列表 */
 export function injectNav(html: string, nav: NavItem[]): string {
   return html.replace(

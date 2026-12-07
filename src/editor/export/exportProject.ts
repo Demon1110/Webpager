@@ -3,6 +3,7 @@
  * 只有一种产物形态：独立静态站点。
  */
 import type { AssetMeta, Project } from '../model/types';
+import { withMotionScript } from '../motion/motion';
 import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
 import { hasBlocker, validate, type ValidationRecord } from '../validate/validators';
 import { buildZip, type ZipEntry } from './zip';
@@ -66,7 +67,7 @@ export function exportProject(
       const html = renderDocument(page, ctx);
       htmlByPage.set(page.id, html);
       const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
-      files.push({ path, data: bytesOf(html) });
+      files.push({ path, data: bytesOf(options.motionJs ? withMotionScript(html) : html) });
     } catch (error) {
       renderErrors.push({ page: page.id, path: page.path, message: error instanceof Error ? error.message : String(error) });
     }

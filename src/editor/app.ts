@@ -8,9 +8,11 @@ import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
 import { createFragmentFromHtml } from './fragments/createFromHtml';
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
+import { expandFragment } from './fragments/expand';
 import { allFragments, BASIC_COMPONENTS, BUILTIN_FRAGMENTS, fragmentIds, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
-import { collectFingerprint } from './geometry/fingerprint';
+import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import {
+    cloneSubtree,
     createElementNode,
     createEmptyProject,
     createPageNode,
@@ -21,10 +23,13 @@ import {
     pathOf,
     resolvePath
 } from './model/project';
-import type { AssetMeta, ElementNode, NavItem, Node, Page, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
-import { collectClassNames, renderNode, type RenderContext } from './render/renderNode';
+import type { AnimSpec, AssetMeta, ElementNode, NavItem, Node, Page, PageNode, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
+import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
 import { downloadProject, importProject, projectFileName } from './storage/projectIO';
 import { ProjectStorage } from './storage/projectStorage';
+import { attrFieldsFor, BOOLEAN_ATTRS, isValidAttrName, urlAttrsOf, type AttrField } from './style/attrsSchema';
+import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, type CssField } from './style/cssProps';
 import { baseCss } from './styles/base';
 import { mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { validate } from './validate/validators';
@@ -39,6 +44,9 @@ const SPACING_OPTIONS: { value: SpacingToken; label: string }[] = [
 ];
 
 const SWATCHES = ['#134e4a', '#0f766e', '#0d9488', '#14b8a6', '#ea580c', '#dc2626', '#475569', '#ffffff'];
+
+/** 左侧"任意元素"快捷标签：插入的是空节点，不是预设组件 */
+const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
 const VIEWPORT_PRESETS = [
   { label: '自适应', value: 0 },
@@ -57,6 +65,8 @@ export class EditorApp {
   private project: Project;
   private selectedPageId: string;
   private selectedId: string | null = null;
+  /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
+  private revealedId: string | null = null;
   private history: HistoryEntry[] = [];
   private future: HistoryEntry[] = [];
   private readonly runtime: TailwindRuntimeHandle;
@@ -70,6 +80,9 @@ export class EditorApp {
   private readonly statusEl: HTMLElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
+  /** 画布上的悬浮工具条（GrapesJS 式），常驻 body，随选中节点定位 */
+  private floatBar: HTMLElement | null = null;
+  private floatMenu: HTMLElement | null = null;
 
   constructor(private readonly root: HTMLElement, project: Project) {
     this.project = project;
@@ -95,6 +108,8 @@ export class EditorApp {
       onDrop: (payload, target) => this.drop(payload, target),
       onDragStateChange: (active) => {
         this.canvas.dataset.dragging = String(active);
+        this.floatBar?.classList.toggle('is-dragging', active);
+        if (active) this.hideFloatMenu();
       }
     });
 
@@ -205,7 +220,17 @@ export class EditorApp {
         return;
       }
       const card = target.closest<HTMLElement>('[data-fragment]');
-      if (!card) return;
+      if (!card) {
+        if (target.closest('#wp-el-insert')) {
+          const input = this.must<HTMLInputElement>('#wp-el-tag');
+          this.insertElement(input.value, this.page().root.id, undefined);
+          input.value = '';
+          return;
+        }
+        const elButton = target.closest<HTMLElement>('[data-element]');
+        if (elButton) this.insertElement(elButton.dataset.element!, this.page().root.id, undefined);
+        return;
+      }
       this.insertFragment(card.dataset.fragment!, this.page().root.id, undefined);
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('keydown', (event) => {
@@ -273,9 +298,10 @@ export class EditorApp {
       this.history = [];
       this.future = [];
       this.must<HTMLInputElement>('#wp-project-name').value = this.project.name;
+      const migrated = this.expandLegacyInstances();
       this.persist();
       this.render();
-      this.toast('工程已导入');
+      this.toast(migrated > 0 ? `工程已导入，${migrated} 个旧片段实例已展开为可编辑节点` : '工程已导入');
     });
 
     const imageInput = this.must<HTMLInputElement>('#wp-file-image');
@@ -291,6 +317,9 @@ export class EditorApp {
       }
     });
 
+    window.addEventListener('resize', () => this.positionFloatBar());
+    this.must<HTMLElement>('.wp-stage-scroll').addEventListener('scroll', () => this.positionFloatBar(), { passive: true });
+
     window.addEventListener('keydown', (event) => {
       const meta = event.ctrlKey || event.metaKey;
       if (meta && event.key.toLowerCase() === 'z') {
@@ -300,11 +329,18 @@ export class EditorApp {
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && this.selectedId) {
         const active = document.activeElement;
-        if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+        if (
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement ||
+          (active instanceof HTMLElement && active.isContentEditable)
+        )
+          return;
         event.preventDefault();
         this.removeNode(this.selectedId);
       }
       if (event.key === 'Escape') {
+        this.hideFloatMenu();
         this.selectedId = null;
         this.render();
       }
@@ -318,10 +354,95 @@ export class EditorApp {
     if (saved) {
       this.project = saved;
       this.must<HTMLInputElement>('#wp-project-name').value = saved.name;
+      const migrated = this.expandLegacyInstances();
+      const repaired = this.repairNavPlaceholders();
       this.render();
-      this.toast('已恢复上次编辑');
+      if (migrated > 0 || repaired > 0) {
+        this.persist();
+        this.toast(
+          migrated > 0
+            ? `已把 ${migrated} 个旧片段实例展开成可编辑节点`
+            : '已修复导航占位（导航项仍由站点导航统一驱动）'
+        );
+      } else {
+        this.toast('已恢复上次编辑');
+      }
     }
     this.setStatus(this.storage.state.mode === 'memory' ? '仅内存' : '已保存', this.storage.state.mode === 'memory' ? 'error' : undefined);
+  }
+
+  /**
+   * 导航占位修复：早期展开实现会丢掉 `data-wp-nav` 属性，导致导航列表空掉。
+   * 空 `<nav>` 一定是模板占位（导航项来自工程 nav，不在节点树里），按来源片段的变体补回。
+   */
+  private repairNavPlaceholders(): number {
+    let count = 0;
+    const variantOf = (fragmentId: string): string | null => {
+      const fragment = getFragment(fragmentId);
+      if (!fragment) return null;
+      const match = /data-wp-nav="([a-z]+)"/.exec(fragment.templateHtml);
+      return match ? match[1] : null;
+    };
+    const walk = (node: Node, inherited: string | null) => {
+      if (node.kind === 'text') return;
+      // sourceFragmentId 只标在展开根上，变体沿子树继承
+      const want = (node.sourceFragmentId ? variantOf(node.sourceFragmentId) : null) ?? inherited;
+      for (const child of node.children ?? []) {
+        if (
+          want &&
+          child.kind === 'element' &&
+          child.tag === 'nav' &&
+          (child.children?.length ?? 0) === 0 &&
+          !child.attrs['data-wp-nav']
+        ) {
+          child.attrs['data-wp-nav'] = want;
+          count += 1;
+        }
+        walk(child, want);
+      }
+    };
+    for (const page of this.project.pages) walk(page.root, null);
+    return count;
+  }
+
+  /**
+   * 旧数据迁移：历史工程里的"片段实例"内部元素不可点选，加载时原地展开成普通节点树。
+   * 展开结果与实例渲染同源（同一份模板 + 已填参数 + 已放入 slot 的子节点），视觉不变。
+   */
+  private expandLegacyInstances(): number {
+    let count = 0;
+    const ctx: RenderContext = { mode: 'export', nav: this.project.nav, assets: this.project.assets, overrides: new Map() };
+    const walk = (node: Node): Node => {
+      if (node.kind === 'text') return node;
+      const copy: ElementNode = { ...node };
+      if (copy.children) copy.children = copy.children.map(walk);
+      if (copy.slots) {
+        copy.slots = Object.fromEntries(Object.entries(copy.slots).map(([name, list]) => [name, list.map(walk)]));
+      }
+      if (!copy.fragment) return copy;
+      const fragment = getFragment(copy.fragment.id);
+      if (!fragment) return copy;
+      const slotsHtml: Record<string, string> = {};
+      for (const [name, list] of Object.entries(copy.slots ?? {})) {
+        slotsHtml[name] = list.map((child) => renderNode(child, ctx)).join('');
+      }
+      const expanded = expandFragment(
+        {
+          id: fragment.id,
+          templateHtml: fragment.templateHtml,
+          scopeClass: fragment.scopeClass,
+          params: fragment.params
+        },
+        copy.props ?? {},
+        slotsHtml
+      );
+      if (!expanded) return copy;
+      if (copy.anim) expanded.anim = copy.anim;
+      count += 1;
+      return expanded;
+    };
+    for (const page of this.project.pages) page.root = walk(page.root) as PageNode;
+    return count;
   }
 
   private persist(): void {
@@ -336,7 +457,7 @@ export class EditorApp {
 
   // ---------- 提交 ----------
 
-  private commit(label: string, patches: Patch[]): void {
+  private commit(label: string, patches: Patch[], keepInspector = false): void {
     const pageId = this.page().id;
     const command: Command = { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, patches };
     const result = applyCommand(this.project, command, pageId);
@@ -344,7 +465,9 @@ export class EditorApp {
     this.history.push({ kind: 'node', pageId, command, inverse: result.inverse });
     this.future = [];
     this.persist();
-    this.render();
+    // 属性面板连续录入时保留检查器 DOM，避免每改一项就丢焦点
+    if (keepInspector) this.renderCanvas();
+    else this.render();
   }
 
   /** 导航与页面级改动：整段快照入栈，撤销同样可逆 */
@@ -418,21 +541,56 @@ export class EditorApp {
       else if (spec.type === 'number') props[spec.key] = spec.min ?? 1;
       else props[spec.key] = '';
     }
-    const slots: Record<string, Node[]> = {};
-    for (const spec of fragment.slots) slots[spec.name] = [];
 
-    const node = createElementNode('div', {
-      fragment: { id: fragmentId },
-      props,
-      slots,
-      children: [],
-      attrs: {}
-    });
+    // 万物皆节点：组件插入即展开成普通节点树，之后每个元素都能单独选中、拖拽、改属性
+    const node = expandFragment(
+      {
+        id: fragment.id,
+        templateHtml: fragment.templateHtml,
+        scopeClass: fragment.scopeClass,
+        params: fragment.params
+      },
+      props
+    );
+    if (!node) return;
+
     const parentPath = this.pathOf(containerId);
     if (!parentPath) return;
     this.commit(`插入 ${fragment.name}`, [
       { op: 'insert', path: parentPath, slot, index, after: node }
     ]);
+    this.selectedId = node.id;
+    this.render();
+  }
+
+  /** 插入一个空元素节点（任意标签名），这是"任意元素皆可为节点"的入口 */
+  private insertElement(tag: string, containerId: string, slot: string | undefined, index?: number): void {
+    const name = tag.trim().toLowerCase();
+    if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+      this.toast('标签名不合法');
+      return;
+    }
+    const defaults: Record<string, Partial<ElementNode>> = {
+      div: { classList: [], children: [] },
+      section: { children: [] },
+      p: { children: [] },
+      h1: { children: [] },
+      h2: { children: [] },
+      h3: { children: [] },
+      a: { attrs: { href: '#' }, children: [] },
+      img: { attrs: { src: '', alt: '' } },
+      button: { attrs: { type: 'button' }, children: [] },
+      input: { attrs: { type: 'text' } },
+      textarea: { attrs: { rows: '4' } },
+      ul: { children: [] },
+      li: { children: [] },
+      span: { children: [] }
+    };
+    const init = defaults[name] ?? { children: [] };
+    const node = createElementNode(name, init);
+    const parentPath = this.pathOf(containerId);
+    if (!parentPath) return;
+    this.commit(`插入 <${name}>`, [{ op: 'insert', path: parentPath, slot, index, after: node }]);
     this.selectedId = node.id;
     this.render();
   }
@@ -496,14 +654,14 @@ export class EditorApp {
     this.render();
   }
 
-  private updateNode(nodeId: string, mutate: (node: ElementNode) => void): void {
+  private updateNode(nodeId: string, mutate: (node: ElementNode) => void, keepInspector = false): void {
     const node = this.nodeOf(nodeId);
     if (!node || node.kind !== 'element') return;
     const clone = structuredClone(node);
     mutate(clone);
     const path = this.pathOf(nodeId);
     if (!path) return;
-    this.commit('编辑节点', [{ op: 'replace', path, after: clone }]);
+    this.commit('编辑节点', [{ op: 'replace', path, after: clone }], keepInspector);
   }
 
   private addAsset(meta: AssetMeta, blob: Blob | null): void {
@@ -542,9 +700,31 @@ export class EditorApp {
       : `<div class="wp-canvas-empty">从左侧拖一个片段到这里开始搭建页面</div>`;
     this.runtime.ensure(collectClassNames(page.root));
 
+    // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本
+    const overrideCss = buildOverrideCss(overrides);
+    let overrideStyle = document.getElementById('wp-overrides') as HTMLStyleElement | null;
+    if (!overrideStyle) {
+      overrideStyle = document.createElement('style');
+      overrideStyle.id = 'wp-overrides';
+      document.head.appendChild(overrideStyle);
+    }
+    if (overrideStyle.textContent !== overrideCss) overrideStyle.textContent = overrideCss;
+
     if (this.selectedId) {
       const el = this.canvas.querySelector<HTMLElement>(`[data-wp-id="${cssEscape(this.selectedId)}"]`);
       el?.classList.add('wp-selected');
+      // 选中变化时把节点带进可视区（只滚画布这一栏，不动窗口与其它栏）
+      if (el && this.revealedId !== this.selectedId) {
+        const scroller = el.closest<HTMLElement>('.wp-stage-scroll');
+        if (scroller) {
+          const box = el.getBoundingClientRect();
+          const view = scroller.getBoundingClientRect();
+          if (box.top < view.top + 8 || box.bottom > view.bottom - 8) {
+            scroller.scrollTop += box.top - view.top - 24;
+          }
+        }
+        this.revealedId = this.selectedId;
+      }
     }
 
     this.must<HTMLElement>('#wp-canvas-meta').textContent = `${countNodes(page.root)} 节点`;
@@ -552,6 +732,146 @@ export class EditorApp {
     this.undoBtn.disabled = this.history.length === 0;
     this.redoBtn.disabled = this.future.length === 0;
     this.renderPages();
+    this.positionFloatBar();
+  }
+
+  // ---------- 画布悬浮工具条（GrapesJS 式选中工具条） ----------
+
+  private ensureFloatBar(): HTMLElement {
+    if (this.floatBar) return this.floatBar;
+    const bar = document.createElement('div');
+    bar.className = 'wp-float-bar';
+    bar.hidden = true;
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', '节点操作');
+    bar.innerHTML = `
+      <button type="button" data-float-action="select-parent" title="选中父级">↑</button>
+      <button type="button" data-float-action="move" title="拖动调整位置">✥</button>
+      <button type="button" data-float-action="duplicate" title="复制节点">⧉</button>
+      <button type="button" data-float-action="delete" title="删除节点" class="wp-float-danger">✕</button>
+      <button type="button" data-float-action="more" title="更多操作">⋯</button>
+    `;
+
+    bar.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action]');
+      if (!btn || !this.selectedId) return;
+      const action = btn.dataset.floatAction;
+      if (action === 'more') {
+        this.toggleFloatMenu(btn);
+        return;
+      }
+      this.runNodeAction(action!, this.selectedId);
+    });
+
+    // 拖动按钮：直接启动画布内移动（等价于 Alt + 拖动），拖动期间工具条让出命中
+    bar.querySelector<HTMLElement>('[data-float-action="move"]')?.addEventListener('pointerdown', (event) => {
+      if (!this.selectedId) return;
+      event.preventDefault();
+      this.drag.start(event, { kind: 'node', nodeId: this.selectedId });
+    });
+
+    document.body.append(bar);
+    this.floatBar = bar;
+
+    // 点工具条与菜单以外的任何地方收掉菜单
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!this.floatMenu) return;
+        const target = event.target as HTMLElement;
+        if (this.floatMenu.contains(target) || target.closest('[data-float-action="more"]')) return;
+        this.hideFloatMenu();
+      },
+      true
+    );
+
+    return bar;
+  }
+
+  private toggleFloatMenu(anchor: HTMLElement): void {
+    if (this.floatMenu) {
+      this.hideFloatMenu();
+      return;
+    }
+    const menu = document.createElement('div');
+    menu.className = 'wp-float-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `
+      <button type="button" data-menu-action="up">上移一层</button>
+      <button type="button" data-menu-action="down">下移一层</button>
+      <button type="button" data-menu-action="select-parent">选中父级</button>
+      <button type="button" data-menu-action="image">插入图片</button>
+      <button type="button" data-menu-action="delete" class="wp-float-danger">删除节点</button>
+    `;
+    menu.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-menu-action]');
+      if (!btn || !this.selectedId) return;
+      const action = btn.dataset.menuAction!;
+      this.hideFloatMenu();
+      if (action === 'image') {
+        this.must<HTMLInputElement>('#wp-file-image').click();
+        return;
+      }
+      this.runNodeAction(action, this.selectedId);
+    });
+    document.body.append(menu);
+    const box = anchor.getBoundingClientRect();
+    menu.style.top = `${box.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(box.right - 140, window.innerWidth - 150))}px`;
+    this.floatMenu = menu;
+  }
+
+  private hideFloatMenu(): void {
+    this.floatMenu?.remove();
+    this.floatMenu = null;
+  }
+
+  private runNodeAction(action: string, nodeId: string): void {
+    if (action === 'select-parent') {
+      const parent = this.parentOf(nodeId);
+      if (!parent || parent.id === this.page().root.id) {
+        this.toast('已经是顶层节点');
+        return;
+      }
+      this.selectedId = parent.id;
+      this.revealedId = null;
+      this.render();
+      return;
+    }
+    if (action === 'up') this.nudge(nodeId, -1);
+    else if (action === 'down') this.nudge(nodeId, 1);
+    else if (action === 'duplicate') this.duplicateNode(nodeId);
+    else if (action === 'delete') this.removeNode(nodeId);
+  }
+
+  private positionFloatBar(): void {
+    const bar = this.ensureFloatBar();
+    if (!this.selectedId) this.hideFloatMenu();
+    const el = this.selectedId
+      ? this.canvas.querySelector<HTMLElement>(`[data-wp-id="${cssEscape(this.selectedId)}"]`)
+      : null;
+    if (!el) {
+      bar.hidden = true;
+      return;
+    }
+    const box = el.getBoundingClientRect();
+    const scroller = el.closest<HTMLElement>('.wp-stage-scroll');
+    const view = scroller?.getBoundingClientRect();
+    const visible = !view || (box.bottom > view.top + 8 && box.top < view.bottom - 8);
+    if (!visible || box.width === 0) {
+      bar.hidden = true;
+      this.hideFloatMenu();
+      return;
+    }
+    const height = 32;
+    const viewTop = (view?.top ?? 0) + 4;
+    const viewBottom = (view?.bottom ?? window.innerHeight) - height - 4;
+    const above = box.top - height - 6;
+    // 元素顶部滚出时把工具条吸附在可视区顶部，仍可点到；完全离开才隐藏
+    const top = Math.min(Math.max(above >= viewTop ? above : box.top + 4, viewTop), viewBottom);
+    bar.hidden = false;
+    bar.style.top = `${top}px`;
+    bar.style.left = `${Math.max(8, Math.min(box.right - 150, window.innerWidth - 160))}px`;
   }
 
   // ---------- 片段库（内置 + 自建） ----------
@@ -580,7 +900,7 @@ export class EditorApp {
     const categories = [...new Set(BASIC_COMPONENTS.map((component) => component.category))];
 
     host.innerHTML = `
-      <section class="wp-rail-sec">
+      <section class="wp-rail-sec" data-filterable="1">
         <div class="wp-rail-group">基础组件 <span class="wp-chip">${BASIC_COMPONENTS.length}</span></div>
         <div class="wp-comp-grid">
           ${categories
@@ -595,18 +915,30 @@ export class EditorApp {
         </div>
       </section>
 
-      <section class="wp-rail-sec">
+      <section class="wp-rail-sec" data-filterable="1">
         <div class="wp-rail-group">内置片段 <span class="wp-chip">${BUILTIN_FRAGMENTS.length}</span></div>
         ${BUILTIN_FRAGMENTS.map((fragment) => card(fragment, false)).join('')}
       </section>
 
-      <section class="wp-rail-sec">
+      <section class="wp-rail-sec" data-filterable="1">
         <div class="wp-rail-group">自建片段 <span class="wp-chip">${custom.length}</span></div>
         ${
           custom.length
             ? custom.map((fragment) => card(fragment, true)).join('')
             : '<p class="wp-frag-empty">把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。</p>'
         }
+      </section>
+
+      <section class="wp-rail-sec" data-element-sec="1">
+        <div class="wp-rail-group">任意元素 <span class="wp-chip">HTML</span></div>
+        <div class="wp-el-grid">
+          ${ELEMENT_TAGS.map((tag) => `<button class="wp-el" type="button" data-element="${tag}" title="插入 &lt;${tag}&gt;">&lt;${tag}&gt;</button>`).join('')}
+        </div>
+        <div class="wp-el-add">
+          <input class="wp-input" id="wp-el-tag" placeholder="任意标签，如 figure" aria-label="标签名">
+          <button class="wp-btn" type="button" id="wp-el-insert">插入</button>
+        </div>
+        <p class="wp-frag-empty">插入的是空节点，样式与属性都在右侧面板里配——任何元素都是可拖拽的节点。</p>
       </section>`;
 
     this.must<HTMLElement>('#wp-frag-count').textContent = `${allFragments().length} 个`;
@@ -627,7 +959,7 @@ export class EditorApp {
       const visible = [...this.root.querySelectorAll<HTMLElement>(`[data-cat="${category}"]`)].some((tile) => tile.style.display !== 'none');
       label.style.display = visible ? '' : 'none';
     }
-    for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec')) {
+    for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec[data-filterable="1"]')) {
       const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment]')].some((card) => card.style.display !== 'none');
       section.style.display = visible ? '' : 'none';
     }
@@ -637,7 +969,7 @@ export class EditorApp {
     let total = 0;
     const visit = (node: Node) => {
       if (node.kind === 'text') return;
-      if (node.fragment?.id === fragmentId) total += 1;
+      if (node.fragment?.id === fragmentId || node.sourceFragmentId === fragmentId) total += 1;
       for (const child of node.children ?? []) visit(child);
       for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
     };
@@ -923,6 +1255,160 @@ export class EditorApp {
     </div></details>`;
   }
 
+  /** 读画布上该节点的计算值，用于"继承自父级 / 默认值"提示 */
+  private computedStyleOf(nodeId: string, prop: string): string {
+    const el = this.canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
+    if (!el) return '';
+    const value = getComputedStyle(el).getPropertyValue(prop).trim();
+    return value;
+  }
+
+  private cssRowHtml(node: ElementNode, field: CssField): string {
+    const raw = node.inlineStyle?.[field.prop] ?? '';
+    const set = raw.trim() !== '';
+    let placeholder = field.hint ?? '';
+    if (field.inherited && !set) {
+      const inherited = this.computedStyleOf(node.id, field.prop);
+      if (inherited) placeholder = `继承 ${inherited}`;
+    }
+    const control =
+      field.type === 'select'
+        ? `<select class="wp-select wp-css-input" data-css="${field.prop}">
+             <option value="">${field.inherited ? '继承' : '默认'}</option>
+             ${(field.options ?? [])
+               .map((option) => `<option value="${escapeAttr(option)}" ${raw === option ? 'selected' : ''}>${escapeHtml(option)}</option>`)
+               .join('')}
+           </select>`
+        : `<input class="wp-input wp-css-input" data-css="${field.prop}" value="${escapeAttr(raw)}" placeholder="${escapeAttr(placeholder)}"${
+            field.type === 'number' ? ' inputmode="decimal"' : ''
+          }>`;
+    const picker =
+      field.type === 'color'
+        ? `<input class="wp-css-color" type="color" data-css-pick="${field.prop}" value="${hexColorOf(raw)}" aria-label="${escapeAttr(
+            field.label
+          )} 取色">`
+        : '';
+    return `<div class="wp-css-row ${set ? 'is-set' : ''}">
+      <label class="wp-css-label" title="${escapeAttr(field.prop)}">${escapeHtml(field.label)}${
+        field.inherited ? '<span class="wp-css-inherit" title="CSS 可继承属性">↧</span>' : ''
+      }</label>
+      <span class="wp-css-controls">${control}${picker}
+        <button class="wp-css-reset" type="button" data-css-reset="${field.prop}" title="清空（回到继承/默认）" ${
+          set ? '' : 'hidden'
+        }>↺</button>
+      </span>
+    </div>`;
+  }
+
+  /** 通用 CSS 属性面板：按分组折叠，已设置的自定义属性置顶 */
+  private cssPanelHtml(node: ElementNode): string {
+    const inline = node.inlineStyle ?? {};
+    const custom = Object.keys(inline).filter((prop) => !cssField(prop));
+    const setCount = Object.keys(inline).length;
+    const groups = CSS_GROUPS.map((group, index) => {
+      const fields = CSS_FIELDS.filter((field) => field.group === group.id);
+      const hasValue = fields.some((field) => (inline[field.prop] ?? '').trim() !== '');
+      return `<details class="wp-css-group" ${hasValue || (index === 0 && setCount === 0) ? 'open' : ''}>
+        <summary>${group.label}${hasValue ? '<span class="wp-css-dot" title="本组有设置"></span>' : ''}</summary>
+        <div class="wp-css-body">${fields.map((field) => this.cssRowHtml(node, field)).join('')}</div>
+      </details>`;
+    }).join('');
+
+    const customHtml = custom.length
+      ? `<details class="wp-css-group" open><summary>自定义属性<span class="wp-css-dot"></span></summary>
+          <div class="wp-css-body">${custom
+            .map(
+              (prop) => `<div class="wp-css-row is-set">
+                <label class="wp-css-label">${escapeHtml(prop)}</label>
+                <span class="wp-css-controls">
+                  <input class="wp-input wp-css-input" data-css="${escapeAttr(prop)}" value="${escapeAttr(inline[prop])}">
+                  <button class="wp-css-reset" type="button" data-css-reset="${escapeAttr(prop)}" title="删除该属性">↺</button>
+                </span>
+              </div>`
+            )
+            .join('')}</div></details>`
+      : '';
+
+    return `<details class="wp-section" open><summary>样式 · CSS<span class="wp-chip">${setCount} 项</span></summary>
+      <div class="wp-section-body wp-css-panel">
+        ${customHtml}
+        ${groups}
+        <div class="wp-attr-add">
+          <input class="wp-input" id="wp-css-prop" placeholder="属性名，如 grid-template-columns" aria-label="CSS 属性名">
+          <input class="wp-input" id="wp-css-value" placeholder="值，如 repeat(3, 1fr)" aria-label="CSS 值">
+          <button class="wp-btn" type="button" id="wp-css-add">添加</button>
+        </div>
+        <span class="wp-empty-hint">取值就是 CSS 原生写法；清空即回到继承或默认。全部写进覆盖类，导出与画布同一份。</span>
+      </div>
+    </details>`;
+  }
+
+  private attrRowHtml(node: ElementNode, field: AttrField): string {
+    const raw = node.attrs[field.key];
+    const value = raw ?? '';
+    if (field.type === 'boolean') {
+      return `<label class="wp-attr-check"><input type="checkbox" data-attr="${field.key}" ${raw !== undefined ? 'checked' : ''}> <span>${escapeHtml(
+        field.label
+      )}</span></label>`;
+    }
+    if (field.type === 'select') {
+      return `<div class="wp-css-row"><label class="wp-css-label">${escapeHtml(field.label)}</label>
+        <span class="wp-css-controls"><select class="wp-select wp-css-input" data-attr="${field.key}">
+          <option value="">默认</option>
+          ${(field.options ?? [])
+            .map((option) => `<option value="${escapeAttr(option)}" ${value === option ? 'selected' : ''}>${escapeHtml(option)}</option>`)
+            .join('')}
+        </select></span></div>`;
+    }
+    const type = field.type === 'number' ? 'number' : 'text';
+    return `<div class="wp-css-row"><label class="wp-css-label">${escapeHtml(field.label)}</label>
+      <span class="wp-css-controls"><input class="wp-input wp-css-input" type="${type}" data-attr="${field.key}" value="${escapeAttr(
+        value
+      )}" placeholder="${escapeAttr(field.hint ?? '')}"></span></div>`;
+  }
+
+  /** 标签专有属性面板（HTML 原生属性） */
+  private attrsPanelHtml(node: ElementNode): string {
+    const fields = attrFieldsFor(node.tag);
+    const known = new Set(fields.map((field) => field.key));
+    const extra = Object.keys(node.attrs).filter((key) => !known.has(key));
+    const extraHtml = extra.length
+      ? `<details class="wp-css-group"><summary>其他属性<span class="wp-css-dot"></span></summary><div class="wp-css-body">${extra
+          .map(
+            (key) => `<div class="wp-css-row is-set"><label class="wp-css-label">${escapeHtml(key)}</label>
+              <span class="wp-css-controls">
+                <input class="wp-input wp-css-input" data-attr="${escapeAttr(key)}" value="${escapeAttr(node.attrs[key] ?? '')}">
+                <button class="wp-css-reset" type="button" data-attr-reset="${escapeAttr(key)}" title="删除该属性">↺</button>
+              </span></div>`
+          )
+          .join('')}</div></details>`
+      : '';
+
+    return `<details class="wp-section"><summary>标签属性 · &lt;${escapeHtml(node.tag)}&gt;<span class="wp-chip">${
+      Object.keys(node.attrs).length
+    }</span></summary>
+      <div class="wp-section-body wp-css-panel">
+        ${fields.map((field) => this.attrRowHtml(node, field)).join('')}
+        ${extraHtml}
+        <div class="wp-attr-add">
+          <input class="wp-input" id="wp-attr-key" placeholder="属性名，如 aria-label" aria-label="属性名">
+          <input class="wp-input" id="wp-attr-value" placeholder="值" aria-label="属性值">
+          <button class="wp-btn" type="button" id="wp-attr-add">添加</button>
+        </div>
+      </div>
+    </details>`;
+  }
+
+  /** 元素只有一个文本子节点时，直接编辑文字（文本节点本身不占画布 DOM，无法点选） */
+  private textPanelHtml(node: ElementNode): string {
+    const children = node.children ?? [];
+    if (children.length !== 1 || children[0].kind !== 'text') return '';
+    const child = children[0];
+    return `<details class="wp-section" open><summary>文本内容</summary><div class="wp-section-body">
+      <textarea class="wp-textarea" rows="3" data-text-node="${child.id}">${escapeHtml(child.text)}</textarea>
+    </div></details>`;
+  }
+
   private renderInspector(): void {
     const node = this.selectedId ? this.nodeOf(this.selectedId) : null;
     if (!node || node.kind !== 'element') {
@@ -986,8 +1472,18 @@ export class EditorApp {
 
     this.inspector.innerHTML = `
       <div class="wp-inspector-head">
-        <h2 class="wp-inspector-title">${fragment ? fragment.name : node.tag}</h2>
-        <p class="wp-inspector-sub">${fragment ? `片段 ${fragment.id}` : node.id}</p>
+        <div class="wp-inspector-head-row">
+          <h2 class="wp-inspector-title">&lt;${escapeHtml(node.tag)}&gt;</h2>
+          <div class="wp-node-actions">
+            <button class="wp-icon-btn" type="button" data-node-action="up" title="上移" aria-label="上移">↑</button>
+            <button class="wp-icon-btn" type="button" data-node-action="down" title="下移" aria-label="下移">↓</button>
+            <button class="wp-icon-btn" type="button" data-node-action="duplicate" title="复制节点" aria-label="复制节点">⧉</button>
+            <button class="wp-icon-btn wp-icon-btn--danger" type="button" data-node-action="delete" title="删除节点" aria-label="删除节点">✕</button>
+          </div>
+        </div>
+        <p class="wp-inspector-sub">${
+          node.sourceFragmentId ? `来自 ${escapeHtml(getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId)} · ` : ''
+        }${node.id}</p>
       </div>
 
       ${
@@ -996,7 +1492,11 @@ export class EditorApp {
           : ''
       }
 
-      <details class="wp-section" open><summary>间距与排版</summary><div class="wp-section-body">
+      ${this.cssPanelHtml(node)}
+      ${this.attrsPanelHtml(node)}
+      ${this.textPanelHtml(node)}
+
+      <details class="wp-section"><summary>快捷样式 · 间距 / 圆角 / 配色</summary><div class="wp-section-body">
         ${spacingSelect('paddingY', '上下内边距')}
         ${spacingSelect('paddingX', '左右内边距')}
         ${spacingSelect('marginY', '上下外边距')}
@@ -1009,9 +1509,6 @@ export class EditorApp {
             <option value="center" ${intent.textAlign === 'center' ? 'selected' : ''}>居中</option>
             <option value="right" ${intent.textAlign === 'right' ? 'selected' : ''}>右</option>
           </select></label>
-      </div></details>
-
-      <details class="wp-section"><summary>颜色</summary><div class="wp-section-body">
         <label class="wp-field"><span>文字颜色</span>
           <input class="wp-input" type="color" data-intent-color="textColor" value="${intent.textColor ?? '#134e4a'}"></label>
         <label class="wp-field"><span>背景颜色</span>
@@ -1021,6 +1518,7 @@ export class EditorApp {
         <div class="wp-swatches">
           ${SWATCHES.map((color) => `<button class="wp-swatch" type="button" data-swatch="${color}" style="background:${color}" aria-label="使用 ${color}"></button>`).join('')}
         </div>
+        <span class="wp-empty-hint">间距与圆角在 Tailwind 节点上改写 utility 类，其余落覆盖类；颜色一律覆盖类。</span>
       </div></details>
 
       ${
@@ -1038,15 +1536,46 @@ export class EditorApp {
           : ''
       }
 
-      <details class="wp-section"><summary>结构</summary><div class="wp-section-body">
-        <div class="wp-row">
-          <button class="wp-btn" type="button" data-action="up">上移</button>
-          <button class="wp-btn" type="button" data-action="down">下移</button>
-        </div>
+      <details class="wp-section"><summary>入场动效${node.anim ? ` · ${node.anim.preset}` : ''}</summary><div class="wp-section-body">
+        <label class="wp-field"><span>预设</span>
+          <select class="wp-select" data-anim="preset">
+            <option value="">无</option>
+            ${MOTION_PRESETS.map(
+              (preset) => `<option value="${preset.value}" ${node.anim?.preset === preset.value ? 'selected' : ''}>${preset.label}</option>`
+            ).join('')}
+          </select></label>
+        ${
+          node.anim
+            ? `<label class="wp-field"><span>触发</span>
+                <select class="wp-select" data-anim="trigger">
+                  ${MOTION_TRIGGERS.map(
+                    (trigger) => `<option value="${trigger.value}" ${node.anim?.trigger === trigger.value ? 'selected' : ''}>${trigger.label}</option>`
+                  ).join('')}
+                </select></label>
+              <div class="wp-row">
+                <label class="wp-field"><span>延迟 (ms)</span>
+                  <input class="wp-input" type="number" min="0" max="2000" step="50" data-anim="delayMs" value="${node.anim.delayMs}"></label>
+                <label class="wp-field"><span>时长 (ms)</span>
+                  <input class="wp-input" type="number" min="200" max="1200" step="50" data-anim="durationMs" value="${node.anim.durationMs}"></label>
+              </div>
+              <label class="wp-field"><span>缓动</span>
+                <select class="wp-select" data-anim="easing">
+                  ${MOTION_EASINGS.map(
+                    (easing) => `<option value="${easing.value}" ${node.anim?.easing === easing.value ? 'selected' : ''}>${easing.label}</option>`
+                  ).join('')}
+                </select></label>
+              <label class="wp-field" ${node.anim.trigger === 'load' ? 'hidden' : ''}><span>只播一次</span>
+                <input type="checkbox" data-anim="once" ${node.anim.trigger !== 'load' && node.anim.once ? 'checked' : ''}></label>
+              <span class="wp-empty-hint">只在导出的站点里生效；画布保持静态终态，几何指纹不受影响。</span>`
+            : '<span class="wp-empty-hint">选择预设后出现触发方式与时长。</span>'
+        }
+      </div></details>
+
+      <details class="wp-section"><summary>更多</summary><div class="wp-section-body">
         <div class="wp-row">
           <button class="wp-btn" type="button" data-action="image">插入图片</button>
-          <button class="wp-btn" type="button" data-action="delete" style="color:#b91c1c">删除节点</button>
         </div>
+        <span class="wp-empty-hint">上移、下移、复制、删除在画布选中节点右上角的悬浮工具条上，也可以按 Delete 键删除。</span>
       </div></details>
       ${this.navEditorHtml()}`;
 
@@ -1069,7 +1598,163 @@ export class EditorApp {
     this.inspector.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
   }
 
+  /** 样式（CSS 原生属性）/ 标签属性 / 文本内容三块面板的交互 */
+  private bindStyleEditor(node: ElementNode): void {
+    const commitStyle = (prop: string, value: string | null) => {
+      this.updateNode(node.id, (clone) => {
+        const style = { ...(clone.inlineStyle ?? {}) };
+        if (value === null || value.trim() === '') delete style[prop];
+        else style[prop] = value.trim();
+        clone.inlineStyle = Object.keys(style).length > 0 ? style : undefined;
+      }, true);
+    };
+
+    // 键入即预览：直接改内存里的节点再重绘画布，检查器 DOM 不动（输入框不失焦）
+    const preview = (mutate: (live: ElementNode) => void) => {
+      const live = this.nodeOf(node.id);
+      if (!live || live.kind !== 'element') return;
+      mutate(live);
+      this.renderCanvas();
+      this.persist();
+    };
+
+    const markRow = (control: HTMLElement, set: boolean) => {
+      const row = control.closest<HTMLElement>('.wp-css-row');
+      row?.classList.toggle('is-set', set);
+      const reset = row?.querySelector<HTMLElement>('[data-css-reset]');
+      if (reset) reset.hidden = !set;
+    };
+
+    for (const control of this.inspector.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-css]')) {
+      const prop = control.dataset.css!;
+      const apply = (commit: boolean) => {
+        const value = control.value.trim();
+        if (value !== '' && !isValidCssValue(prop, value)) {
+          control.classList.add('is-invalid');
+          if (commit) this.toast(`「${value}」不是 ${prop} 的合法取值`);
+          return false;
+        }
+        control.classList.remove('is-invalid');
+        markRow(control, value !== '');
+        if (commit) {
+          commitStyle(prop, value === '' ? null : value);
+          return true;
+        }
+        preview((live) => {
+          const style = { ...(live.inlineStyle ?? {}) };
+          if (value === '') delete style[prop];
+          else style[prop] = value;
+          live.inlineStyle = Object.keys(style).length > 0 ? style : undefined;
+        });
+        return true;
+      };
+      control.addEventListener('input', () => apply(false));
+      control.addEventListener('change', () => {
+        apply(true);
+      });
+    }
+
+    for (const picker of this.inspector.querySelectorAll<HTMLInputElement>('[data-css-pick]')) {
+      const prop = picker.dataset.cssPick!;
+      picker.addEventListener('input', () => {
+        commitStyle(prop, picker.value);
+      });
+    }
+
+    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-css-reset]')) {
+      button.addEventListener('click', () => {
+        commitStyle(button.dataset.cssReset!, null);
+        this.renderInspector();
+      });
+    }
+
+    const cssAdd = this.inspector.querySelector<HTMLElement>('#wp-css-add');
+    if (cssAdd) {
+      const propInput = this.inspector.querySelector<HTMLInputElement>('#wp-css-prop')!;
+      const valueInput = this.inspector.querySelector<HTMLInputElement>('#wp-css-value')!;
+      cssAdd.addEventListener('click', () => {
+        const prop = propInput.value.trim().toLowerCase();
+        const value = valueInput.value.trim();
+        if (!prop) return this.toast('先填属性名');
+        if (!isKnownCssProp(prop)) return this.toast('该属性不在白名单：可用 schema 内属性或 --自定义属性');
+        if (!isValidCssValue(prop, value)) return this.toast(`「${value}」不是合法 CSS 值`);
+        commitStyle(prop, value);
+        this.renderInspector();
+      });
+    }
+
+    for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-attr]')) {
+      const key = control.dataset.attr!;
+      control.addEventListener('change', () => {
+        this.updateNode(node.id, (clone) => {
+          const next = { ...clone.attrs };
+          if (control instanceof HTMLInputElement && control.type === 'checkbox') {
+            if (control.checked) next[key] = BOOLEAN_ATTRS.has(key) ? '' : 'true';
+            else delete next[key];
+            clone.attrs = next;
+            return;
+          }
+          const value = (control as HTMLInputElement | HTMLSelectElement).value;
+          if (value.trim() === '' && !urlAttrsOf(clone.tag).has(key)) delete next[key];
+          else next[key] = value;
+          clone.attrs = next;
+        }, true);
+      });
+    }
+
+    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-attr-reset]')) {
+      button.addEventListener('click', () => {
+        const key = button.dataset.attrReset!;
+        this.updateNode(node.id, (clone) => {
+          const next = { ...clone.attrs };
+          delete next[key];
+          clone.attrs = next;
+        }, true);
+      });
+    }
+
+    const attrAdd = this.inspector.querySelector<HTMLElement>('#wp-attr-add');
+    if (attrAdd) {
+      const keyInput = this.inspector.querySelector<HTMLInputElement>('#wp-attr-key')!;
+      const valueInput = this.inspector.querySelector<HTMLInputElement>('#wp-attr-value')!;
+      attrAdd.addEventListener('click', () => {
+        const key = keyInput.value.trim().toLowerCase();
+        const value = valueInput.value.trim();
+        if (!isValidAttrName(key)) return this.toast('属性名不合法（小写字母开头，不能是事件或 style/class）');
+        if (/^(javascript|vbscript):/i.test(value)) return this.toast('该值不允许');
+        this.updateNode(node.id, (clone) => {
+          clone.attrs = { ...clone.attrs, [key]: value };
+        }, true);
+        this.renderInspector();
+      });
+    }
+
+    const textArea = this.inspector.querySelector<HTMLTextAreaElement>('[data-text-node]');
+    if (textArea) {
+      const textId = textArea.dataset.textNode!;
+      const write = (value: string) => {
+        const live = this.nodeOf(node.id);
+        if (!live || live.kind !== 'element' || !live.children) return;
+        const child = live.children.find((item) => item.id === textId);
+        if (child && child.kind === 'text') child.text = value;
+      };
+      textArea.addEventListener('input', () => {
+        write(textArea.value);
+        this.renderCanvas();
+        this.persist();
+      });
+      textArea.addEventListener('change', () => {
+        const value = textArea.value;
+        this.updateNode(node.id, (clone) => {
+          const child = clone.children?.find((item) => item.id === textId);
+          if (child && child.kind === 'text') child.text = value;
+        }, true);
+      });
+    }
+  }
+
   private bindInspector(node: ElementNode, fragment: ReturnType<typeof getFragment>): void {
+    this.bindStyleEditor(node);
     for (const input of this.inspector.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-prop]')) {
       const key = input.dataset.prop!;
       const spec = fragment?.params.find((param) => param.key === key);
@@ -1095,8 +1780,30 @@ export class EditorApp {
       });
     }
 
-    for (const select of this.inspector.querySelectorAll<HTMLSelectElement>('[data-intent]')) {
-      select.addEventListener('change', () => {
+    for (const field of this.inspector.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-anim]')) {
+      field.addEventListener('change', () => {
+        const key = field.dataset.anim!;
+        if (key === 'preset') {
+          const preset = field.value as AnimSpec['preset'] | '';
+          this.updateNode(node.id, (clone) => {
+            clone.anim = preset ? { ...(clone.anim ?? defaultAnim()), preset } : null;
+          });
+          return;
+        }
+        this.updateNode(node.id, (clone) => {
+          if (!clone.anim) return;
+          const anim = { ...clone.anim };
+          if (key === 'trigger') anim.trigger = field.value as AnimSpec['trigger'];
+          else if (key === 'easing') anim.easing = field.value as AnimSpec['easing'];
+          else if (key === 'once') anim.once = (field as HTMLInputElement).checked;
+          else if (key === 'delayMs') anim.delayMs = Math.min(2000, Math.max(0, Math.round(Number(field.value) / 50) * 50));
+          else if (key === 'durationMs') anim.durationMs = Math.min(1200, Math.max(200, Math.round(Number(field.value) / 50) * 50));
+          clone.anim = anim;
+        });
+      });
+    }
+
+    for (const select of this.inspector.querySelectorAll<HTMLSelectElement>('[data-intent]')) {      select.addEventListener('change', () => {
         const key = select.dataset.intent as keyof StyleIntent;
         const value = select.value as SpacingToken;
         this.updateNode(node.id, (clone) => {
@@ -1128,8 +1835,19 @@ export class EditorApp {
       });
     }
 
+    for (const btn of this.inspector.querySelectorAll<HTMLElement>('[data-node-action]')) {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.nodeAction;
+        if (action === 'up') this.nudge(node.id, -1);
+        else if (action === 'down') this.nudge(node.id, 1);
+        else if (action === 'duplicate') this.duplicateNode(node.id);
+        else if (action === 'delete') this.removeNode(node.id);
+      });
+    }
+
     this.inspector.querySelector('[data-action="up"]')?.addEventListener('click', () => this.nudge(node.id, -1));
     this.inspector.querySelector('[data-action="down"]')?.addEventListener('click', () => this.nudge(node.id, 1));
+    this.inspector.querySelector('[data-action="duplicate"]')?.addEventListener('click', () => this.duplicateNode(node.id));
     this.inspector.querySelector('[data-action="delete"]')?.addEventListener('click', () => this.removeNode(node.id));
     this.inspector.querySelector('[data-action="image"]')?.addEventListener('click', () => {
       this.must<HTMLInputElement>('#wp-file-image').click();
@@ -1157,6 +1875,20 @@ export class EditorApp {
         this.render();
       });
     }
+  }
+
+  private duplicateNode(nodeId: string): void {
+    const location = this.locationOf(nodeId);
+    const source = findNode(this.page().root, nodeId);
+    if (!location || !source) return;
+    const parentPath = this.pathOf(location.parentId);
+    if (!parentPath) return;
+    const copy = cloneSubtree(source);
+    this.commit('复制节点', [
+      { op: 'insert', path: parentPath, slot: location.slot, index: location.index + 1, after: copy }
+    ]);
+    this.selectedId = copy.id;
+    this.render();
   }
 
   private nudge(nodeId: string, delta: number): void {
@@ -1214,9 +1946,12 @@ export class EditorApp {
   private buildExport(geometryDrift?: { nodeId: string; viewport: number; deltaPx: number }[]) {
     const utilitiesCss = this.runtime.snapshot();
     const usedFragments = new Set<string>();
+    let usesMotion = false;
     const visit = (node: Node) => {
       if (node.kind === 'text') return;
       if (node.fragment) usedFragments.add(node.fragment.id);
+      else if (node.sourceFragmentId) usedFragments.add(node.sourceFragmentId);
+      if (node.anim) usesMotion = true;
       for (const child of node.children ?? []) visit(child);
       for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
     };
@@ -1233,21 +1968,46 @@ export class EditorApp {
       baseCss,
       fragmentsCss: fragmentsCss(),
       fragmentScripts,
-      motionJs: '',
+      motionJs: usesMotion ? MOTION_JS : '',
       geometryDrift,
       blobOfAsset: (asset) => this.assetBytes.get(asset.id) ?? null
     });
   }
 
+  /** 逐页测量：临时把画布切到目标页，测完还原，保证每页都有画布侧基准 */
+  private async measureAllPages(): Promise<{ entries: FingerprintEntry[]; skipped: string | null }> {
+    const previousPageId = this.selectedPageId;
+    const entries: FingerprintEntry[] = [];
+    let skipped: string | null = null;
+    try {
+      for (const page of this.project.pages) {
+        if (page.id !== this.selectedPageId) {
+          this.selectedPageId = page.id;
+          this.renderCanvas();
+        }
+        const result = await collectFingerprint({
+          project: this.project,
+          canvas: this.canvas,
+          baseCss,
+          utilitiesCss: this.runtime.snapshot(),
+          fragmentsCss: fragmentsCss(),
+          pageId: page.id
+        });
+        entries.push(...result.entries);
+        if (result.skipped) skipped = result.skipped;
+      }
+    } finally {
+      if (this.selectedPageId !== previousPageId) {
+        this.selectedPageId = previousPageId;
+        this.renderCanvas();
+      }
+    }
+    return { entries, skipped };
+  }
+
   private async exportSite(): Promise<void> {
     this.toast('校验几何一致性…');
-    const fingerprint = await collectFingerprint({
-      project: this.project,
-      canvas: this.canvas,
-      baseCss,
-      utilitiesCss: this.runtime.snapshot(),
-      fragmentsCss: fragmentsCss()
-    });
+    const fingerprint = await this.measureAllPages();
     const drift = fingerprint.entries
       .filter((entry) => entry.status === 'drift')
       .map((entry) => ({ nodeId: entry.nodeId, viewport: entry.viewport, deltaPx: entry.deltaPx }));
@@ -1275,13 +2035,7 @@ export class EditorApp {
 
   private async runFingerprint(): Promise<void> {
     this.toast('测量中…');
-    const result = await collectFingerprint({
-      project: this.project,
-      canvas: this.canvas,
-      baseCss,
-      utilitiesCss: this.runtime.snapshot(),
-      fragmentsCss: fragmentsCss()
-    });
+    const result = await this.measureAllPages();
     const entries = result.entries;
     if (!entries.length) {
       this.drawer('几何指纹', [{ title: '跳过', body: result.skipped ?? '当前环境无法测量', tone: 'warn' }]);
@@ -1294,7 +2048,7 @@ export class EditorApp {
     this.drawer('几何指纹', [
       {
         title: `≤1px 占比 ${ratio}%`,
-        body: `匹配 ${match} · 轻微 ${near} · 漂移 ${drift}（共 ${entries.length} 个测量点）`,
+        body: `匹配 ${match} · 轻微 ${near} · 漂移 ${drift}（${this.project.pages.length} 页共 ${entries.length} 个测量点）`,
         tone: ratio >= 95 ? undefined : 'warn'
       },
       ...entries
@@ -1382,6 +2136,17 @@ function escapeAttr(value: string): string {
 
 function cssEscape(value: string): string {
   return value.replace(/([^\w-])/g, '\\$1');
+}
+
+/** 取色器只认 #rrggbb；非 hex 值（rgba/变量）退化成白色不覆盖原输入框 */
+function hexColorOf(value: string): string {
+  const trimmed = value.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed;
+  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+    const [r, g, b] = trimmed.slice(1).split('');
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return '#ffffff';
 }
 
 function countNodes(node: Node): number {

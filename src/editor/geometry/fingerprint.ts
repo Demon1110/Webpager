@@ -50,6 +50,8 @@ export interface FingerprintOptions {
   baseCss: string;
   utilitiesCss: string;
   fragmentsCss: string;
+  /** 要测量的页面；缺省测第一页。画布必须当前渲染的就是这一页 */
+  pageId?: string;
   timeoutMs?: number;
   onSkip?: (reason: string) => void;
 }
@@ -70,7 +72,7 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
     return { entries, skipped: '环境不支持 DOM 测量' };
   }
 
-  const page = project.pages[0];
+  const page = (options.pageId ? project.pages.find((item) => item.id === options.pageId) : project.pages[0]) ?? project.pages[0];
   if (!page) return { entries, skipped: '没有页面' };
 
   const previousWidth = canvas.style.width;
