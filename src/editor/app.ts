@@ -8,7 +8,7 @@ import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
 import { createFragmentFromHtml } from './fragments/createFromHtml';
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
-import { allFragments, BUILTIN_FRAGMENTS, fragmentIds, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
+import { allFragments, BASIC_COMPONENTS, BUILTIN_FRAGMENTS, fragmentIds, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint } from './geometry/fingerprint';
 import {
     createElementNode,
@@ -571,15 +571,43 @@ export class EditorApp {
         ${removable ? `<button class="wp-frag-del" type="button" data-frag-del="${fragment.id}" aria-label="删除片段 ${escapeAttr(fragment.name)}">×</button>` : ''}
       </div>`;
 
+    const tile = (fragment: { id: string; name: string; category: string }) => `
+      <div class="wp-comp" data-fragment="${fragment.id}" data-cat="${fragment.category}" role="button" tabindex="0" title="点击插入，或拖到画布">
+        <span class="wp-comp-ico">${iconOf(fragment.category)}</span>
+        <span class="wp-comp-name">${escapeHtml(fragment.name)}</span>
+      </div>`;
+
+    const categories = [...new Set(BASIC_COMPONENTS.map((component) => component.category))];
+
     host.innerHTML = `
-      <div class="wp-frag-group">内置片段</div>
-      ${BUILTIN_FRAGMENTS.map((fragment) => card(fragment, false)).join('')}
-      <div class="wp-frag-group">自建片段 <span class="wp-chip">${custom.length}</span></div>
-      ${
-        custom.length
-          ? custom.map((fragment) => card(fragment, true)).join('')
-          : '<p class="wp-frag-empty">把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。</p>'
-      }`;
+      <section class="wp-rail-sec">
+        <div class="wp-rail-group">基础组件 <span class="wp-chip">${BASIC_COMPONENTS.length}</span></div>
+        <div class="wp-comp-grid">
+          ${categories
+            .map(
+              (category) => `
+            <div class="wp-comp-cat" data-cat-label="${category}">${category}</div>
+            ${BASIC_COMPONENTS.filter((component) => component.category === category)
+              .map((component) => tile(component))
+              .join('')}`
+            )
+            .join('')}
+        </div>
+      </section>
+
+      <section class="wp-rail-sec">
+        <div class="wp-rail-group">内置片段 <span class="wp-chip">${BUILTIN_FRAGMENTS.length}</span></div>
+        ${BUILTIN_FRAGMENTS.map((fragment) => card(fragment, false)).join('')}
+      </section>
+
+      <section class="wp-rail-sec">
+        <div class="wp-rail-group">自建片段 <span class="wp-chip">${custom.length}</span></div>
+        ${
+          custom.length
+            ? custom.map((fragment) => card(fragment, true)).join('')
+            : '<p class="wp-frag-empty">把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。</p>'
+        }
+      </section>`;
 
     this.must<HTMLElement>('#wp-frag-count').textContent = `${allFragments().length} 个`;
     const search = this.root.querySelector<HTMLInputElement>('#wp-search');
@@ -590,8 +618,18 @@ export class EditorApp {
     const keyword = raw.trim().toLowerCase();
     for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment]')) {
       const fragment = getFragment(card.dataset.fragment!);
-      const hit = !keyword || `${fragment?.name ?? ''} ${fragment?.group ?? ''} ${fragment?.id ?? ''}`.toLowerCase().includes(keyword);
+      const hit = !keyword || `${fragment?.name ?? ''} ${fragment?.group ?? ''} ${fragment?.id ?? ''} ${card.dataset.cat ?? ''}`.toLowerCase().includes(keyword);
       card.style.display = hit ? '' : 'none';
+    }
+    // 分类标题与整段在小类无命中时一并收起，避免留下空壳
+    for (const label of this.root.querySelectorAll<HTMLElement>('[data-cat-label]')) {
+      const category = label.dataset.catLabel!;
+      const visible = [...this.root.querySelectorAll<HTMLElement>(`[data-cat="${category}"]`)].some((tile) => tile.style.display !== 'none');
+      label.style.display = visible ? '' : 'none';
+    }
+    for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec')) {
+      const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment]')].some((card) => card.style.display !== 'none');
+      section.style.display = visible ? '' : 'none';
     }
   }
 
@@ -1314,7 +1352,14 @@ function iconOf(group: string): string {
   const paths: Record<string, string> = {
     nav: '<path d="M4 6h16M4 12h10M4 18h7"/>',
     content: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="9" height="6" rx="1.5"/>',
-    media: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 15 3-3 3 3 2-2 2 2"/>'
+    media: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 15 3-3 3 3 2-2 2 2"/>',
+    布局: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M12 12v8"/>',
+    文字: '<path d="M4 6h16M9 6v12M15 12h5M15 18h5"/>',
+    按钮: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M9 12h6"/>',
+    链接: '<path d="M9 15l6-6"/><path d="M8 12 6 14a3 3 0 0 0 4 4l2-2"/><path d="M16 12l2-2a3 3 0 0 0-4-4l-2 2"/>',
+    图片: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4-4 3 3 2-2 4 4"/>',
+    视频: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
+    表单: '<rect x="3" y="6" width="18" height="5" rx="1.5"/><rect x="3" y="14" width="18" height="5" rx="1.5"/>'
   };
   return `<svg class="wp-icon" viewBox="0 0 24 24">${paths[group] ?? paths.content}</svg>`;
 }

@@ -51,6 +51,9 @@ function splitLeadingVariants(token: string): { variants: string[]; rest: string
   return { variants, rest: parts.join(':') };
 }
 
+/** 双词族：grid-cols-2 / col-span-2 这类，按最长族名切开才能被运行时生成 */
+const MULTIWORD_UTILITIES = ['grid-cols', 'col-span'];
+
 export function parseUtilityClass(raw: string): UtilityToken | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -101,6 +104,20 @@ export function parseUtilityClass(raw: string): UtilityToken | null {
   const dash = rest.indexOf('-');
   const utility = dash === -1 ? rest : rest.slice(0, dash);
   const value = dash === -1 ? '' : rest.slice(dash + 1);
+
+  const multiword = MULTIWORD_UTILITIES.find((name) => rest.startsWith(`${name}-`));
+  if (multiword) {
+    return {
+      raw,
+      variants,
+      utility: multiword,
+      value: rest.slice(multiword.length + 1),
+      arbitrary: false,
+      isIntentGroup: false,
+      isColorGroup: false
+    };
+  }
+
   return {
     raw,
     variants,
