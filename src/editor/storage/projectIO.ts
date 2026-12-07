@@ -2,8 +2,24 @@
  * 工程 JSON 导入导出（§9.1）：同一结构、同一字段名，后缀 `.wp.json`。
  * 任一步失败都拒绝打开，不覆盖当前工程。
  */
+import { isValidSelector } from '../model/styleSheet';
 import type { Project } from '../model/types';
-import { PROJECT_SIZE_BLOCK, NODE_LIMIT, normalizePath } from '../validate/validators';
+import { isKnownCssProp, isValidCssValue } from '../style/cssProps';
+import { NODE_LIMIT, normalizePath, PROJECT_SIZE_BLOCK } from '../validate/validators';
+
+/** 样式集只接受"安全选择器 + 已知属性 + 合法值"，挡住 CSS 注入 */
+function isValidRuleList(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.every((rule) => {
+    if (!rule || typeof rule !== 'object') return false;
+    const candidate = rule as { selector?: unknown; decls?: unknown };
+    if (typeof candidate.selector !== 'string' || !isValidSelector(candidate.selector)) return false;
+    if (!candidate.decls || typeof candidate.decls !== 'object') return false;
+    return Object.entries(candidate.decls as Record<string, unknown>).every(
+      ([prop, val]) => typeof val === 'string' && isKnownCssProp(prop) && isValidCssValue(prop, val)
+    );
+  });
+}
 
 export const CURRENT_SCHEMA_VERSION = 1;
 
@@ -64,10 +80,16 @@ export function importProject(raw: string): ImportResult {
       return { ok: false, code: 'E-DUP-PATH', message: '页面路径重复' };
     }
     seenPaths.add(normalized);
+    if (page.styles !== undefined && !isValidRuleList(page.styles)) {
+      return { ok: false, code: 'E-STYLES', message: `页面 ${page.path} 的样式集不合法` };
+    }
     nodes += countNodes(page.root);
     if (nodes > NODE_LIMIT) {
       return { ok: false, code: 'E-NODE-LIMIT', message: `节点数超过 ${NODE_LIMIT}` };
     }
+  }
+  if (project.globalStyles !== undefined && !isValidRuleList(project.globalStyles)) {
+    return { ok: false, code: 'E-STYLES', message: '全局样式集不合法' };
   }
 
   return { ok: true, project };

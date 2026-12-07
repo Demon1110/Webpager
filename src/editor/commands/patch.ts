@@ -2,14 +2,21 @@
  * 节点级 patch 与统一应用器（§5.12）。
  * 正向套 after、撤销套 before；快照是完整副本，不需要逆 patch。
  */
+import type { StyleRule } from '../model/styleSheet';
 import type { Node, NodeId } from '../model/types';
 
 export type NodePath = string[];
 
 export type PatchSnapshot = Node | { parentId: NodeId; index: number };
 
+/** 样式集快照：一次样式命令可同时改本页规则与全局规则（缺省=不动） */
+export interface StylesSnapshot {
+  page?: StyleRule[];
+  global?: StyleRule[];
+}
+
 export interface Patch {
-  op: 'replace' | 'insert' | 'remove' | 'move';
+  op: 'replace' | 'insert' | 'remove' | 'move' | 'styles';
   path: NodePath;
   slot?: string;
   /** move 专用：源列表所在插槽 */
@@ -17,6 +24,9 @@ export interface Patch {
   index?: number;
   before?: PatchSnapshot;
   after?: PatchSnapshot;
+  /** `styles` 专用：改前 / 改后的规则快照（按数组浅拷贝，撤销直接换回） */
+  stylesBefore?: StylesSnapshot;
+  stylesAfter?: StylesSnapshot;
 }
 
 export interface Command {
@@ -30,8 +40,8 @@ export interface CommandResult {
   inverse: Command;
 }
 
-import type { Project } from '../model/types';
 import { pathOf, resolvePath } from '../model/project';
+import type { Project } from '../model/types';
 
 function cloneProject(project: Project): Project {
   return structuredClone(project);
@@ -109,6 +119,16 @@ function applyPatch(project: Project, pageId: string, patch: Patch): void {
   const page = project.pages.find((p) => p.id === pageId);
   if (!page) return;
 
+  if (patch.op === 'styles') {
+    const snapshot = patch.stylesAfter;
+    if (!snapshot) return;
+    if (snapshot.page) page.styles = snapshot.page.length ? structuredClone(snapshot.page) : (delete page.styles, undefined);
+    if (snapshot.global) {
+      project.globalStyles = snapshot.global.length ? structuredClone(snapshot.global) : (delete project.globalStyles, undefined);
+    }
+    return;
+  }
+
   if (patch.op === 'insert') {
     const container = resolve(project, pageId, patch.path);
     if (!container) return;
@@ -165,6 +185,9 @@ function applyPatch(project: Project, pageId: string, patch: Patch): void {
 }
 
 function invertPatch(patch: Patch, page: Project['pages'][number]): Patch {
+  if (patch.op === 'styles') {
+    return { ...patch, stylesBefore: patch.stylesAfter, stylesAfter: patch.stylesBefore };
+  }
   switch (patch.op) {
     case 'insert': {
       const nodeId = patch.after && !isPosition(patch.after) ? patch.after.id : '';

@@ -1,9 +1,15 @@
 /**
  * 标签专有属性 schema：HTML 原生属性，按标签名给出可编辑字段。
  * 取值同样尽量用原生写法；未列入的属性走面板底部"任意属性"自由添加。
+ *
+ * 与 GrapesJS `TraitManager` 对齐的两点（v2 补）：
+ * - `category`：同一标签的字段按类目分组渲染（内容 / 无障碍 / 媒体 / 交互），不再一长条平铺；
+ * - `prop: 'attr' | 'field'`：同一条 trait 既能写 HTML 属性，也能写节点字段（图层名之类）。
  */
 
 export type AttrFieldType = 'text' | 'url' | 'number' | 'boolean' | 'select';
+
+export type AttrCategory = '内容' | '无障碍' | '媒体' | '交互' | '其他' | (string & {});
 
 export interface AttrField {
   key: string;
@@ -11,6 +17,16 @@ export interface AttrField {
   type: AttrFieldType;
   options?: string[];
   hint?: string;
+  /** 分组类目；缺省归到 `其他` */
+  category?: AttrCategory;
+  /**
+   * 写入目标：`attr` 写 HTML 属性（默认），`field` 写节点字段（`key` 即字段名，如 `name`）。
+   */
+  prop?: 'attr' | 'field';
+  /** 缺省值展示用（不写进节点） */
+  default?: string;
+  /** 值校验；返回错误文案表示拒绝 */
+  validate?: (value: string) => string | null;
 }
 
 const a = (
@@ -21,12 +37,13 @@ const a = (
 ): AttrField => ({ key, label, type, ...extra });
 
 const IMAGE_FIELDS: AttrField[] = [
-  a('src', 'src', 'url', { hint: 'https:// 或 assets/…' }),
-  a('alt', 'alt 替代文本'),
-  a('loading', 'loading', 'select', { options: ['eager', 'lazy'] }),
-  a('decoding', 'decoding', 'select', { options: ['sync', 'async', 'auto'] }),
-  a('width', 'width', 'number'),
-  a('height', 'height', 'number')
+  a('src', 'src', 'url', { hint: 'https:// 或 assets/…', category: '内容' }),
+  a('alt', 'alt 替代文本', 'text', { category: '无障碍' }),
+  a('width', 'width', 'number', { category: '内容' }),
+  a('height', 'height', 'number', { category: '内容' }),
+  a('loading', 'loading', 'select', { options: ['eager', 'lazy'], category: '媒体' }),
+  a('decoding', 'decoding', 'select', { options: ['sync', 'async', 'auto'], category: '媒体' }),
+  a('fetchpriority', '加载优先级', 'select', { options: ['high', 'low', 'auto'], category: '媒体' })
 ];
 
 const MEDIA_FIELDS: AttrField[] = [
@@ -115,7 +132,13 @@ export const TAG_ATTR_FIELDS: Record<string, AttrField[]> = {
   meta: [a('name', 'name'), a('content', 'content')]
 };
 
-const GENERIC_FIELDS: AttrField[] = [a('title', 'title 提示'), a('id', 'id'), a('role', 'role')];
+const GENERIC_FIELDS: AttrField[] = [
+  a('title', 'title 提示', 'text', { category: '内容' }),
+  a('id', 'id', 'text', { category: '其他' }),
+  a('role', 'role', 'text', { category: '无障碍' }),
+  a('aria-label', 'ARIA 名称', 'text', { category: '无障碍', hint: '读屏播报用的短名' }),
+  a('aria-hidden', '对读屏隐藏', 'select', { options: ['true', 'false'], category: '无障碍' })
+];
 
 export const BOOLEAN_ATTRS = new Set([
   'controls',
@@ -156,4 +179,53 @@ export function urlAttrsOf(tag: string): Set<string> {
     if (field.type === 'url') out.add(field.key);
   }
   return out;
+}
+
+/* ------------------------------------------------------------------ *
+ * Trait 注册：插件给某标签（或 `*` 全局）追加字段，面板下次渲染即带
+ * ------------------------------------------------------------------ */
+
+const TRAIT_CATEGORY_ORDER: AttrCategory[] = ['内容', '无障碍', '媒体', '交互', '其他'];
+
+/**
+ * 注册 trait 字段。
+ * @param tag 标签名，或 `'*'` 表示所有标签都追加
+ */
+export function registerTraits(tag: string, fields: AttrField[], options: { override?: boolean } = {}): void {
+  const key = tag.toLowerCase();
+  if (key === '*') {
+    for (const field of fields) {
+      const index = GENERIC_FIELDS.findIndex((candidate) => candidate.key === field.key);
+      if (index >= 0) {
+        if (options.override) GENERIC_FIELDS[index] = field;
+      } else {
+        GENERIC_FIELDS.push(field);
+      }
+    }
+    return;
+  }
+  const list = TAG_ATTR_FIELDS[key] ?? [];
+  for (const field of fields) {
+    const index = list.findIndex((candidate) => candidate.key === field.key);
+    if (index >= 0) {
+      if (options.override) list[index] = field;
+    } else {
+      list.push(field);
+    }
+  }
+  TAG_ATTR_FIELDS[key] = list;
+}
+
+/** 按类目分组（顺序固定：内容 → 无障碍 → 媒体 → 交互 → 其他 → 自定义类目） */
+export function groupTraits(fields: AttrField[]): { category: AttrCategory; fields: AttrField[] }[] {
+  const buckets = new Map<AttrCategory, AttrField[]>();
+  for (const field of fields) {
+    const category = field.category ?? '其他';
+    const list = buckets.get(category) ?? [];
+    list.push(field);
+    buckets.set(category, list);
+  }
+  const known = TRAIT_CATEGORY_ORDER.filter((category) => buckets.has(category));
+  const custom = [...buckets.keys()].filter((category) => !TRAIT_CATEGORY_ORDER.includes(category));
+  return [...known, ...custom].map((category) => ({ category, fields: buckets.get(category)! }));
 }

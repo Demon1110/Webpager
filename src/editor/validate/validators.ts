@@ -77,6 +77,33 @@ export function validate(input: ValidationInput): ValidationRecord[] {
     }
   }
 
+  // W-SCRIPT：粘贴时剥离过脚本或去掉了按钮交互（Info，次数）
+  const sanitize = project.sanitize;
+  if (sanitize && (sanitize.scripts > 0 || sanitize.buttons > 0)) {
+    records.push({
+      code: 'W-SCRIPT',
+      severity: 'Info',
+      message: '粘贴时剥离过脚本或去掉了按钮交互',
+      detail: { scripts: sanitize.scripts, buttons: sanitize.buttons }
+    });
+  }
+
+  // 粘贴期告警：W-INLINE-DROP / W-BTN-HREF-DROP / W-ALT-CONFLICT
+  for (const warning of project.pasteWarnings ?? []) {
+    const message =
+      warning.code === 'W-INLINE-DROP'
+        ? '粘贴 inlineStyle 中的颜色声明未通过校验，已丢弃'
+        : warning.code === 'W-BTN-HREF-DROP'
+          ? 'button 的 data-href 未通过 scheme 白名单，按无链接处理'
+          : '粘贴元素自带 alt 与已有资产不一致';
+    records.push({
+      code: warning.code,
+      severity: 'Warning',
+      message,
+      detail: { detail: warning.detail, ...(warning.assetId ? { asset: warning.assetId } : {}) }
+    });
+  }
+
   // E-DUP-PATH：路径归一化后重复
   const seen = new Map<string, string>();
   for (const page of project.pages) {

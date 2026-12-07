@@ -49,6 +49,14 @@ export interface EditorPlugin<E, O extends object = Record<string, unknown>> {
   defaults?: Partial<O>;
   init?(editor: E, options: O, context: PluginInitContext): void | Promise<void>;
   hooks?: PluginHooks<E>;
+  /**
+   * 工程级存档：给了 `store()` 的插件，状态会被写进工程 JSON 的 `plugins[storageKey]`，
+   * 刷新/换机器打开同一工程时原样还回来。与 `storageKey` 缺省用插件 id。
+   */
+  storageKey?: string;
+  store?(): unknown;
+  load?(data: unknown): void;
+  clear?(): void;
 }
 
 export type PluginModule<E> = EditorPlugin<E, Record<string, unknown>>;
@@ -332,6 +340,49 @@ export class PluginManager<E> {
 
   list(): PluginRecord[] {
     return [...this.records.values()];
+  }
+
+  /**
+   * 收集各插件要进工程存档的状态（键为 `storageKey ?? id`）。
+   * 只有一个插件 `store()` 抛错，就把这次收集标成失败并跳过它，不连累其它插件。
+   */
+  collectState(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const plugin of this.active) {
+      if (!plugin.store) continue;
+      const key = plugin.storageKey ?? plugin.id;
+      try {
+        const value = plugin.store();
+        if (value !== undefined) out[key] = value;
+      } catch (error) {
+        this.emitError(error instanceof Error ? error : new Error(String(error)), `plugin:${plugin.id}:store`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 从工程存档恢复插件状态。顺序与 GrapesJS 的 storable 模块一致：
+   * 先让所有插件 `clear()`（丢掉上一次会话的残留），再按 `load()` 灌入。
+   */
+  applyState(state: Record<string, unknown> = {}): void {
+    for (const plugin of this.active) {
+      try {
+        plugin.clear?.();
+      } catch (error) {
+        this.emitError(error instanceof Error ? error : new Error(String(error)), `plugin:${plugin.id}:clear`);
+      }
+    }
+    for (const plugin of this.active) {
+      if (!plugin.load) continue;
+      const key = plugin.storageKey ?? plugin.id;
+      if (!(key in state)) continue;
+      try {
+        plugin.load(state[key]);
+      } catch (error) {
+        this.emitError(error instanceof Error ? error : new Error(String(error)), `plugin:${plugin.id}:load`);
+      }
+    }
   }
 
   get(id: string): PluginRecord | undefined {

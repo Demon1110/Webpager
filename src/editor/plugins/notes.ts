@@ -83,8 +83,8 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
         slot: 'inspector-tab',
         order: 20,
         tab: {
-          label: options.tabLabel ?? '结构',
-          title: '选中节点在页面树里的位置与子树规模',
+          label: options.tabLabel ?? editor.t('结构'),
+          title: editor.t('选中节点在页面树里的位置与子树规模'),
           needsSelection: true,
           body: (ctx: SlotContext<EditorApp>) => {
             const project = ctx.editor.currentProject();
@@ -92,7 +92,7 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
             const selected = page.root.children?.length ? findIn(page.root, ctx.selectedId) : null;
             const outline = ctx.selectedId ? outlineOf(page.root, ctx.selectedId) : null;
             if (!selected || !outline) {
-              return '<p class="wp-empty-hint">选中一个节点，这里会显示它从页面根开始的路径。</p>';
+              return `<p class="wp-empty-hint">${ctx.editor.t('选中一个节点，这里会显示它从页面根开始的路径。')}</p>`;
             }
             const trail = outline.nodes
               .slice(1)
@@ -101,13 +101,13 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
             const ownSlot = selected.kind === 'element' ? Object.values(selected.slots ?? {}).reduce((sum, list) => sum + list.length, 0) : 0;
             return `
               <div class="wp-insp-rows">
-                <div class="wp-row"><span class="wp-row-label">路径</span><span class="wp-path">${trail || '<span class="wp-chip">页面根</span>'}</span></div>
-                <div class="wp-row"><span class="wp-row-label">深度</span><span class="wp-chip">${outline.depth}</span></div>
-                <div class="wp-row"><span class="wp-row-label">子树节点</span><span class="wp-chip">${subtreeSize(selected)}</span></div>
-                ${ownSlot ? `<div class="wp-row"><span class="wp-row-label">插槽内节点</span><span class="wp-chip">${ownSlot}</span></div>` : ''}
-                <div class="wp-row"><span class="wp-row-label">兄弟位置</span><span class="wp-chip">${siblingIndex(page.root, selected) + 1}</span></div>
+                <div class="wp-row"><span class="wp-row-label">${ctx.editor.t('路径')}</span><span class="wp-path">${trail || `<span class="wp-chip">${ctx.editor.t('页面根')}</span>`}</span></div>
+                <div class="wp-row"><span class="wp-row-label">${ctx.editor.t('深度')}</span><span class="wp-chip">${outline.depth}</span></div>
+                <div class="wp-row"><span class="wp-row-label">${ctx.editor.t('子树节点')}</span><span class="wp-chip">${subtreeSize(selected)}</span></div>
+                ${ownSlot ? `<div class="wp-row"><span class="wp-row-label">${ctx.editor.t('插槽内节点')}</span><span class="wp-chip">${ownSlot}</span></div>` : ''}
+                <div class="wp-row"><span class="wp-row-label">${ctx.editor.t('兄弟位置')}</span><span class="wp-chip">${siblingIndex(page.root, selected) + 1}</span></div>
               </div>
-              <p class="wp-empty-hint wp-note-hint">本页签由插件 ${escapeHtml('notes')} 提供，插件未启用时这里会消失。</p>`;
+              <p class="wp-empty-hint wp-note-hint">${ctx.editor.t('本页签由插件 {name} 提供，插件未启用时这里会消失。', { name: 'notes' })}</p>`;
           }
         }
       })
@@ -136,7 +136,7 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
             event.stopPropagation();
             const tag = button.dataset.quickTag ?? 'div';
             const result = ctx.editor.runCommand('element:insert', { tag });
-            if (!result.ok) ctx.editor.notify(`插入失败：${result.error?.message ?? '未知原因'}`);
+            if (!result.ok) ctx.editor.notify(ctx.editor.t('插入失败：{reason}', { reason: result.error?.message ?? ctx.editor.t('未知原因') }));
           };
           host.addEventListener('click', handler);
           return () => host.removeEventListener('click', handler);
@@ -158,7 +158,7 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
               const id = ctx.selectedId;
               if (!id) return;
               const result = app.runCommand('element:insert', { tag: 'div', containerId: id });
-              if (!result.ok) app.notify(`插入失败：${result.error?.message ?? '未知原因'}`);
+              if (!result.ok) app.notify(ctx.editor.t('插入失败：{reason}', { reason: result.error?.message ?? ctx.editor.t('未知原因') }));
             }
           }
         })
@@ -178,7 +178,7 @@ export const notesPlugin = definePlugin<EditorApp, NotesPluginOptions>({
             // 不阻止冒泡：菜单容器收到后会自动收起
             const project = ctx.editor.currentProject();
             const page = project.pages.find((candidate) => candidate.id === ctx.pageId) ?? project.pages[0];
-            ctx.editor.notify(`本页 ${subtreeSize(page.root)} 个节点 · ${page.root.children?.length ?? 0} 个顶层块`);
+            ctx.editor.notify(ctx.editor.t('本页 {nodes} 个节点 · {blocks} 个顶层块', { nodes: subtreeSize(page.root), blocks: page.root.children?.length ?? 0 }));
           };
           host.addEventListener('click', handler);
           return () => host.removeEventListener('click', handler);

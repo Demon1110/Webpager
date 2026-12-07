@@ -4,6 +4,9 @@
  * 目标是「后期可灵活配置、动态扩展」：功能开关、插件清单、插件选项、错误出口都在这里声明，
  * 宿主只需传一份普通对象，不需要改编辑器源码。
  */
+import type { Project } from '../model/types';
+import type { RemoteAdapterOptions, StorageAdapter } from '../storage/adapters';
+import type { Messages } from './i18n';
 import type { PluginEntry, PluginPersistenceOptions } from './plugins';
 
 export interface EditorFeatures {
@@ -21,8 +24,17 @@ export interface EditorFeatures {
 }
 
 export interface EditorStorageOptions {
-  /** 启动时读本地存档（关掉即每次从空工程开始，适合嵌入演示） */
+  /** 启动时读存档（关掉即每次从空工程开始，适合嵌入演示） */
   autoRestore?: boolean;
+  /** 自定义后端（宿主自己的实现）；缺省 IndexedDB + localStorage 兜底 */
+  adapter?: StorageAdapter<Project>;
+  /** 远端存取地址；给了就自动挂本地兜底，失败时降级并提示恢复 */
+  remote?: RemoteAdapterOptions<Project>;
+  /** 写入防抖（ms），默认 600 */
+  debounceMs?: number;
+  /** 保存前加壳 / 读取后拆壳（迁移旧结构也放这里） */
+  onStore?: (data: Project) => Project | Promise<Project>;
+  onLoad?: (data: Project) => Project | Promise<Project>;
 }
 
 export interface EditorChangeOptions {
@@ -33,6 +45,10 @@ export interface EditorChangeOptions {
 }
 
 export interface EditorConfig<E = unknown> {
+  /** 界面语言（`zh-CN` / `en-US` …）；缺省 `zh-CN`，缺失的键自动回退 */
+  locale?: string;
+  /** 追加 / 覆盖文案包：`{ 'en-US': { header: { undo: 'Undo' } } }` */
+  messages?: Record<string, Messages>;
   /** 插件清单：插件对象、已注册 id、或 `() => import(...)` 懒加载函数 */
   plugins?: PluginEntry<E>[];
   /** 按插件 id 传选项，与插件 `defaults` 深合并 */
@@ -47,11 +63,13 @@ export interface EditorConfig<E = unknown> {
 }
 
 export interface ResolvedEditorConfig<E = unknown> {
+  locale: string;
+  messages: Record<string, Messages>;
   plugins: PluginEntry<E>[];
   pluginsOpts: Record<string, Record<string, unknown>>;
   pluginPersistence: PluginPersistenceOptions | false;
   features: Required<EditorFeatures>;
-  storage: Required<EditorStorageOptions>;
+  storage: EditorStorageOptions & { autoRestore: boolean };
   change: Required<EditorChangeOptions>;
   onError: (error: Error, context: string) => void;
 }
@@ -65,7 +83,7 @@ export const DEFAULT_FEATURES: Required<EditorFeatures> = {
   exportSite: true
 };
 
-export const DEFAULT_STORAGE: Required<EditorStorageOptions> = {
+export const DEFAULT_STORAGE: EditorStorageOptions & { autoRestore: boolean } = {
   autoRestore: true
 };
 
@@ -76,6 +94,8 @@ export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
 
 export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): ResolvedEditorConfig<E> {
   return {
+    locale: config.locale ?? 'zh-CN',
+    messages: config.messages ?? {},
     plugins: config.plugins ?? [],
     pluginsOpts: config.pluginsOpts ?? {},
     pluginPersistence: config.pluginPersistence ?? {},

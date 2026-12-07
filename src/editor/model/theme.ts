@@ -261,7 +261,7 @@ export function themeVariables(theme: SiteTheme, mode: 'light' | 'dark' = 'light
     ['--wp-surface-strong', dark ? 'color-mix(in srgb, var(--wp-color-primary) 24%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-primary) 58%, #0b1220)'],
     ['--wp-ink-muted', dark ? 'color-mix(in srgb, var(--wp-color-text) 58%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-text) 62%, var(--wp-color-bg))'],
     ['--wp-tint', dark ? 'color-mix(in srgb, var(--wp-color-primary) 20%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-primary) 13%, var(--wp-surface))'],
-    ['--wp-tint-ink', dark ? 'color-mix(in srgb, var(--wp-color-primary) 85%, var(--wp-color-text))' : 'color-mix(in srgb, var(--wp-color-primary) 72%, var(--wp-color-text))'],
+    ['--wp-tint-ink', dark ? 'color-mix(in srgb, var(--wp-color-primary) 40%, var(--wp-color-text))' : 'color-mix(in srgb, var(--wp-color-primary) 72%, var(--wp-color-text))'],
     ['--wp-on-accent', dark ? 'color-mix(in srgb, var(--wp-color-bg) 88%, #000000)' : '#ffffff'],
     ['--wp-on-strong', dark ? 'var(--wp-color-text)' : '#ffffff'],
     ['--wp-btn-bg', safeColor(safe.button.background, DEFAULT_THEME.button.background)],

@@ -14,6 +14,8 @@ export interface BuiltinFragment extends FragmentManifest {
   templateHtml: string;
   styleCss: string;
   scriptJs?: string;
+  /** 粘贴来的自建片段：当时被剥离的脚本 / 按钮数（插入后给节点打提示） */
+  lostInteraction?: { scripts: number; buttons: number };
 }
 
 const scope = (id: string): string => `wp-f-${id}-a1b2c3d4`;

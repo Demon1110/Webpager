@@ -7,9 +7,13 @@
  * - 列表只收常用项，新增属性往 `CSS_FIELDS` 里追加一行即可，面板与校验自动跟随。
  */
 
-export type CssGroupId = 'layout' | 'size' | 'spacing' | 'typography' | 'background' | 'border' | 'effect' | 'position';
+export type CssGroupId = 'layout' | 'size' | 'spacing' | 'typography' | 'background' | 'border' | 'effect' | 'position' | (string & {});
 
-export type CssFieldType = 'text' | 'number' | 'color' | 'select';
+/**
+ * 控件类型。内置四种，但**不封闭**：插件注册了新控件类型（`spacing` / `shadow` / `segmented`…）后，
+ * 字段里直接写这个字符串即可，面板会交给对应控件的 `render/bind` 去渲染。
+ */
+export type CssFieldType = 'text' | 'number' | 'color' | 'select' | (string & {});
 
 export interface CssField {
   /** CSS 属性名，同时是 `inlineStyle` 的键 */
@@ -22,6 +26,12 @@ export interface CssField {
   /** 输入提示（placeholder），只作引导不参与校验 */
   hint?: string;
   inherited?: boolean;
+  /** 从另一条字段继承（GrapesJS `PropertyFactory.add(prop, def, {from})` 的同义写法） */
+  from?: string;
+  /** 面板隐藏但保留在 schema 里（例如靠复合控件管理的那几条） */
+  hidden?: boolean;
+  /** 附加参数，交给控件自己解释（单位集合、预设列表、步长…） */
+  meta?: Record<string, unknown>;
 }
 
 export interface CssGroupMeta {
@@ -177,14 +187,62 @@ export const CSS_FIELDS: CssField[] = [
   f('clear', 'clear', 'position', 'select', { options: ['none', 'left', 'right', 'both'] })
 ];
 
-const BY_PROP = new Map(CSS_FIELDS.map((field) => [field.prop, field]));
+const BY_PROP = new Map<string, CssField>();
+
+/** 解析 `from` 继承：基字段在前、自身字段覆盖在后；链深上限 8，防环 */
+function resolveField(field: CssField, depth = 0): CssField {
+  if (!field.from || depth > 8) return field;
+  const base = CSS_FIELDS.find((candidate) => candidate.prop === field.from);
+  if (!base) return field;
+  const resolvedBase = resolveField(base, depth + 1);
+  return { ...resolvedBase, ...field, from: field.from };
+}
+
+function rebuildIndex(): void {
+  BY_PROP.clear();
+  for (const field of CSS_FIELDS) BY_PROP.set(field.prop, resolveField(field));
+}
+
+rebuildIndex();
+
+/**
+ * 插件注册字段（同 prop 时默认追加到末尾不覆盖；`override: true` 才替换）。
+ * 注册后立即生效：面板下一次渲染就会带上它。
+ */
+export function registerCssFields(fields: CssField[], options: { override?: boolean } = {}): void {
+  for (const field of fields) {
+    const index = CSS_FIELDS.findIndex((candidate) => candidate.prop === field.prop);
+    if (index >= 0) {
+      if (!options.override) continue;
+      CSS_FIELDS[index] = field;
+    } else {
+      CSS_FIELDS.push(field);
+    }
+  }
+  rebuildIndex();
+}
+
+/** 插件注册属性分组（`CSS_GROUPS` 是数据，顺序即面板顺序） */
+export function registerCssGroup(meta: CssGroupMeta, options: { override?: boolean } = {}): void {
+  const index = CSS_GROUPS.findIndex((candidate) => candidate.id === meta.id);
+  if (index >= 0) {
+    if (options.override) CSS_GROUPS[index] = meta;
+    return;
+  }
+  CSS_GROUPS.push(meta);
+}
 
 export function cssField(prop: string): CssField | undefined {
   return BY_PROP.get(prop);
 }
 
 export function fieldsOfGroup(group: CssGroupId): CssField[] {
-  return CSS_FIELDS.filter((field) => field.group === group);
+  return CSS_FIELDS.filter((field) => field.group === group).map((field) => BY_PROP.get(field.prop) ?? field);
+}
+
+/** 面板要渲染的全部字段（已解析继承、去掉 hidden） */
+export function visibleFields(): CssField[] {
+  return CSS_FIELDS.filter((field) => !field.hidden).map((field) => BY_PROP.get(field.prop) ?? field);
 }
 
 /** 允许的 CSS 属性名：只放行 schema 内属性 + `--*` 自定义属性，避免把任意字符串写进覆盖类 */

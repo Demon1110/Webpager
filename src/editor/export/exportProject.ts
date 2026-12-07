@@ -2,11 +2,13 @@
  * 导出（§5.9 / §6.2）：内存文件表 → zip。
  * 只有一种产物形态：独立静态站点。
  */
+import { genericRulesCss, nodeRuleDeclMap, rulesToCss } from '../model/styleSheet';
 import { THEME_TOGGLE_CLASS, themeNeedsRuntime, themeRuntimeScript } from '../model/themeSwitch';
-import type { AssetMeta, Breakpoint, Node, Project } from '../model/types';
+import type { AssetMeta, Breakpoint, Node, Project, SanitizeStats } from '../model/types';
 import { withMotionScript } from '../motion/motion';
 import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
 import { hasBlocker, validate, type ValidationRecord } from '../validate/validators';
+import { CodeGeneratorRegistry } from './generators';
 import { buildZip, type ZipEntry } from './zip';
 
 export interface Report {
@@ -39,6 +41,8 @@ export interface ExportOptions {
   blobOfAsset?: (asset: AssetMeta) => Uint8Array | null;
   /** 指纹偏差（>4px）项，传入则参与 E-GEOMETRY 判定 */
   geometryDrift?: { nodeId: string; viewport: number; deltaPx: number }[];
+  /** 插件代码生成器：产物追加进 zip，CSS/JS 体积一并统计 */
+  generators?: CodeGeneratorRegistry;
 }
 
 export interface ExportResult {
@@ -60,6 +64,11 @@ function hasThemeToggle(project: Project): boolean {
     return Object.values(node.slots ?? {}).some((list) => list.some(walk));
   };
   return project.pages.some((page) => walk(page.root));
+}
+
+/** 页面自定义样式集里有"通用选择器规则"才产独立 css 文件；只有节点规则时折进 site.css */
+function pageCssPathOf(_project: Project, page: Project['pages'][number]): string | null {
+  return genericRulesCss(page.styles) ? `css/pages/${page.id}.css` : null;
 }
 
 export function exportProject(
@@ -86,7 +95,10 @@ export function exportProject(
         overrides,
         hiddens,
         theme: project.theme,
-        scripts: themeRuntime ? ['js/theme.js'] : []
+        scripts: themeRuntime ? ['js/theme.js'] : [],
+        // 页面自定义样式集：节点规则折进覆盖类，通用选择器规则单独成文件
+        ruleDecls: nodeRuleDeclMap(page.styles, project.globalStyles),
+        extraCss: pageCssPathOf(project, page) ? [pageCssPathOf(project, page)!] : []
       };
       const html = renderDocument(page, ctx);
       htmlByPage.set(page.id, html);
@@ -97,7 +109,13 @@ export function exportProject(
     }
   }
 
-  const siteCss = buildOverrideCss(overrides, hiddens);
+  const siteCss = [buildOverrideCss(overrides, hiddens), rulesToCss(project.globalStyles)].filter(Boolean).join('\n');
+  // 每页通用选择器规则 → 独立文件（主题 / 工具类不动，只多一页规则）
+  for (const page of project.pages) {
+    const css = genericRulesCss(page.styles);
+    const path = pageCssPathOf(project, page);
+    if (css && path) files.push({ path, data: bytesOf(css) });
+  }
   const utilitiesCss = runtimeMode === 'normal' ? (options.utilitiesCss ?? '') : '';
   const cssFiles: ZipEntry[] = [
     { path: 'css/base.css', data: bytesOf(options.baseCss ?? '') },
@@ -106,7 +124,6 @@ export function exportProject(
   if (utilitiesCss) cssFiles.push({ path: 'css/utilities.css', data: bytesOf(utilitiesCss) });
   cssFiles.push({ path: 'css/site.css', data: bytesOf(siteCss) });
 
-  const cssBytes = cssFiles.reduce((sum, file) => sum + file.data.length, 0);
   files.push(...cssFiles);
 
   const motionJs = options.motionJs ?? '';
@@ -117,7 +134,6 @@ export function exportProject(
   for (const [fragmentId, code] of Object.entries(fragmentScripts)) {
     jsFiles.push({ path: `js/${fragmentId}.js`, data: bytesOf(code) });
   }
-  const jsBytes = jsFiles.reduce((sum, file) => sum + file.data.length, 0);
   files.push(...jsFiles);
 
   let assetBytes = 0;
@@ -133,6 +149,23 @@ export function exportProject(
     assetReport.push({ id: asset.id, fileName: asset.fileName, bytes: asset.bytes, origin: asset.origin });
   }
 
+  // 插件生成器追加产物；体积口径统一按扩展名统计，红线自然覆盖插件产物
+  const extraFiles = options.generators?.run({
+    project,
+    htmlByPage,
+    options: options as unknown as Readonly<Record<string, unknown>>
+  });
+  if (extraFiles?.length) {
+    for (const file of extraFiles) {
+      files.push({
+        path: file.path,
+        data: typeof file.content === 'string' ? bytesOf(file.content) : file.content
+      });
+    }
+  }
+  const cssBytes = files.filter((file) => file.path.endsWith('.css')).reduce((sum, file) => sum + file.data.length, 0);
+  const jsBytes = files.filter((file) => file.path.endsWith('.js')).reduce((sum, file) => sum + file.data.length, 0);
+
   const validations = validate({
     project,
     htmlByPage,
@@ -145,6 +178,7 @@ export function exportProject(
   });
   const blocked = hasBlocker(validations);
 
+  const sanitize: Partial<SanitizeStats> = project.sanitize ?? {};
   const report: Report = {
     projectUpdatedAt: project.updatedAt,
     generatedAt: new Date().toISOString(),
@@ -153,13 +187,13 @@ export function exportProject(
     assets: assetReport,
     cssBytes,
     jsBytes,
-    strippedScripts: 0,
-    strippedTags: 0,
-    strippedAttrs: 0,
-    strippedStyles: 0,
-    strippedComments: 0,
-    convertedButtons: 0,
-    skippedLazy: 0,
+    strippedScripts: sanitize.scripts ?? 0,
+    strippedTags: sanitize.tags ?? 0,
+    strippedAttrs: sanitize.attrs ?? 0,
+    strippedStyles: sanitize.styles ?? 0,
+    strippedComments: sanitize.comments ?? 0,
+    convertedButtons: sanitize.buttons ?? 0,
+    skippedLazy: sanitize.lazy ?? 0,
     previewSkipped: true
   };
 

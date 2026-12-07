@@ -4,10 +4,10 @@
  */
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
+import { devices } from '../model/devices';
 import type { SiteTheme } from '../model/theme';
 import { themeBootScript } from '../model/themeSwitch';
 import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project } from '../model/types';
-import { BREAKPOINTS } from '../model/types';
 import { animAttrs, withAnim } from '../motion/motion';
 import { styleDeclsOf } from './inlineStyle';
 import { applyIntent, overrideClassOf } from './intent';
@@ -35,6 +35,13 @@ export interface RenderContext {
   theme?: SiteTheme;
   /** 需要额外 `defer` 加载的脚本（相对产物根），如 `js/theme.js` */
   scripts?: string[];
+  /** 额外的样式表（相对产物根），如页面自定义样式集 `css/pages/<page>.css` */
+  extraCss?: string[];
+  /**
+   * 规则化样式：nodeId → 声明文本列表，来自 `Page.styles` / `Project.globalStyles`
+   * 里选择器为 `.wp-n-<id>` 的规则。与意图 / 内联声明同一层，排在两者中间。
+   */
+  ruleDecls?: Map<string, string[]>;
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
@@ -60,13 +67,16 @@ function attrsToHtml(attrs: Record<string, string>): string {
 
 function renderImage(node: ElementNode, ctx: RenderContext, classAttr: string, idAttr: string): string {
   const asset = node.assetId ? ctx.assets[node.assetId] : undefined;
-  const src = asset ? (asset.origin === 'url' && asset.sourceUrl ? asset.sourceUrl : `assets/${asset.fileName}`) : node.attrs.src ?? '';
+  // 外链图：画布用远程 URL 预览，导出改成本地文件（已抓过字节的 localized 才这样分叉）
+  const remoteSrc = asset && asset.origin === 'url' && asset.sourceUrl ? asset.sourceUrl : '';
+  const useRemote = remoteSrc !== '' && !(asset?.localized && ctx.mode === 'export');
+  const src = asset ? (useRemote ? remoteSrc : `assets/${asset.fileName}`) : node.attrs.src ?? '';
   const alt = asset ? asset.alt : node.attrs.alt ?? '';
   const sizeAttrs =
     asset && asset.width > 0 && asset.height > 0
       ? ` width="${asset.width}" height="${asset.height}"`
       : '';
-  const referrer = asset?.origin === 'url' ? ' referrerpolicy="no-referrer"' : '';
+  const referrer = useRemote ? ' referrerpolicy="no-referrer"' : '';
   return `<img${classAttr}${idAttr} src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${sizeAttrs}${referrer}${attrsToHtml(
     Object.fromEntries(Object.entries(node.attrs).filter(([k]) => !['src', 'alt', 'width', 'height'].includes(k)))
   )}>`;
@@ -100,8 +110,9 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   }
 
   const { classList, decls } = node.intent ? applyIntent(node, node.intent) : { classList: node.classList, decls: [] };
-  // 内联样式（面板写的 CSS 原生属性）并入同一个覆盖类，后写者覆盖先写者
-  const allDecls = [...decls, ...styleDeclsOf(node.inlineStyle)];
+  // 规则化样式的节点声明排在意图之后、内联面板之前（内联仍是最后一道逃生舱）
+  const ruleDecls = ctx.ruleDecls?.get(node.id) ?? [];
+  const allDecls = [...decls, ...ruleDecls, ...styleDeclsOf(node.inlineStyle)];
   if (allDecls.length > 0) ctx.overrides.set(node.id, allDecls);
   // 断点隐藏：导出走媒体查询（也需要覆盖类做选择器锚点），编辑走 data 属性
   const hidden = node.hidden ?? [];
@@ -116,7 +127,15 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   const tag = node.tag;
   const classAttr = classes.length > 0 ? ` class="${escapeHtml(classes.join(' '))}"` : '';
   const hiddenAttr = ctx.mode === 'editor' && hidden.length > 0 ? ` data-wp-hidden="${escapeHtml(hidden.join(' '))}"` : '';
-  const idAttr = ctx.mode === 'editor' ? ` data-wp-id="${escapeHtml(node.id)}"${hiddenAttr}` : '';
+  // 图层标记：锁定只在画布上生效（禁止误点）；不可见在导出时落成 hidden 属性，
+  // 画布改挂 data-wp-invisible，保留占位以便再选中解锁
+  const layerAttr =
+    ctx.mode === 'editor'
+      ? `${node.locked ? ' data-wp-locked="1"' : ''}${node.visible === false ? ' data-wp-invisible="1"' : ''}`
+      : '';
+  // 导出侧：不可见图层写成原生 hidden，静态站里真正不占位
+  const layerExportAttr = ctx.mode === 'export' && node.visible === false ? ' hidden' : '';
+  const idAttr = ctx.mode === 'editor' ? ` data-wp-id="${escapeHtml(node.id)}"${hiddenAttr}${layerAttr}` : '';
 
   if (node.tag === 'img') return renderImage(node, ctx, classAttr, idAttr);
 
@@ -129,7 +148,7 @@ export function renderNode(node: Node, ctx: RenderContext): string {
       : node.attrs
   );
 
-  if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>`;
+  if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>`;
 
   // 惰性子树：rawHtml 原样输出（未编辑过）
   const inner = node.children === null ? (node.rawHtml ?? '') : node.children.map((child) => renderNode(child, ctx)).join('');
@@ -143,7 +162,7 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充；另存为片段时保留空占位
   const innerNav = navVariant && !keepNav ? navHtml(navVariant, ctx.nav) : '';
 
-  return `<${tag}${classAttr}${idAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
+  return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</</${tag}>`;
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */
@@ -168,15 +187,7 @@ function classesInHtml(html: string): string[] {
   return out;
 }
 
-/** 断点档 → 媒体查询区间，边界取 Tailwind 默认断点（sm 640 / md 768 / lg 1024 / xl 1280） */
-const BREAKPOINT_MEDIA: Record<Breakpoint, string> = {
-  sm: '(max-width: 639px)',
-  md: '(min-width: 640px) and (max-width: 1023px)',
-  lg: '(min-width: 1024px) and (max-width: 1279px)',
-  xl: '(min-width: 1280px)'
-};
-
-/** 覆盖类 CSS：`.wp-page .wp-n-<id> { ... }`，按 nodeId 排序保证字节稳定；断点隐藏追加在末尾 */
+/** 断点档 → 媒体查询区间（查设备表，插件新增的档位自动带上；无配额不加规则） */
 export function buildOverrideCss(overrides: Map<string, string[]>, hiddens?: Map<string, Breakpoint[]>): string {
   const blocks: string[] = [];
   for (const id of [...overrides.keys()].sort()) {
@@ -184,14 +195,16 @@ export function buildOverrideCss(overrides: Map<string, string[]>, hiddens?: Map
     if (decls.length === 0) continue;
     blocks.push(`.wp-page .${overrideClassOf(id)} { ${decls.join(' ')} }`);
   }
-  for (const breakpoint of BREAKPOINTS) {
+  for (const device of devices()) {
+    const media = device.media;
+    if (!media) continue;
     const ids = [...(hiddens?.entries() ?? [])]
-      .filter(([, list]) => list.includes(breakpoint))
+      .filter(([, list]) => list.includes(device.id))
       .map(([id]) => id)
       .sort();
     if (ids.length === 0) continue;
     const selectors = ids.map((id) => `.wp-page .${overrideClassOf(id)}`).join(',\n');
-    blocks.push(`@media ${BREAKPOINT_MEDIA[breakpoint]} {\n${selectors} { display: none; }\n}`);
+    blocks.push(`@media ${media} {\n${selectors} { display: none; }\n}`);
   }
   return blocks.join('\n');
 }
@@ -208,6 +221,9 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   const scripts = (ctx.scripts ?? [])
     .map((src) => `\n  <script defer src="${escapeHtml(src)}"></script>`)
     .join('');
+  const extraCss = (ctx.extraCss ?? [])
+    .map((href) => `\n  <link rel="stylesheet" href="${escapeHtml(href)}">`)
+    .join('');
   return `<!DOCTYPE html>
 <html lang="zh-CN"${rootClass}>
 <head>
@@ -217,7 +233,7 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/fragments.css">
   <link rel="stylesheet" href="css/utilities.css">
-  <link rel="stylesheet" href="css/site.css">${boot}${scripts}
+  <link rel="stylesheet" href="css/site.css">${extraCss}${boot}${scripts}
 </head>
 <body>
 ${body}

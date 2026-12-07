@@ -2,6 +2,7 @@
  * 数据模型契约，对应设计草案 §5.1–§5.4。
  * 唯一真源是节点树 JSON；DOM 只是投影。
  */
+import type { StyleRule } from './styleSheet';
 import type { SiteTheme } from './theme';
 
 export type NodeId = string;
@@ -11,10 +12,14 @@ export type PageId = string;
 /** 5 档间距 token（§5.4 SpacingToken 映射） */
 export type SpacingToken = 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
-/** 断点档位（§5.2）：对应四档预览宽度 375 / 768 / 1024 / 1280 */
-export type Breakpoint = 'sm' | 'md' | 'lg' | 'xl';
+/**
+ * 断点档位（§5.2）：默认四档对应预览宽度 375 / 768 / 1024 / 1280。
+ * v2 起放开为字符串：真正的档位表在 `model/devices.ts`，插件可以注册新档
+ * （例如 `2xl` 或自建 `tablet`），旧工程里的 `sm|md|lg|xl` 仍然照原样读得懂。
+ */
+export type Breakpoint = 'sm' | 'md' | 'lg' | 'xl' | (string & {});
 
-/** 四档断点的取值顺序（面板与导出按此顺序排列，保证字节稳定） */
+/** 内置四档断点的取值顺序（面板与导出按此顺序排列，保证字节稳定） */
 export const BREAKPOINTS: Breakpoint[] = ['sm', 'md', 'lg', 'xl'];
 
 /** 意图（属性面板产出），落地分工见 §5.4 */
@@ -71,6 +76,18 @@ export interface ElementNode {
    * 类名由 token 编辑器写，两者同时存在时按层序决出胜负，面板会提示冲突。
    */
   hidden?: Breakpoint[];
+  /** 图层名（仅编辑器侧展示；缺省按标签名显示） */
+  name?: string;
+  /** 锁定：画布上不可点选（GrapesJS 的 `locked`），导出无影响 */
+  locked?: boolean;
+  /** 可见性：`false` = 不渲染（导出写 `hidden` 属性），画布仍留半透明占位以便解锁 */
+  visible?: boolean;
+  /**
+   * 粘贴通道丢掉的交互（§5.11）：脚本被剥离 / 按钮被改成 span 时记下来，
+   * 选中节点后检查器提示"原有交互已失效"并给出内置交互片段入口。
+   * 只作编辑器侧提示，不进导出产物。
+   */
+  deinteracted?: { scripts: number; buttons: number };
 }
 
 export interface PageNode extends ElementNode {
@@ -91,6 +108,11 @@ export interface Page {
   path: string;
   meta: PageMeta;
   root: PageNode;
+  /**
+   * 页面自定义样式集（只对本页生效，导出成 `css/pages/<page>.css`）。
+   * 缺省 = 这一页没有自定义规则，老工程无需迁移。
+   */
+  styles?: StyleRule[];
 }
 
 export interface NavItem {
@@ -113,6 +135,11 @@ export interface AssetMeta {
   bytes: number;
   origin: AssetOrigin;
   sourceUrl?: string;
+  /**
+   * 外链图已抓成本地字节：画布仍用 sourceUrl 预览，导出时改用 `assets/<fileName>`。
+   * 只有 origin='url' 且该字段为 true 时才有这个分叉。
+   */
+  localized?: boolean;
   alt: string;
   altStatus: 'confirmed' | 'pending' | 'decorative';
 }
@@ -130,6 +157,48 @@ export interface Project {
    * 取值全部落成 `--wp-*` 变量，节点类名 / 覆盖类始终能压过它。
    */
   theme?: SiteTheme;
+  /**
+   * 全局样式集（跨页共享的 CSS 规则），导出并进 `css/site.css`。
+   * 与节点覆盖类同一层，后写者胜；`Page.styles` 优先于它。
+   */
+  globalStyles?: StyleRule[];
+  /**
+   * 净化计数（累计）：内容进入本工程时被剥离的脚本 / 标签 / 属性 / 样式 / 注释。
+   * 只增不减，导出写进 report.json；老工程缺省按 0 处理。
+   */
+  sanitize?: SanitizeStats;
+  /** 外链图片本地化失败记录（src → 失败原因），导出提醒用 */
+  externalSkips?: Record<string, string>;
+  /**
+   * 粘贴通道的告警记录（§6.1 的 W-INLINE-DROP / W-BTN-HREF-DROP / W-ALT-CONFLICT）。
+   * 只增不减，导出时并进 report.json；老工程缺省按空处理。
+   */
+  pasteWarnings?: PasteWarning[];
+  /**
+   * 插件状态段：键为插件的 `storageKey ?? id`，值由插件自己的 `store()` 决定。
+   * 只存"跟着这份工程走"的状态（自定义面板的开关、标注数据…），全局偏好仍归 localStorage。
+   */
+  plugins?: Record<string, unknown>;
+}
+
+export interface SanitizeStats {
+  scripts: number;
+  tags: number;
+  attrs: number;
+  styles: number;
+  comments: number;
+  buttons: number;
+  lazy: number;
+}
+
+/** 粘贴期告警（§6.1）：导出并进 report.json，校验抽屉同源展示 */
+export interface PasteWarning {
+  code: 'W-INLINE-DROP' | 'W-BTN-HREF-DROP' | 'W-ALT-CONFLICT';
+  /** 人读细节（声明原文 / 被丢弃的 href / 资产名 + alt） */
+  detail: string;
+  /** 相关资产 id（仅 W-ALT-CONFLICT） */
+  assetId?: string;
+  at: string;
 }
 
 /** 入场动效（§5.2 AnimSpec） */

@@ -1,5 +1,5 @@
 import { DEFAULT_THEME, cloneTheme } from './theme';
-import type { AssetMeta, ElementNode, NavItem, Node, Page, PageNode, Project } from './types';
+import type { AssetMeta, ElementNode, NavItem, Node, Page, PageNode, Project, SanitizeStats } from './types';
 
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -104,8 +104,21 @@ export function createEmptyProject(name = '未命名站点'): Project {
     pages: [page],
     nav,
     assets: {} as Record<string, AssetMeta>,
-    theme: cloneTheme(DEFAULT_THEME)
+    theme: cloneTheme(DEFAULT_THEME),
+    sanitize: { scripts: 0, tags: 0, attrs: 0, styles: 0, comments: 0, buttons: 0, lazy: 0 }
   };
+}
+
+/** 净化计数累加：只增不减，导出写进 report.json */
+export function bumpSanitizeStats(
+  base: SanitizeStats | undefined,
+  add: Partial<SanitizeStats>
+): SanitizeStats {
+  const next: SanitizeStats = { scripts: 0, tags: 0, attrs: 0, styles: 0, comments: 0, buttons: 0, lazy: 0 };
+  for (const key of Object.keys(next) as (keyof SanitizeStats)[]) {
+    next[key] = (base?.[key] ?? 0) + Math.max(0, Math.round(add[key] ?? 0));
+  }
+  return next;
 }
 
 /** 节点树深度优先查找 */

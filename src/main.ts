@@ -12,6 +12,8 @@ if (!host) throw new Error('#wp-app 不存在');
  * 生产构建不带插件，保持纯原生编辑器。
  */
 const editor = mountEditor(host, undefined, {
+  // `?lang=en-US` 可在浏览器里直接看英文界面（缺的键自动回退中文）
+  locale: new URLSearchParams(location.search).get('lang') ?? undefined,
   plugins: import.meta.env.DEV ? [() => import('./editor/plugins/notes'), () => import('./editor/plugins/stats')] : [],
   pluginsOpts: {
     stats: { label: '统计' },

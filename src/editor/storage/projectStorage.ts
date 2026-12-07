@@ -1,81 +1,76 @@
 /**
- * 本地存档（§6.6）：IndexedDB 单条记录；写入失败切内存模式，不做周期重试。
+ * IndexedDB 后端（单条记录）。
+ *
+ * 从原来的 `ProjectStorage` 抽出来的：只保留"存取一条记录"这一件事，
+ * 防抖、降级提示、状态栏文案都交给 `ProjectStore` 与 `withFallback`，职责不再重叠。
  */
-import type { Project } from '../model/types';
+import type { StorageAdapter } from './adapters';
+import { memoryAdapter } from './adapters';
 
-const DB_NAME = 'webpager';
-const STORE = 'projects';
-const KEY = 'current';
-
-export type StorageMode = 'idb' | 'memory';
-
-export interface StorageState {
-  mode: StorageMode;
-  lastSavedAt: string | null;
-  error: string | null;
+export interface IdbAdapterOptions {
+  dbName?: string;
+  storeName?: string;
+  /** 记录键 */
+  key?: string;
 }
 
-export class ProjectStorage {
-  state: StorageState = { mode: 'idb', lastSavedAt: null, error: null };
-  private memory: Project | null = null;
-  private db: IDBDatabase | null = null;
-  private pending: number | null = null;
+/** IndexedDB 不可用（隐私模式、老浏览器、非浏览器环境）时退回内存后端 */
+export function idbAdapter<T>(options: IdbAdapterOptions = {}): StorageAdapter<T> {
+  const dbName = options.dbName ?? 'webpager';
+  const storeName = options.storeName ?? 'projects';
+  const key = options.key ?? 'current';
 
-  private async open(): Promise<IDBDatabase | null> {
-    if (this.db) return this.db;
-    if (typeof indexedDB === 'undefined') return null;
+  if (typeof indexedDB === 'undefined') return memoryAdapter<T>();
+
+  let db: IDBDatabase | null = null;
+  let memory: T | null = null;
+
+  const open = (): Promise<IDBDatabase | null> => {
+    if (db) return Promise.resolve(db);
     return new Promise((resolve) => {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+      const request = indexedDB.open(dbName, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(storeName);
       request.onsuccess = () => {
-        this.db = request.result;
+        db = request.result;
         resolve(request.result);
       };
       request.onerror = () => resolve(null);
     });
-  }
+  };
 
-  /** 防抖保存；600ms 内多次编辑只写一次 */
-  schedule(project: Project, delay = 600): void {
-    this.memory = project;
-    if (this.pending !== null) window.clearTimeout(this.pending);
-    this.pending = window.setTimeout(() => {
-      this.pending = null;
-      void this.save(project);
-    }, delay);
-  }
-
-  async save(project: Project): Promise<void> {
-    this.memory = project;
-    if (this.state.mode === 'memory') return;
-    const db = await this.open();
-    if (!db) {
-      this.state = { mode: 'memory', lastSavedAt: null, error: 'IndexedDB 不可用' };
-      return;
+  return {
+    id: 'idb',
+    async load() {
+      const conn = await open();
+      if (!conn) return memory;
+      return new Promise<T | null>((resolve) => {
+        const tx = conn.transaction(storeName, 'readonly');
+        const request = tx.objectStore(storeName).get(key);
+        request.onsuccess = () => resolve(((request.result as T | undefined) ?? memory) ?? null);
+        request.onerror = () => resolve(memory);
+      });
+    },
+    async store(data: T) {
+      memory = data;
+      const conn = await open();
+      if (!conn) throw new Error('IndexedDB 不可用');
+      await new Promise<void>((resolve, reject) => {
+        const tx = conn.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(data, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(new Error('IndexedDB 写入失败（配额或隐私模式）'));
+      });
+    },
+    async clear() {
+      memory = null;
+      const conn = await open();
+      if (!conn) return;
+      await new Promise<void>((resolve) => {
+        const tx = conn.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
     }
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(project, KEY);
-      tx.oncomplete = () => {
-        this.state = { mode: 'idb', lastSavedAt: new Date().toISOString(), error: null };
-        resolve();
-      };
-      tx.onerror = () => {
-        this.state = { mode: 'memory', lastSavedAt: this.state.lastSavedAt, error: '存档写入失败（配额或隐私模式）' };
-        resolve();
-      };
-    });
-  }
-
-  async load(): Promise<Project | null> {
-    if (this.state.mode === 'memory') return this.memory;
-    const db = await this.open();
-    if (!db) return this.memory;
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const request = tx.objectStore(STORE).get(KEY);
-      request.onsuccess = () => resolve((request.result as Project | undefined) ?? this.memory);
-      request.onerror = () => resolve(this.memory);
-    });
-  }
+  };
 }

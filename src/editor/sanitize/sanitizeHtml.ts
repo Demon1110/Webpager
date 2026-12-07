@@ -2,7 +2,12 @@
  * 粘贴净化（§5.5）。
  * 两套白名单：正文粘贴（块级 + 行内语义）、片段参数（`sanitizeRichText`）。
  */
-import { isPaletteColor } from '../tailwind/palette';
+
+export interface SanitizeWarning {
+  code: 'W-INLINE-DROP' | 'W-BTN-HREF-DROP';
+  /** 人读细节：`<tag> { prop: value }` 或原始 href */
+  detail: string;
+}
 
 export interface SanitizeResult {
   html: string;
@@ -10,8 +15,14 @@ export interface SanitizeResult {
   removedAttrs: number;
   removedScripts: number;
   removedStyles: number;
+  removedComments: number;
   convertedButtons: number;
+  /** 被丢掉的 `loading="lazy"` 数量（懒加载在静态导出里没有意义） */
+  skippedLazy: number;
+  /** 粘贴期的告警（§6.1 的 W-INLINE-DROP / W-BTN-HREF-DROP），导出并进 report.json */
+  warnings: SanitizeWarning[];
 }
+
 
 const BLOCK_TAGS = new Set([
   'div',
@@ -111,7 +122,23 @@ function sanitizeStyleValue(value: string): string | null {
   return value.trim();
 }
 
-export function sanitizeInlineStyle(style: string): { css: string; removed: number } {
+/** 颜色声明必须能通过 `CSS.supports("color", v)`；环境没有 CSS.supports 时不做判定（不误杀） */
+function isColorValueAcceptable(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed === '') return false;
+  const css = (globalThis as { CSS?: { supports?: (property: string, value: string) => boolean } }).CSS;
+  if (typeof css?.supports !== 'function') return true;
+  try {
+    return css.supports('color', trimmed);
+  } catch {
+    return true;
+  }
+}
+
+export function sanitizeInlineStyle(
+  style: string,
+  context: { tag: string; warnings?: SanitizeWarning[] } = { tag: 'element' }
+): { css: string; removed: number } {
   let removed = 0;
   const kept: string[] = [];
   for (const chunk of style.split(';')) {
@@ -123,15 +150,25 @@ export function sanitizeInlineStyle(style: string): { css: string; removed: numb
       removed += 1;
       continue;
     }
-    if ((prop === 'color' || prop === 'background-color') && !isPaletteColor(value) && !value.startsWith('#')) {
-      // 非默认调色板也能落覆盖类（面板改色统一走覆盖类），这里只做丢弃判定：值本身不安全才丢
+    // 颜色声明非法 → 丢弃该条声明并记 W-INLINE-DROP（不阻断粘贴）
+    if ((prop === 'color' || prop === 'background-color') && !value.startsWith('var(') && !isColorValueAcceptable(value)) {
+      removed += 1;
+      context.warnings?.push({
+        code: 'W-INLINE-DROP',
+        detail: `<${context.tag}> { ${prop}: ${value} }`
+      });
+      continue;
     }
     kept.push(`${prop}: ${value};`);
   }
   return { css: kept.join(' '), removed };
 }
 
-function cleanAttributes(el: Element, allowData: boolean): { removedAttrs: number; converted: 'span' | 'a' | null; node: Element } {
+function cleanAttributes(
+  el: Element,
+  allowData: boolean,
+  warnings?: SanitizeWarning[]
+): { removedAttrs: number; converted: 'span' | 'a' | null; node: Element } {
   let removedAttrs = 0;
   let converted: 'span' | 'a' | null = null;
   let current = el;
@@ -175,6 +212,7 @@ function cleanAttributes(el: Element, allowData: boolean): { removedAttrs: numbe
         el = anchor;
         converted = 'a';
       } else {
+        warnings?.push({ code: 'W-BTN-HREF-DROP', detail: `${target}` });
         el.removeAttribute('data-href');
         el.removeAttribute('href');
         converted = 'span';
@@ -215,13 +253,15 @@ function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResu
 
   const styleAttr = el.getAttribute('style');
   if (styleAttr !== null) {
-    const { css, removed } = sanitizeInlineStyle(styleAttr);
+    const { css, removed } = sanitizeInlineStyle(styleAttr, { tag, warnings: result.warnings });
     result.removedStyles += removed;
     if (css) el.setAttribute('style', css);
     else el.removeAttribute('style');
   }
 
-  const { removedAttrs, converted, node } = cleanAttributes(el, true);
+  if (el.getAttribute('loading')?.toLowerCase() === 'lazy') result.skippedLazy += 1;
+
+  const { removedAttrs, converted, node } = cleanAttributes(el, true, result.warnings);
   result.removedAttrs += removedAttrs;
   if (converted) result.convertedButtons += 1;
 
@@ -229,20 +269,51 @@ function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResu
   for (const child of [...node.children]) sanitizeElement(child, allowed, result);
 }
 
-/** 正文粘贴：块级白名单 + 行内语义标签 */
-export function sanitizeHtml(html: string): SanitizeResult {
-  const doc = new DOMParser().parseFromString(`<div id="__wp_root">${html}</div>`, 'text/html');
-  const root = doc.getElementById('__wp_root')!;
-  const result: SanitizeResult = {
+/** 注释整段丢掉（构建期样板注释没有保留价值），并计入剥离统计 */
+function stripComments(root: Element, result: SanitizeResult): void {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 128 /* NodeFilter.SHOW_COMMENT */);
+  const found: Node[] = [];
+  while (walker.nextNode()) found.push(walker.currentNode);
+  for (const node of found) {
+    result.removedComments += 1;
+    node.parentNode?.removeChild(node);
+  }
+}
+
+/** 正文粘贴允许的标签集合（解析管线也复用它） */
+export const DEFAULT_ALLOWED_TAGS: Set<string> = new Set<string>([...BLOCK_TAGS, ...INLINE_SEMANTIC]);
+
+/** 空统计对象（管线与测试共用） */
+export function emptySanitizeResult(): SanitizeResult {
+  return {
     html: '',
     removedTags: 0,
     removedAttrs: 0,
     removedScripts: 0,
     removedStyles: 0,
-    convertedButtons: 0
+    removedComments: 0,
+    convertedButtons: 0,
+    skippedLazy: 0,
+    warnings: []
   };
-  const allowed = new Set<string>([...BLOCK_TAGS, ...INLINE_SEMANTIC]);
+}
+
+/** 就地净化一棵子树：解析管线把净化当成一个 stage 时用 */
+export function sanitizeElementInPlace(root: Element, allowed: Set<string>, result: SanitizeResult): void {
   for (const child of [...root.children]) sanitizeElement(child, allowed, result);
+  stripComments(root, result);
+  result.html = root.innerHTML;
+}
+
+/** 正文粘贴：块级白名单 + 行内语义标签 */
+export function sanitizeHtml(html: string): SanitizeResult {
+  const doc = new DOMParser().parseFromString(`<div id="__wp_root">${html}</div>`, 'text/html');
+  const root = doc.getElementById('__wp_root')!;
+  const result = emptySanitizeResult();
+  const allowed = DEFAULT_ALLOWED_TAGS;
+  for (const child of [...root.children]) sanitizeElement(child, allowed, result);
+  stripComments(root, result);
   result.html = root.innerHTML;
   return result;
 }
@@ -257,8 +328,12 @@ export function sanitizeRichText(html: string): { html: string; removedTags: num
     removedAttrs: 0,
     removedScripts: 0,
     removedStyles: 0,
-    convertedButtons: 0
+    removedComments: 0,
+    convertedButtons: 0,
+    skippedLazy: 0,
+    warnings: []
   };
   for (const child of [...root.children]) sanitizeElement(child, RICH_TAGS, scratch);
+  stripComments(root, scratch);
   return { html: root.innerHTML, removedTags: scratch.removedTags, removedAttrs: scratch.removedAttrs };
 }

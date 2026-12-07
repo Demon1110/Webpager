@@ -3,9 +3,15 @@
  * 约束：净化后必须是单一根元素（否则 F-MULTIROOT）；`{{param.x}}` 自动登记为文本参数。
  */
 import type { ParamSpec } from '../model/types';
-import { sanitizeHtml, type SanitizeResult } from '../sanitize/sanitizeHtml';
+import { defaultParsePipeline, type ParsePipeline } from '../parse/pipeline';
+import type { SanitizeResult } from '../sanitize/sanitizeHtml';
 import type { CustomFragmentRecord } from './customStore';
 import type { BuiltinFragment } from './registry';
+
+export interface LostInteraction {
+  scripts: number;
+  buttons: number;
+}
 
 export type CreateFragmentResult =
   | { ok: true; fragment: BuiltinFragment; record: CustomFragmentRecord; sanitize: SanitizeResult }
@@ -51,13 +57,21 @@ function collectParams(html: string): ParamSpec[] {
   }));
 }
 
-export function createFragmentFromHtml(input: { name: string; group?: string; html: string }): CreateFragmentResult {
+export function createFragmentFromHtml(input: {
+  name: string;
+  group?: string;
+  html: string;
+  /** 解析管线；插件可加 pre/doc/post stage，不传走默认（净化） */
+  pipeline?: ParsePipeline;
+}): CreateFragmentResult {
   const name = input.name.trim();
   if (!name) return { ok: false, code: 'E-FRAG-NAME', message: '片段名称不能为空' };
   if (name.length > 24) return { ok: false, code: 'E-FRAG-NAME', message: '片段名称不超过 24 字' };
   if (!input.html.trim()) return { ok: false, code: 'E-FRAG-EMPTY', message: '粘贴内容为空' };
 
-  const sanitize = sanitizeHtml(input.html);
+  const pipeline = input.pipeline ?? defaultParsePipeline;
+  const parsed = pipeline.run(input.html);
+  const sanitize: SanitizeResult = { ...parsed.stats, html: parsed.html };
   const roots = rootCount(sanitize.html);
   if (roots === 0) {
     return { ok: false, code: 'F-MULTIROOT', message: '净化后没有可用的根元素', sanitize };
@@ -95,7 +109,8 @@ export function createFragmentFromHtml(input: { name: string; group?: string; ht
       params: collectParams(templateHtml),
       slots: [],
       templateHtml,
-      styleCss: ''
+      styleCss: '',
+      lostInteraction: lostInteractionOf(sanitize)
     }
   };
 }
@@ -153,6 +168,13 @@ export function createFragmentFromTemplate(input: {
   };
 }
 
+/** 粘贴通道丢掉的交互（§5.11）：脚本被剥离或按钮被转成 span/a 即算 */
+export function lostInteractionOf(result: SanitizeResult): LostInteraction | undefined {
+  const scripts = result.removedScripts;
+  const buttons = result.convertedButtons;
+  return scripts > 0 || buttons > 0 ? { scripts, buttons } : undefined;
+}
+
 /** 从存储记录还原成可渲染的片段 */
 export function fragmentFromRecord(record: CustomFragmentRecord): BuiltinFragment {
   return {
@@ -164,6 +186,7 @@ export function fragmentFromRecord(record: CustomFragmentRecord): BuiltinFragmen
     params: collectParams(record.templateHtml),
     slots: [],
     templateHtml: record.templateHtml,
-    styleCss: ''
+    styleCss: '',
+    lostInteraction: record.lostInteraction
   };
 }

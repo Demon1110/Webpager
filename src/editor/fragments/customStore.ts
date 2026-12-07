@@ -8,6 +8,8 @@ export interface CustomFragmentRecord {
   group: string;
   templateHtml: string;
   createdAt: string;
+  /** 粘贴时被剥离的脚本 / 按钮数（§5.11 交互失效提示） */
+  lostInteraction?: { scripts: number; buttons: number };
 }
 
 const KEY = 'webpager.fragments.v1';

@@ -1166,6 +1166,18 @@ textarea {
   outline-offset: 2px;
 }
 
+/* 图层锁定：画布上看不出差别，但点选会被 app 拦下；给一点视觉暗示 */
+.wp-canvas [data-wp-locked='1'] {
+  cursor: not-allowed;
+}
+
+/* 不可见图层：画布保留半透明占位（导出时才真正 hidden），方便再选中解锁 */
+.wp-canvas [data-wp-invisible='1'] {
+  opacity: 0.35;
+  outline: 1px dashed #94a3b8;
+  outline-offset: 2px;
+}
+
 .wp-bp-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1585,6 +1597,75 @@ textarea {
   align-items: center;
 }
 
+/* 类名 token 面板：等宽 chips，未识别的标黄不标红（能生效才提示） */
+.wp-class-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.wp-token-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 168px;
+  overflow: auto;
+}
+
+.wp-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 3px 2px 7px;
+  border: 1px solid var(--wp-border-soft);
+  border-radius: 6px;
+  background: #fff;
+  max-width: 100%;
+}
+
+.wp-token code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--wp-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wp-token[data-kind='unknown'] {
+  border-color: #f0c98a;
+  background: #fffaf2;
+}
+
+.wp-token[data-kind='unknown'] code {
+  color: #8a5a12;
+}
+
+.wp-token[data-kind='theme'] {
+  border-color: rgba(13, 148, 136, 0.35);
+  background: #f2fbf9;
+}
+
+.wp-token-x {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wp-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+.wp-token-x:hover {
+  background: #fdecec;
+  color: #b91c1c;
+}
+
+.wp-class-panel .wp-attr-add {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .wp-el-add {
   grid-template-columns: minmax(0, 1fr) auto;
   margin-top: 6px;
@@ -1801,4 +1882,54 @@ textarea {
   color: var(--wp-fg);
   font-weight: 700;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* 样式集：规则行 + 新增表单 */
+.wp-rule-group-title {
+  margin: 10px 0 6px;
+  color: var(--wp-muted-fg);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.wp-rule {
+  border: 1px solid var(--wp-border-soft);
+  border-radius: 10px;
+  background: var(--wp-card);
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.wp-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wp-rule-selector {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--wp-mono);
+  font-size: 12px;
+}
+
+.wp-rule-decls {
+  width: 100%;
+  margin-top: 6px;
+  min-height: 56px;
+  font-family: var(--wp-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wp-rule-add {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--wp-border-soft);
+}
+
+.wp-rule-add .wp-btn {
+  justify-self: start;
 }
