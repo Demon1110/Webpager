@@ -37,7 +37,7 @@
 | 动效 | 5 个入场预设 × 3 种触发 × 延迟/时长/缓动 | 时间轴、滚动进度绑定 |
 | 交互片段 | 轮播、移动端抽屉 | 标签页、下拉菜单 |
 | 资源 | 本地图片、URL 图片、导出单档 webp | 多档 srcset、视频、字体子集化 |
-| 导出 | 静态站点 zip（1–3 页）+ 自检报告；单页形态即独立 SPA 交付物 | 直连发布、CDN 上传、嵌入既有站点（v2） |
+| 导出 | 静态站点 zip（1–3 页）+ 自检报告；单页形态即"一个 HTML 的静态站点"，产物本身不含前端路由（编辑器是 SPA，产物不是） | 直连发布、CDN 上传、嵌入既有站点（v2） |
 | 协作 | 单机 + 工程 JSON 交换 | 多人协同、评论、审批 |
 
 可后置项全部砍掉后，工具仍能完成"粘贴片段 → 排版 → 加一张图 → 导出可部署页面"的主链路。
@@ -91,11 +91,13 @@
 | 节点字段 | `fragment: {id}` + `props` + `slots` | `fragment: null`，属性与子节点从 DOM 反推 |
 | 样式来源 | 片段自带样式，作用域 class（§5.10） | Tailwind utility class + 内联样式（内联声明并入覆盖类，不写元素 `style`）；意图落地按 §5.4 分工，颜色与背景一律落覆盖类 |
 | 面板控件 | manifest `params` 生成 | 元素类型反推 |
-| 产物同构性 | 意图落成覆盖类 | 间距/圆角/对齐/配色改写 utility 类；背景落覆盖类 |
+| 产物同构性 | 意图落成覆盖类 | 间距/圆角/对齐改写 utility 类；背景色与文本色落覆盖类 |
 
 "产物同构性"一行说明两条路径在同一意图上产物不同，这是允许的（§1.2 只要求控件集合相同）；§10 的 golden 用例只对同一路径内的产物做字节级比较，跨路径只比较渲染后的 computed style。
 
 内置片段与粘贴路径的分工（防止内置库无限膨胀）：内置只做两类——① 需要 JS 交互、粘贴进来必然失效的（轮播、移动端抽屉）；② 全站复用且需要跨页一致改动的骨架（site-header、site-footer）。其余视觉区块（hero、卡片组、图文、文本块）内置版只是"零成本起点"，用户完全可以用粘贴片段替代；因此内置清单固定 8 个，不随后续需求增补，新需求优先走粘贴路径或自建片段。
+
+"自建片段"的产出方式：v1 没有界面化的"把选区存成片段"功能，自建片段由开发者在 `fragments/<id>/` 目录下写 `fragment.json` + 模板 + 样式，构建期打包进片段库（脚手架 `npm run frag:new -- <id>` 生成目录骨架）。工具内只有"拖入片段库里的片段"这一种消费方式；冻结这一条是为了避免"半成品片段"进库，见 §4.5。
 
 ### 4.3 备选方案对比
 
@@ -169,10 +171,12 @@ interface AssetMeta {
   mime: "image/webp" | "image/svg+xml" | "application/octet-stream";
   // 记的是**产物** mime：本地图片（png/jpeg/gif/avif）落盘统一转 webp；svg 原样保留；
   // 外链本地化失败、保留原 URL 时记 application/octet-stream（此时不写 width/height，并给 W-IMG-NOSIZE）
+  // 消费点有三处：① 决定导出文件扩展名（.webp/.svg/.bin）；② 决定是否走 §5.5 的 SVG 剥离链路（image/svg+xml 才走）；
+  // ③ 属性面板按 mime 决定是否展示"尺寸/裁剪"控件（.bin 时不展示）。
   width: number;                  // 仅 origin="url" 量取失败时为 0（W-IMG-NOSIZE），其余必填 >0
   height: number;
   bytes: number;                  // 落盘（或量取）完成后写入，写入时必 >0
-  origin: "local" | "url" | "inline"; // inline = 来自 data:image/*，落盘后按 local 处理但不改写 origin
+  origin: "local" | "url" | "inline"; // inline = 来自 data:image/*；落盘后产物形态与 local 相同，origin 仅记录来源（体积统计与导出按落地文件计）
   sourceUrl?: string;             // origin="url" 时必填；local/inline 时为空
   alt: string;                    // ≤120 字
   altStatus: "confirmed" | "pending" | "decorative"; // decorative 豁免 E-ALT
@@ -278,6 +282,24 @@ interface FragmentRegistry {
   slotsOf(id: string): SlotSpec[];                 // 缺失时返回 []
 }
 
+// 片段参数与插槽的声明（以 fragment.json 为准，构建期生成，运行期只读）
+interface ParamSpec {
+  key: string;                                  // 模板内以 {{param.<key>}} 引用
+  label: string;                                // 面板显示名 ≤8 字
+  type: "text" | "number" | "image" | "richtext";
+  required: boolean;
+  maxLength?: number;                           // type="text" 时必填
+  min?: number;                                 // type="number" 时必填
+  max?: number;
+}
+
+interface SlotSpec {
+  name: string;                                 // 模板内以 <slot name="..."> 声明
+  label: string;                                // 拖拽落点提示文案 ≤8 字
+  allowedGroups: string[];                      // 空数组 = 允许任意片段（与 §5.1 缺省口径一致）
+  maxItems: number;                             // ≥1
+}
+
 // NodePath：从页面根到目标节点的 id 链（含叶子），数组顺序即层级；片段实例的 slot 子节点
 // 通过父节点 id + slotName 定位，因此 path 里只出现 NodeId，不出现下标与 slotName。
 // 例：["n_page1", "n_a1", "n_b2"]；插入/删除时父节点 path 的末位 + 目标下标由 patch 的 op 携带。
@@ -324,7 +346,7 @@ interface AssetResolution {
 
 覆盖类形如 `.wp-page .wp-n-<id>{padding-top:8px;...}`，写入 `css/site.css`（导出）与 `#wp-overrides`（画布），两侧同一份文本，位于 utilities 之后（层序见 §6.2）。
 
-类名改写按 token 级进行：
+类名改写按 token 级进行。`utility` 字段取"最长可识别族名"，因此 `rounded-t` 整体进 `utility`、`value` 为空（方位后缀不是值）；`p-4` 则是 `utility: "p"` + `value: "4"`：
 
 ```ts
 interface UtilityToken {
@@ -362,15 +384,18 @@ function parseUtilityClass(token: string): UtilityToken | null;
 | --- | --- |
 | 标签 | 白名单：`div span section article header footer main nav aside h1–h6 p a img picture source ul ol li figure figcaption blockquote table thead tbody tr td th button svg`（SVG 子树见下）。表外标签整体剥离，文本子节点上提，记入报告 |
 | 脚本类 | `<script> <iframe> <object> <embed> <form> <input> <link> <meta> <style> <template>` 删除并计数 |
-| 属性 | 白名单：`class id href src alt title target rel width height role aria-* data-*`；`style` 单独处理；`on*` 一律剥离 |
+| 属性 | 白名单：`class id href src alt title target rel width height role aria-* data-*`；`style` 单独处理；`on*` 一律剥离。`target` 只允许 `_self`（默认）与 `_blank`，`_blank` 强制补 `rel="noopener noreferrer"`，其余值丢弃 |
 | `id` | 保留但前缀化为 `wp-i-<4位hash>-<原id>`，页内 `#原id` 锚点同步改写（E-DUPID 校验在最终 HTML 上做） |
-| URL scheme | `http https mailto tel / ./ ../ #` 与 `data:image/(png\|jpeg\|webp\|gif);base64`；其余（含 `javascript:`、`vbscript:`、`data:text/html`）删除该属性 |
+| URL scheme | `http https mailto tel / ./ ../ #` 与 `data:image/(png\|jpeg\|webp\|gif\|avif\|svg\+xml);base64`；其余（含 `javascript:`、`vbscript:`、`data:text/html`）删除该属性 |
 | 内联样式 | 白名单属性制：只保留 `background* color border* border-radius box-shadow padding* margin* display flex* grid* gap width max-width height object-fit opacity text-align font* line-height letter-spacing`；值中含 `url(javascript:`、`expression(`、`-moz-binding` 即整条丢弃 |
 | 图片 | `data:image/*` 落盘为 `origin:"inline"` 资产并从 attrs 移除 src；外链保留 `origin:"url"` 并登记 `sourceUrl` |
-| `button` | 无 `href`、无 `onclick` 的 `button` 转为 `span`（保留 class 与文本）；带 `data-href` 的转为 `a`；其余 `button` 只在报告里标记"已去交互" |
+| 富文本 | 粘贴期间 `strong b em i u s mark code` 落成对应 `ElementNode`（其 `TextNode` 子节点保留）；**进入面板编辑后**，选中文字加粗/斜体只包一层对应标签节点，不解析嵌套语义；`u/s/mark` 只能由粘贴带入，面板不提供入口（避免与 Tailwind 的 `underline`/`line-through` 双轨） |
+| `button` | 无 `href`、无 `onclick` 的 `button` 转为 `span`（保留 class 与文本）；带 `data-href` 的转为 `a`，`data-href` 的值必须与 `href` 过同一套 scheme 白名单（`http/https/mailto/tel`/站内路径/锚点），不通过则整条丢弃并记 `W-BTN-HREF-DROP`；其余 `button` 只在报告里标记"已去交互"（计入 `convertedButtons`） |
 | SVG 子树 | 黑名单规则，且**只承诺结构级保真**：放行 `svg defs symbol use g path circle rect line polyline polygon ellipse text tspan linearGradient stop clipPath mask` 与 `viewBox d fill stroke stroke-width points cx cy r x1 y1 x2 y2 preserveAspectRatio xmlns fill-rule clip-rule opacity transform`；剥 `on*`、`<script>`、`foreignObject`、`javascript:` 与跨源 `use href`。往返保真的断言粒度是"标签与属性集合一致"，不承诺注释、空白与属性顺序（这些在解析时丢失，记入 `report.json` 的 `strippedComments`）；图标类 SVG 若带 `<style>` 内部样式，按 `<style>` 处理规则剥离并提示改用 `fill`/`stroke` 属性 |
 
 富文本参数用独立函数：`sanitizeRichText(html): { html, removedTags, removedAttrs }`，允许标签 `strong em b i a br ul ol li`，`a` 的 `href` 再过一次 scheme 白名单，其余一律剥离；返回的 HTML 由渲染器原样插入（不再二次转义）。
+
+两套白名单的分工（避免"正文粘贴"与"富文本参数"混用一套）：上表"标签"行是**正文粘贴**（`sanitizeHtml`）的块级白名单，行内语义标签另有一条通道——`strong b em i u s mark code` 在正文粘贴中同样保留并落成 `ElementNode`，只是不改变块结构，因此不列在块级白名单里；`sanitizeRichText` 是**片段参数**（`type="richText"`）的独立白名单，只放行 `strong em b i a br ul ol li`，`u/s/mark/code` 在参数里一律剥离并计入 `removedTags`。
 
 ### 5.6 落点与插入下标
 
@@ -416,8 +441,7 @@ function parseUtilityClass(token: string): UtilityToken | null;
 | --- | --- | --- | --- |
 | id | string | 是 | `^[a-z][a-z0-9-]{2,30}$`，目录名必须一致 |
 | name | string | 是 | ≤12 字 |
-| version | string | 是 | `X.Y.Z`；仅供人读与变更追溯，v1 不做版本比对（片段与工具同仓同版本） |
-；仅供人读，v1 不做版本比对（§9.2） |
+| version | string | 否 | `X.Y.Z`，仅供人读与变更追溯，v1 不做版本比对（§9.2）；变更追溯以 git 提交为准 |
 | group | string | 是 | 供 slot 的 `allowedGroups` 匹配，允许空串表示不分组 |
 | scopeClass | string | 是 | `wp-f-<id>-<hash8>`，由构建脚本按目录内容生成，手填不算 |
 | params[].type | enum | 是 | `text`（string）/ `richText`（`{html}`，经 `sanitizeRichText`）/ `image`（`{assetId}`）/ `number` / `boolean`；v1 不提供 `link` 类型，链接编辑走元素 `href` |
@@ -495,6 +519,9 @@ interface Report {
   cssBytes: number;
   jsBytes: number;
   strippedScripts: number;
+  strippedTags: number;      // 表外标签整体剥离的次数（§5.5 标签白名单）
+  strippedAttrs: number;     // 属性白名单外的属性被丢弃的次数（含 on* 与非法 target）
+  strippedStyles: number;    // 内联样式整条丢弃的条数（含值命中 url(javascript:)/expression）
   strippedComments: number;     // 往返解析时丢弃的注释数（SVG 子树保真口径见 §5.5）
   skippedLazy: number;          // 惰性节点数：不参与指纹（画布与导出两侧都没有可比矩形）
   previewSkipped: boolean;      // Service Worker 不可用导致预览与指纹整体跳过（§6.2）
@@ -526,7 +553,7 @@ interface FingerprintEntry {
 
 片段目录：`fragments/<id>/` 内含 `fragment.json`、`template.html`、`style.css`（可选）、`script.js`（可选，仅交互片段）、`thumb.webp`。
 
-v1 内置片段共 8 个，即简报 A2 的首版口径；若人力不足按 A2 砍到 6 个，先删 image-text 与 text-block（其用途由粘贴路径覆盖）：
+v1 内置片段共 8 个（基准清单，就是要在 v1 交付的 8 个）；A2 提到的"砍到 6 个"是死线压缩时的唯一允许削减档，削减顺序与判定见 §4.5，两处数字是"基准 8 / 最低 6"，不是两个候选清单：
 
 | id | 职责 | 交互 | 被谁消费 |
 | --- | --- | --- | --- |
@@ -570,7 +597,6 @@ interface Patch {
 // 快照按 op 约定：replace 与 insert 带 after（被写入节点的完整副本），remove 带 before（被删节点的完整副本），
 // move 的 before/after 都是 { parentId, index } 位置对。正向套 after、撤销套 before；已是完整副本，不需要逆 patch。
 type PatchSnapshot = Node | { parentId: NodeId; index: number };
-}
 
 interface Command {
   id: string;
@@ -653,6 +679,7 @@ preflight 基准：画布与导出都注入同一份 preflight（构建期从 Ta
 | 意图编辑（间距/圆角/对齐/背景/文本色） | Tailwind 节点改写类，其余落覆盖类 | 所有节点落覆盖类（有样式、可导出） |
 | 类名 token 编辑器 | 可用 | 禁用，提示"运行时未就绪" |
 | 导出 | 快照 CSS | 允许，但 CSS 只含覆盖类与片段样式，`report.json` 记 `runtimeMode:"restricted"`，导出前给一次性确认弹窗 |
+| 导入工程 JSON | 允许，但若工程中存在 Tailwind 类（`classList` 非空）则拒绝导入并提示"运行时未就绪，该工程的 utility 类无法渲染"；纯覆盖类工程可导入 |
 | 粘贴 HTML 片段 | 可用 | 禁用：粘贴面板置灰并提示"运行时未就绪，粘贴的 Tailwind 类无法生成样式"（避免画布无样式但导出有样式的静默不一致） |
 | 顶部提示条 | 不显示 | 常驻，与存储失败提示同一套 UI 语言 |
 
@@ -670,15 +697,18 @@ preflight 基准：画布与导出都注入同一份 preflight（构建期从 Ta
 | 本地导入，>2MB 或长边 >1920 | 缩放至长边 1920，转 webp（0.85） |
 | 本地导入，>20MB | 拒绝，E-IMG-TOOBIG |
 | 外链拉取后 >20MB | 放弃本地化，保留外链 + `no-referrer`，记 W-EXT-SRC（不阻断：用户无法控制第三方图体积） |
+| 本地导入 SVG | 不做 webp 转换、不做长边缩放（矢量无意义），原样落盘 `mime: "image/svg+xml"`；仍需脱敏处理：剥 `on*`、`<script>`、外部引用，见 §5.5 |
 | 单图不放大 | 原图小于 800px 时按原尺寸输出，不升档 |
 | 外链 URL | 编辑期直接用原 URL，同时 `new Image()` 量取尺寸写回 `AssetMeta`；量取失败记 0 并给 W-IMG-NOSIZE |
 | 导出 | 逐个 `fetch` 转 blob 落盘，超时 8s，不重试（CORS 类失败重试无恢复价值）；失败保留外链并写 `referrerpolicy="no-referrer"`，给 W-EXT-SRC。外链占比不设阻断线（门户历史素材大量为外链，阻断等于不可用） |
 | 裁切 | v1 不裁切：按等比缩放输出，窄栏位由 `object-fit: cover` + 容器高度决定显示区域；裁切作为 v2 能力 |
+
+内联 SVG 的 `data:image/svg+xml` 同样在 scheme 白名单内（与 SVG 资产支持一致）：导入期解码落盘为本地 svg 资产，走 §6.4"本地导入 SVG"一行；解码后仍过 §5.5 的 SVG 剥离规则。
 | `data:image/*` | 导入期解码落盘为本地资产，从 attrs 移除 src |
 
 alt 单一真源：`AssetMeta.alt` 是唯一来源，`ElementNode.attrs` 不留 `alt`。导入/粘贴时若元素自带 `alt`，把它并入对应资产的 `alt`（资产已存在且 alt 不同则保留资产原值并记 W-ALT-CONFLICT），渲染时由 `AssetMeta.alt` 统一写出 `alt` 属性——同一资产被多个节点引用时 alt 天然共享。
 
-alt 流程：粘贴/导入时按"文件名去扩展名 → 空"生成 `alt` 草案并置 `altStatus:"pending"`；导出前属性面板出现集中清单，可逐条确认或批量确认；装饰图选"纯装饰"即置 `decorative` 并输出 `alt="" role="presentation"`。E-ALT 只拦未确认项。
+alt 流程：粘贴/导入时按"文件名去扩展名 → 空"生成 `alt` 草案并置 `altStatus:"pending"`；`origin="inline"` 的资产没有文件名，草案直接取空串（即必然需要人工确认或标装饰）；导出前属性面板出现集中清单，可逐条确认或批量确认；装饰图选"纯装饰"即置 `decorative` 并输出 `alt="" role="presentation"`。E-ALT 只拦未确认项。
 
 ### 6.5 动效与脚本失败
 
@@ -742,7 +772,7 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 | 往返丢真 | 5 个真实 tailblocks 片段 + 1 个内联 SVG 图标片段 | golden；比较维度：标签路径、属性集合（忽略顺序与注释/空白）、class token 顺序、文本内容；SVG 按"标签 + 属性集合"比较，不比较注释与空白 |
 | 拖拽语义 | 跨栏移动、拒绝非法 slot、Esc 取消、边缘自动滚动、刷新后位置保持、拖入惰性容器触发 parseChildren | Playwright 6 例 |
 | 文本编辑 | 双击文本 → 输入 20 字 → 断言树与画布一致；撤销一次回到原文；切页后合并窗口关闭 | Playwright |
-| 导出 CSS | 3 个页面快照 | golden；断言无 `cdn.tailwindcss.com`、无 `wp-ui` 选择器、无 `data-wp-*`、两次导出字节一致 |
+| 导出 CSS | 3 个页面快照 | golden；断言无 `cdn.tailwindcss.com`、无 `wp-ui` 选择器、无 `data-wp-*`；两次导出比较范围按 §5.3 规则 6（排除 `report.json` 的 `generatedAt` 与 zip 内时间戳） |
 | 几何一致性 | 3 档视口 × 全节点矩形，画布与预览 iframe 各采一次 | `FingerprintEntry` 配对；断言三档 `status` 分布；另造 2px 与 6px 两档打桩，断言分别为 `warn`（可导出）与 `block`（E-GEOMETRY 阻断）；打桩禁用 Service Worker 时断言 `previewSkipped: true` 且导出不被阻断 |
 | 容量与导入 | 5.1MB 工程 JSON、单页 1001 节点、`schemaVersion:2`、结构缺字段四组 | 断言分别命中 E-PROJECT-SIZE、E-NODE-LIMIT、版本不匹配、结构校验失败，且当前工程不被覆盖 |
 | 撤销栈 | 连续 120 次改间距 + 600ms 内连续输入 | 断言栈上限 100、连续输入合并为 1 条、撤销 100 次后不再回退 |
@@ -762,7 +792,7 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 | U1 | 交付形态已确认独立 SPA（用户 2026-12-07 答复），若后续要嵌入 Java 后台 | 需补鉴权、路由挂载、发布接口，约 +3 人日 | v1 不做嵌入预留改造；导出器写成纯函数（`Project` → 内存文件表），换壳时只替换 UI 层与打包出口 |
 | U2 | 浏览器端 Tailwind 运行时（A8）对 `@apply` 类写法、插件类名的覆盖度 | 画布缺样式 | 第 1 周验证 20 个真实片段，缺失类记 W-TW-UNDEFINED 并在面板提示 |
 | U3 | 导出 CSS 体积随片段数增长 | 可能超过 80KB 阻断线 | 压缩 + 未用类剔除；超限提示精简片段与动效 |
-| U4 | 第三方图片 CORS 无法本地化 | 产物依赖外链 | W-EXT-SRC 提示，导出保留外链；不提供批量本地化入口 |
+| U4 | 第三方图片 CORS 无法本地化 | 产物依赖外链 | W-EXT-SRC 提示，导出保留外链；不提供批量本地化入口。复查时机：若线上出现外链失效导致的破图投诉，再评估"服务端代理下载" |
 | U5 | 片段含自定义主题色（如 `bg-brand-500`） | 画布与导出无色 | v1 不支持主题扩展，只给 W-TW-UNDEFINED 与"改用内置调色板"提示 |
 | U6 | A3 不成立：存量页面无法按片段拆解 | 工具只能用于新建页面 | 第 2 周取 1 个真实页面做拆解试验，结论写回本文件 §11 的 U6 行（不另建文档） |
 | U7 | Safari 17 粘贴的 `text/html` 结构差异 | 粘贴路径在 Safari 退化 | 集成测试覆盖；差异时降级为纯文本并提示 |

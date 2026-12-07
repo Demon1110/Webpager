@@ -240,6 +240,47 @@
 | F9-08 | PROPOSE FIX | 交互脚本文件名与重名处理未定义 | 定 `js/<fragmentId>.js`，id 唯一即不重名；合计 ≤6KB | settled |
 | F9-09 | PROPOSE FIX | U6 仍指向白名单外的 `decision_record.md` | 改为"写回本文件 §11 的 U6 行" | settled |
 
+## round-04 台账（v5，54 条：16 Major / 30 Minor / 8 Nit）
+
+| Finding | 裁决 | 问题 | 处置（落入 v5 后的表述） | 状态 |
+| --- | --- | --- | --- | --- |
+| F5-01 F6-03 F7-05 F8-09 F9-06 | PROPOSE FIX | 片段清单文件名 `manifest.json` / `fragment.json` 混用 | 全文统一 `fragment.json`，§5.10 样式作用域段同步改 | settled |
+| F5-02 F6-02 F7-02 F8-05 F9-02 | PROPOSE FIX | 片段版本是否比 major 三处矛盾 | 定为"只校验存在性、不做版本比对"；§5.7 version 行改"仅供人读"，§12 决策行同步改写 | settled |
+| F8-06 | PROPOSE FIX | §4.2 节点字段写 `fragment: {id, version}` | 改 `{id}`，与 §5.2 `FragmentRef` 一致 | settled |
+| F5-03 | PROPOSE FIX | §1.2 口径 2 全称声称"都落覆盖类"，与 §5.4 分工冲突 | 口径 2 改为"同一 `renderNode()` + 同一份 CSS，落地分工见 §5.4" | settled |
+| F8-02 | PROPOSE FIX | `Report` 无 `schemaVersion`，§9.4 却要求记录 | 以 `Report` 为准：§9.4 只记 `projectUpdatedAt` 与 `runtimeMode`；`schemaVersion` 仅属工程 JSON（§9.1） | settled |
+| F5-04 F6-04 F7-06 F9-03 | PROPOSE FIX | `E-FRAG-MISSING` 重复两行、定位列不一致 | 合并为一行，定位"节点 id + 片段 id" | settled |
+| F5-05 | PROPOSE FIX | §4.3 要求降级前先做 1 天验证，§4.4 要求第 3 天当天切 | 明确 1 天验证是第 2 天的前置步骤，第 3 天最小切片失败即切 | settled |
+| F5-06 | PROPOSE FIX | §6.4 无本地 SVG 分支 | 补"本地导入 SVG"行：不转 webp、不缩放、走 §5.5 剥离 | settled |
+| F5-07 | PROPOSE FIX | 6KB 是否含 `motion.js` 未定 | 明确 6KB 是片段脚本合计，不含 motion.js | settled |
+| F5-08 | PROPOSE FIX | "自建片段"无产出方式 | 明确 v1 仅开发者侧 `fragments/` 目录 + `npm run frag:new`，无界面"另存为片段" | settled |
+| F5-09 | PROPOSE FIX | 受限模式下工程 JSON 导入无规则 | §6.3 补行：含 Tailwind 类的工程拒绝导入，纯覆盖类工程可导入 | settled |
+| F5-10 | PROPOSE FIX | "两次导出字节一致"未排除易变项 | 断言范围对齐 §5.3 规则 6，排除 `report.json.generatedAt` 与 zip 时间戳 | settled |
+| F5-11 | PROPOSE FIX | inline 资产无文件名，alt 草案规则不适用 | 补：inline 草案取空串，必走人工确认或标装饰 | settled |
+| F5-12 | PROPOSE FIX | U4 无重新评估触发条件 | 补"线上出现外链破图投诉即重评服务端代理下载" | settled |
+| F5-13 F9-10 | PROPOSE FIX | 组合型 `href` 未定义 | 补第四型"路径 + 锚点"，先按 `#` 拆分再分别校验；anchor 集合取目标页渲染结果并缓存 | settled |
+| F6-01 F7-01 F9-05 | PROPOSE FIX | 页面设置面板是否含"语言"两项矛盾 | 统一"标题 + 描述两项"，语言固定 `zh-CN` | settled |
+| F6-05 F7-04 F8-03 F9-07 | PROPOSE FIX | `Patch.before/after` 为 `unknown`，do/undo 不可类型化 | 增 `PatchSnapshot = Node \| { parentId, index }`，并按 op 约定携带内容 | settled |
+| F6-06 | PROPOSE FIX | "固定 8 个"与"可砍到 6 个"未分层 | 明确"基准 8 / 死线最低 6"，削减顺序见 §4.5，非两套清单 | settled |
+| F6-07 | PROPOSE FIX | inline 资产归类口径不对称 | §5.1 注释补消费口径：产物按落地文件计体积与导出，`origin` 只记来源 | settled |
+| F8-11 | DECLINE | 建议把 `origin` 落盘后改写为 `local` | 保留 `inline`：它是 data URI 导入分支的唯一标记，落盘后无行为差异已在 §5.1 写明 | settled |
+| F6-08 | PROPOSE FIX | `rounded-t` 的 utility/value 切分未定义 | 补解析示例：方位后缀整体进 `utility`，`value` 为空 | settled |
+| F7-03 F9-01 | PROPOSE FIX | §4.2 粘贴列"配色改写 utility"与 §5.4 冲突 | §4.2 该列改为"间距/圆角/对齐改写 utility；颜色与背景落覆盖类" | settled |
+| F7-07 | PROPOSE FIX | `data:image/svg+xml` 是否支持口径不一 | 明确支持：入 scheme 白名单，解码为本地 svg 资产并过 SVG 剥离 | settled |
+| F7-08 | PROPOSE FIX | 富文本加粗斜体的保留范围与编辑入口未区分 | §5.5 补：粘贴带入的原样保留；面板只提供加粗/斜体，`u/s/mark` 仅粘贴带入 | settled |
+| F7-09 | PROPOSE FIX | `data-href` 转 `a` 未过 scheme 白名单 | 补：与 `href` 同一套白名单，不通过则整条丢弃并记 W-INLINE-DROP | settled |
+| F7-10 | PROPOSE FIX | 错别字"入场所设" | 改"入场预设" | settled |
+| F7-11 | PROPOSE FIX | §4.5 残留"临界档探索记录（已在 §6.2 删）"引用 | 删除该括号说明 | settled |
+| F7-12 | PROPOSE FIX | 常量路径写成 `assets/../css/base.css` | 改 `css/base.css` | settled |
+| F8-01 | PROPOSE FIX | `PreviewHandle` 未定义 | 补接口：`url` + `files`（path/blob 内存文件表）+ `dispose()` | settled |
+| F8-04 | PROPOSE FIX | `mime` 无消费方 | 补三个消费点：导出扩展名、SVG 剥离分支、属性面板尺寸控件显示 | settled |
+| F8-07 | PROPOSE FIX | sanitize 返回的剥离计数无字段承接 | `Report` 增 `strippedTags` / `strippedAttrs` / `strippedStyles` | settled |
+| F8-08 | PROPOSE FIX | `ParamSpec` / `SlotSpec` 未定义 | 补两个接口定义（含 `allowedGroups` 空数组=不限） | settled |
+| F8-10 | PROPOSE FIX | `detail` 注释含已废弃的"两个版本号"示例 | 换成"重复值列表、偏差最大节点名单" | settled |
+| F9-04 | PROPOSE FIX | >80KB 阻断无对应校验码 | 补 `E-CSS-BYTES`（Blocker），与 `W-CSS-BYTES` 分档 | settled |
+| F9-08 | PROPOSE FIX | `target` 取值与 `_blank` 补 `rel` 规则未定 | §5.5 属性行补：只允许 `_self`/`_blank`，`_blank` 强制 `rel="noopener noreferrer"` | settled |
+| F9-09 | PROPOSE FIX | "独立 SPA"与"无路由静态站点"术语混用 | §2.1 改为"一个 HTML 的静态站点"，注明编辑器是 SPA、产物不是 | settled |
+
 ## 收敛记录
 
 | 轮次 | Blocker | Major | Minor | Nit | 本轮 clean | 备注 |
@@ -248,7 +289,7 @@
 | round-01（v2） | 0 | 22 | 42 | 10 | 否 | 74 条全部裁决并落入 v3 |
 | round-02（v3） | 0 | 11 | 31 | 10 | 否 | 52 条全部裁决并落入 v4 |
 | round-03（v4） | 0 | 12 | 29 | 8 | 否 | 49 条全部裁决并落入 v5；Major 从"同码两级"转向"契约缺类型/缺字段"，已按 embed 砍除与字段补齐处理 |
-| round-04（v5） |  |  |  |  |  | 待评审 |
+| round-04（v5） | 0 | 16 | 30 | 8 | 否 | 54 条全部裁决并落入 v5；Major 全为上一轮补丁的残留矛盾（命名/版本/口径/缺类型），已逐条消解；**五轮额度用尽** |
 
 ## 未决问题（等用户拍板）
 
