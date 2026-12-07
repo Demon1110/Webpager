@@ -4,7 +4,7 @@
  */
 import type { AssetMeta, Project } from '../model/types';
 import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
-import { validate, hasBlocker, type ValidationRecord } from '../validate/validators';
+import { hasBlocker, validate, type ValidationRecord } from '../validate/validators';
 import { buildZip, type ZipEntry } from './zip';
 
 export interface Report {
@@ -35,6 +35,8 @@ export interface ExportOptions {
   motionJs?: string;
   fragmentScripts?: Record<string, string>;
   blobOfAsset?: (asset: AssetMeta) => Uint8Array | null;
+  /** 指纹偏差（>4px）项，传入则参与 E-GEOMETRY 判定 */
+  geometryDrift?: { nodeId: string; viewport: number; deltaPx: number }[];
 }
 
 export interface ExportResult {
@@ -56,13 +58,18 @@ export function exportProject(
   const overrides = new Map<string, string[]>();
   const files: ZipEntry[] = [];
   const htmlByPage = new Map<string, string>();
+  const renderErrors: { page: string; path: string; message: string }[] = [];
 
   for (const page of project.pages) {
-    const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides };
-    const html = renderDocument(page, ctx);
-    htmlByPage.set(page.id, html);
-    const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
-    files.push({ path, data: bytesOf(html) });
+    try {
+      const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides };
+      const html = renderDocument(page, ctx);
+      htmlByPage.set(page.id, html);
+      const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
+      files.push({ path, data: bytesOf(html) });
+    } catch (error) {
+      renderErrors.push({ page: page.id, path: page.path, message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   const siteCss = buildOverrideCss(overrides);
@@ -88,17 +95,28 @@ export function exportProject(
   files.push(...jsFiles);
 
   let assetBytes = 0;
+  const assetByteMap: Record<string, number> = {};
   const assetReport: Report['assets'] = [];
   for (const asset of Object.values(project.assets)) {
     const data = options.blobOfAsset?.(asset) ?? null;
     if (data) {
       files.push({ path: `assets/${asset.fileName}`, data });
       assetBytes += data.length;
+      assetByteMap[asset.id] = data.length;
     }
     assetReport.push({ id: asset.id, fileName: asset.fileName, bytes: asset.bytes, origin: asset.origin });
   }
 
-  const validations = validate({ project, htmlByPage, cssBytes, knownFragmentIds });
+  const validations = validate({
+    project,
+    htmlByPage,
+    cssBytes,
+    knownFragmentIds,
+    utilitiesCss: options.utilitiesCss,
+    geometryDrift: options.geometryDrift,
+    renderErrors,
+    assetBytes: assetByteMap
+  });
   const blocked = hasBlocker(validations);
 
   const report: Report = {

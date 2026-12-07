@@ -53,6 +53,7 @@ body {
   color: var(--wp-fg);
   background: var(--wp-bg);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 button,
@@ -92,6 +93,62 @@ textarea {
 @media (max-width: 1180px) {
   .wp-app {
     grid-template-columns: 220px 1fr 280px;
+  }
+}
+
+/* 窄屏：单列堆叠，画布在最上，片段库与检查器依次向下 */
+@media (max-width: 1023px) {
+  .wp-app {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas:
+      'header'
+      'canvas'
+      'rail'
+      'inspector';
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .wp-header {
+    flex-wrap: wrap;
+    height: auto;
+    min-width: 0;
+    padding: var(--wp-space-2) var(--wp-space-3);
+    gap: var(--wp-space-2);
+  }
+
+  .wp-actions {
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+    padding-bottom: 2px;
+  }
+
+  .wp-rail {
+    max-height: 260px;
+    border-right: 0;
+    border-top: 1px solid var(--wp-border);
+  }
+
+  .wp-frag-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+
+  .wp-stage-scroll {
+    padding: var(--wp-space-3);
+  }
+
+  .wp-canvas {
+    min-height: 45vh;
+  }
+
+  .wp-inspector {
+    max-height: 60vh;
+    border-left: 0;
+    border-top: 1px solid var(--wp-border);
   }
 }
 
@@ -200,6 +257,8 @@ textarea {
   gap: 6px;
   min-height: 36px;
   padding: 0 12px;
+  white-space: nowrap;
+  flex: none;
   border: 1px solid var(--wp-border-soft);
   border-radius: var(--wp-radius-sm);
   background: var(--wp-card);
@@ -382,10 +441,71 @@ textarea {
 .wp-stage-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--wp-space-2);
   padding: var(--wp-space-2) var(--wp-space-4);
   background: var(--wp-card);
   border-bottom: 1px solid var(--wp-border);
+}
+
+/* 页面标签 */
+.wp-pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.wp-page-tab {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--wp-radius-sm);
+  background: transparent;
+  color: var(--wp-muted-fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.wp-page-tab:hover {
+  background: var(--wp-muted);
+}
+
+.wp-page-tab[aria-selected='true'] {
+  border-color: var(--wp-border);
+  background: #fff;
+  color: var(--wp-fg);
+}
+
+.wp-page-path {
+  font-family: var(--wp-mono);
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.wp-page-add {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px dashed var(--wp-border);
+  border-radius: var(--wp-radius-sm);
+  background: transparent;
+  color: var(--wp-primary-strong);
+  font-size: 14px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.wp-page-add:hover {
+  border-color: var(--wp-primary);
+  background: var(--wp-muted);
 }
 
 .wp-seg {
@@ -442,6 +562,11 @@ textarea {
 .wp-canvas {
   min-height: 70vh;
   background: #fff;
+  /* 与产物 body 保持同一条字体链，避免几何指纹出现字体度量偏差 */
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #111827;
+  font-size: 16px;
+  line-height: 1.5;
 }
 
 .wp-canvas [data-wp-id]:hover {
@@ -546,6 +671,12 @@ textarea {
   color: var(--wp-muted-fg);
 }
 
+.wp-field > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wp-muted-fg);
+}
+
 .wp-input,
 .wp-select,
 .wp-textarea {
@@ -606,6 +737,59 @@ textarea {
   font-size: 12px;
   line-height: 1.6;
   color: var(--wp-muted-fg);
+}
+
+/* 导航编辑器 */
+.wp-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wp-nav-row {
+  padding-left: 8px;
+  border-left: 2px solid var(--wp-border);
+}
+
+.wp-nav-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wp-nav-fields .wp-input {
+  min-width: 0;
+}
+
+.wp-nav-fields .wp-input:first-child {
+  flex: 0 0 88px;
+}
+
+.wp-nav-fields .wp-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  color: var(--wp-muted-fg);
+}
+
+.wp-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.wp-nav-actions .wp-btn {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.wp-nav-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .wp-chip {

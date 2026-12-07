@@ -4,6 +4,8 @@
  * `scopeClass` 由构建期脚本按目录内容生成，这里先用固定占位值。
  */
 import type { FragmentManifest, SlotSpec } from '../model/types';
+import { fragmentFromRecord } from './createFromHtml';
+import type { CustomFragmentRecord } from './customStore';
 
 export interface BuiltinFragment extends FragmentManifest {
   templateHtml: string;
@@ -36,12 +38,8 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     templateHtml: `<header class="w-full bg-white border-b border-teal-100">
   <div class="mx-auto flex max-w-screen-xl items-center justify-between gap-6 px-6 py-4">
     <a href="/" class="text-xl font-bold tracking-tight text-teal-900">{{param.title}}</a>
-    <nav class="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex">
-      <a href="/" class="transition-colors hover:text-teal-700">首页</a>
-      <a href="/about.html" class="transition-colors hover:text-teal-700">关于</a>
-      <a href="/contact.html" class="transition-colors hover:text-teal-700">联系</a>
-    </nav>
-    <a href="/contact.html" class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800">{{param.cta}}</a>
+    <nav data-wp-nav="inline" class="hidden items-center gap-8 md:flex"></nav>
+    <a href="#" class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800">{{param.cta}}</a>
   </div>
 </header>`,
     styleCss: ''
@@ -64,8 +62,8 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     <h1 class="mx-auto max-w-3xl text-4xl font-bold leading-tight tracking-tight text-teal-950">{{param.title}}</h1>
     <p class="mx-auto mt-6 max-w-xl text-base leading-relaxed text-slate-600">{{param.body}}</p>
     <div class="mt-10 flex flex-wrap items-center justify-center gap-4">
-      <a href="/about.html" class="rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800">开始了解</a>
-      <a href="/contact.html" class="rounded-lg border border-teal-300 px-6 py-3 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100">预约演示</a>
+      <a href="#" class="rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800">开始了解</a>
+      <a href="#" class="rounded-lg border border-teal-300 px-6 py-3 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100">预约演示</a>
     </div>
   </div>
 </section>`,
@@ -78,7 +76,7 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     scopeClass: scope('feature-cards'),
     version: '1.0.0',
     params: [{ key: 'count', label: '卡片数', type: 'number', required: true, min: 1, max: 6, default: 3 }],
-    slots: [slot('items', '卡片内容', ['card'], 6)],
+    slots: [slot('items', '卡片内容', [], 6)],
     templateHtml: `<section class="w-full bg-white">
   <div class="mx-auto max-w-screen-xl px-6 py-20">
     <h2 class="text-2xl font-bold tracking-tight text-teal-950">核心能力</h2>
@@ -111,7 +109,7 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
       { key: 'title', label: '标题', type: 'text', required: true, maxLength: 24, default: '所见即所得' },
       { key: 'body', label: '正文', type: 'richText', required: false, default: '画布即产物，样式不漂移。' }
     ],
-    slots: [slot('media', '图片位', ['media'], 1)],
+    slots: [slot('media', '图片位', [], 1)],
     templateHtml: `<section class="w-full bg-teal-50">
   <div class="mx-auto grid max-w-screen-xl items-center gap-12 px-6 py-20 md:grid-cols-2">
     <div>
@@ -147,7 +145,7 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     scopeClass: scope('carousel'),
     version: '1.0.0',
     params: [{ key: 'autoplay', label: '自动播放', type: 'boolean', required: false, default: true }],
-    slots: [slot('slides', '幻灯片', ['media', 'card'], 8, true)],
+    slots: [slot('slides', '幻灯片', [], 8, true)],
     templateHtml: `<section class="w-full bg-teal-950">
   <div class="mx-auto max-w-screen-xl px-6 py-16">
     <div data-wp-carousel class="relative overflow-hidden rounded-2xl">
@@ -173,7 +171,8 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     slots: [slot('items', '菜单项', ['inline'], 10)],
     templateHtml: `<div class="w-full border-b border-teal-100 bg-white md:hidden">
   <button data-wp-drawer class="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-teal-900">{{param.title}}<span aria-hidden="true">≡</span></button>
-  <div data-wp-drawer-panel class="hidden border-t border-teal-100 px-6 py-4">
+  <div data-wp-drawer-panel class="hidden border-t border-teal-100 py-2">
+    <div data-wp-nav="drawer"></div>
     <slot name="items"></slot>
   </div>
 </div>`,
@@ -193,9 +192,12 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     ],
     slots: [],
     templateHtml: `<footer class="w-full bg-teal-950">
-  <div class="mx-auto flex max-w-screen-xl flex-wrap items-center justify-between gap-4 px-6 py-10 text-sm text-teal-200">
-    <span class="font-semibold text-white">{{param.title}}</span>
-    <span>{{param.note}}</span>
+  <div class="mx-auto flex max-w-screen-xl flex-col gap-6 px-6 py-10">
+    <div class="flex flex-wrap items-center justify-between gap-4 text-sm text-teal-200">
+      <span class="font-semibold text-white">{{param.title}}</span>
+      <span>{{param.note}}</span>
+    </div>
+    <nav data-wp-nav="stack" class="flex flex-wrap gap-6"></nav>
   </div>
 </footer>`,
     styleCss: ''
@@ -204,14 +206,32 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
 
 export const MINIMUM_FRAGMENT_IDS = ['site-header', 'hero-banner', 'feature-cards', 'carousel', 'mobile-drawer', 'site-footer'];
 
+/** 自建片段（运行时注册，不参与构建期校验） */
+let customFragments: BuiltinFragment[] = [];
+
+export function setCustomFragments(records: CustomFragmentRecord[]): void {
+  customFragments = records.map(fragmentFromRecord);
+}
+
+export function getCustomFragments(): BuiltinFragment[] {
+  return customFragments;
+}
+
+export function allFragments(): BuiltinFragment[] {
+  return [...BUILTIN_FRAGMENTS, ...customFragments];
+}
+
 export function fragmentIds(): Set<string> {
-  return new Set(BUILTIN_FRAGMENTS.map((fragment) => fragment.id));
+  return new Set(allFragments().map((fragment) => fragment.id));
 }
 
 export function getFragment(id: string): BuiltinFragment | null {
-  return BUILTIN_FRAGMENTS.find((fragment) => fragment.id === id) ?? null;
+  return allFragments().find((fragment) => fragment.id === id) ?? null;
 }
 
 export function fragmentsCss(): string {
-  return BUILTIN_FRAGMENTS.map((fragment) => fragment.styleCss).filter(Boolean).join('\n');
+  return allFragments()
+    .map((fragment) => fragment.styleCss)
+    .filter(Boolean)
+    .join('\n');
 }

@@ -4,8 +4,8 @@
  * - 片段实例 slot：组名匹配 allowedGroups、受 maxItems 限制
  * - 画布内节点移动（Alt 拖动整块）
  */
-import type { ElementNode, Node } from '../model/types';
 import { getFragment } from '../fragments/registry';
+import type { ElementNode, Node } from '../model/types';
 
 export interface DropTarget {
   /** 目标容器节点的 id 链 */
@@ -68,8 +68,12 @@ export class DragController {
     const nodeId = hit.dataset.wpId!;
     const node = this.options.findNode(nodeId);
     if (!node || node.kind === 'text') return null;
+    const path = this.options.pathOf(nodeId);
+    if (!path) return null;
+    const rect = hit.getBoundingClientRect();
+    const insertAfter = clientY > rect.top + rect.height / 2;
 
-    // 片段实例：优先落到 slot
+    // 片段实例：优先落到 slot；没有可用 slot 时按兄弟位置插入
     if (node.fragment) {
       const fragment = getFragment(node.fragment.id);
       const group = this.payload?.kind === 'fragment' && this.payload.fragmentId
@@ -80,22 +84,33 @@ export class DragController {
         const used = (node.slots?.[spec.name] ?? []).length;
         return allowed && used < spec.maxItems;
       });
-      const path = this.options.pathOf(nodeId);
-      if (slot && path) {
-        const used = (node.slots?.[slot.name] ?? []).length;
-        return { parentPath: path, index: used, slot: slot.name };
+      if (slot) {
+        return { parentPath: path, index: (node.slots?.[slot.name] ?? []).length, slot: slot.name };
       }
-      return null;
+      return this.siblingTarget(nodeId, path, insertAfter);
     }
 
     if (!node.children) return null;
-    const path = this.options.pathOf(nodeId);
-    if (!path) return null;
 
-    const rect = hit.getBoundingClientRect();
-    const insertAfter = clientY > rect.top + rect.height / 2;
-    const index = (node.children.findIndex((child) => child.kind === 'element') === -1 ? 0 : node.children.length) + (insertAfter ? 1 : 0);
-    return { parentPath: path, index: Math.min(index, node.children.length) };
+    const rect2 = rect;
+    void rect2;
+    const index = insertAfter ? node.children.length : 0;
+    return { parentPath: path, index };
+  }
+
+  /** 作为兄弟节点插到目标前/后 */
+  private siblingTarget(nodeId: string, path: string[], insertAfter: boolean): DropTarget | null {
+    const slotSegment = path.at(-2);
+    const parentPath = slotSegment && slotSegment.startsWith('slot:') ? path.slice(0, -2) : path.slice(0, -1);
+    const slot = slotSegment && slotSegment.startsWith('slot:') ? slotSegment.slice(5) : undefined;
+    const parentId = parentPath.at(-1);
+    if (!parentId) return null;
+    const parent = this.options.findNode(parentId);
+    if (!parent || parent.kind === 'text') return null;
+    const list = slot ? parent.slots?.[slot] ?? [] : parent.children ?? [];
+    const index = list.findIndex((child) => child.id === nodeId);
+    if (index < 0) return null;
+    return { parentPath, index: index + (insertAfter ? 1 : 0), slot };
   }
 
   private paintIndicator(hit: HTMLElement | null): void {

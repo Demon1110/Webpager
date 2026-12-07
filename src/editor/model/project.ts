@@ -103,24 +103,60 @@ export function findNode(root: Node, id: string): Node | null {
   return null;
 }
 
-/** NodePath：从页面根到目标节点的 id 链 */
+/**
+ * NodePath：从页面根到目标节点的 id 链。
+ * 片段实例内部的子节点用 `slot:<name>` 段表示一层，如 [root, frag, "slot:items", child]。
+ */
+export const SLOT_SEGMENT_PREFIX = 'slot:';
+
+export function isSlotSegment(segment: string): boolean {
+  return segment.startsWith(SLOT_SEGMENT_PREFIX);
+}
+
+export function slotNameOf(segment: string): string {
+  return segment.slice(SLOT_SEGMENT_PREFIX.length);
+}
+
 export function resolvePath(root: Node, path: string[]): Node | null {
   let current: Node = root;
-  for (const id of path) {
-    if (current.kind === 'text' || !current.children) return null;
-    const next = current.children.find((child) => child.id === id);
+  let index = 1;
+  if (path.length === 0) return root;
+  if (path[0] !== root.id) return null;
+  while (index < path.length) {
+    if (current.kind === 'text') return null;
+    const segment = path[index];
+    if (isSlotSegment(segment)) {
+      const list = current.slots?.[slotNameOf(segment)];
+      const childId = path[index + 1];
+      if (!list || childId === undefined) return null;
+      const next = list.find((child) => child.id === childId);
+      if (!next) return null;
+      current = next;
+      index += 2;
+      continue;
+    }
+    const children = current.children;
+    if (!children) return null;
+    const next = children.find((child) => child.id === segment);
     if (!next) return null;
     current = next;
+    index += 1;
   }
   return current;
 }
 
 export function pathOf(root: Node, targetId: string): string[] | null {
   if (root.id === targetId) return [root.id];
-  if (root.kind === 'text' || !root.children) return null;
-  for (const child of root.children) {
+  if (root.kind === 'text') return null;
+  for (const child of root.children ?? []) {
     const sub = pathOf(child, targetId);
     if (sub) return [root.id, ...sub];
+  }
+  for (const [name, list] of Object.entries(root.slots ?? {})) {
+    for (const child of list) {
+      const sub = pathOf(child, targetId);
+      if (sub) return [root.id, `${SLOT_SEGMENT_PREFIX}${name}`, ...sub];
+    }
   }
   return null;
 }

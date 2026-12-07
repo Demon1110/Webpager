@@ -7,8 +7,9 @@
 ## 技术栈
 
 - Vite 5 + TypeScript 5（ES2022），无框架 / 无组件库 / 无路由库
-- 单文档架构：画布在 `#wp-canvas`，编辑器 UI 挂 `#wp-ui` 的 Shadow DOM
-- Tailwind v3.4 在画布文档内运行，导出快照其 `cssRules`
+- 单文档架构：节点树是唯一真源，画布 `#wp-canvas` 是它的投影；编辑器外壳为普通 DOM + 一套设计 token
+- 自研 Tailwind 运行时（`src/editor/tailwind/runtime.ts`）：按需生成工具类写进 `<style data-tw>`，导出时原样快照为 `css/utilities.css`，不依赖外网 CDN
+- 视觉：Flat Design + Teal 主色（`#0D9488`）+ Plus Jakarta Sans，窄屏 ≤1023px 单列堆叠
 - 测试：Vitest（jsdom）
 
 ## 命令
@@ -26,37 +27,49 @@ npm run frag:new -- <id>   # 生成片段目录骨架
 
 ```
 src/editor/
-  model/        数据模型（Project / Page / Node / AssetMeta，§5.1）
-  tailwind/     类名解析（classGroups / palette / parseUtilityClass，§5.4）
+  model/        数据模型（Project / Page / Node / AssetMeta，§5.1）；id 规则与路径解析
+  tailwind/     类名解析 + 运行时 CSS 生成（classGroups / palette / parseUtilityClass / runtime）
   render/       renderNode / renderDocument / 意图落地 / 覆盖类 CSS（§6.2）
   commands/     Patch 与统一应用器（撤销，§5.12）
   sanitize/     粘贴净化两套白名单（§5.5）
   validate/     校验码表（§6.1）
   export/       产物组装 + 最小 zip 写入（§5.9）
-  fragments/    内置片段清单（§5.10）
-  styles/       base.css 常量与 preflight
-tests/          单测（含 12 组 XSS payload）
+  fragments/    内置片段清单与模板引擎（§5.10）
+  dnd/          Pointer Events 拖拽与落点 / slot 规则（§5.6）
+  storage/      IndexedDB 存档与工程 JSON 导入导出（§6.6）
+  geometry/     几何指纹四档采集（§6.2）
+  assets/       图片导入与 webp 转码（§6.4）
+  styles/       base.css 常量、preflight、编辑器外壳样式
+tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 ```
 
-## 当前进度（Phase A）
+## 当前进度
 
-已完成：
+已实现：
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配
 - 意图落地分工：Tailwind 节点改写间距/gap/对齐/圆角类，颜色与背景落 `.wp-n-<id>` 覆盖类
-- 渲染：`renderDocument` 产出完整 HTML，编辑模式带 `data-wp-id`，导出模式不带
-- 命令与撤销：`Patch` + `PatchSnapshot`，`undo(do(p))` 深比较相等
+- 渲染：同一 `renderNode()` 服务画布与导出；编辑模式带 `data-wp-id`（片段实例挂在模板根元素上），导出不带
+- 命令与撤销：`Patch` + `PatchSnapshot`，支持 children 与 slot 两种容器；`undo(do(p))` 深比较相等
 - 粘贴净化：12 组 XSS payload 全剥离；button → span/a 转换并计数；`target="_blank"` 补 rel
-- 校验：E-ALT / E-DUPID / E-DUP-PATH / E-NAV-LINK / E-FRAG-MISSING / E-NODE-LIMIT / E-PROJECT-SIZE / E-CSS-BYTES / W-CSS-BYTES / W-EXT-SRC / W-NAV-LABEL
-- 导出：`site.zip`（html + css/{base,fragments,utilities,site} + js/ + assets/ + report.json），固定时间戳保证两次导出字节一致
-- 编辑器外壳：片段库拖入、画布点选、文本/颜色/圆角编辑、撤销、导出下载
+- 校验：E-ALT / E-DUPID / E-DUP-PATH / E-NAV-LINK（含锚点）/ E-FRAG-MISSING / E-FRAG-PARAM / W-FRAG-PARAM / E-PARSE / E-RENDER / E-SNAPSHOT / E-GEOMETRY / E-NODE-LIMIT / E-PROJECT-SIZE / E-CSS-BYTES / W-CSS-BYTES / W-EXT-SRC / W-NAV-LABEL / W-SLOT-EMPTY / W-TW-UNDEFINED / W-ASSET-TOTAL / W-IMG-NOSIZE
+- 导出：`site.zip`（html + css/{base,fragments,utilities,site} + js/ + assets/ + report.json），固定时间戳保证两次导出字节一致；导出前自动跑一次几何指纹，>4px 直接阻断
+- 导航：`Project.nav` 是唯一真源，`<nav data-wp-nav="inline|stack|drawer">` 占位由 `injectNav()` 填充；检查器可增删改两级导航项，顶部导航 / 页脚 / 移动抽屉一次改动三处同步
+- 多页：画布上方页面标签，最多 3 页，可改标题与站内路径；`/` → `index.html`，其余按路径平铺导出
+- 撤销栈覆盖三类改动：节点 patch、导航快照、页面快照
+- Tailwind 运行时：22 族色板、间距/圆角/字号/字重/显示/弹性/网格/尺寸/边框/阴影/过渡/sr-only + sm|md|lg|xl|hover|focus 变体，按类名排序生成
+- 片段模板引擎：`{{param.x}}` 与 `<slot name>`，根元素自动补 `wp-f-<id>-<hash8>` 作用域类
+- 8 个内置片段：顶部导航、主视觉、特性卡片、图文区块、文本块、轮播、移动端抽屉、页脚（含 2 个 ≤2KB 脚本）
+- 拖拽：片段库 → 画布、Alt + 拖动排序、落到片段实例自动进 slot（组名 + maxItems 校验），落点有指示线
+- 存档与导入导出：IndexedDB 防抖存档（失败降级内存模式并标状态）、`.wp.json` 导入前全量校验（版本/路径/节点数/大小）
+- 图片：位图统一转 webp（长边 1920、不放大、q0.85）、SVG 原样、`alt` 待确认状态
+- 几何指纹：375/768/1024/1280 四档 iframe 实测，坐标以页面根为原点，输出 ≤1px / 1–4px / >4px 三档
+- 编辑器外壳：三栏工作台 + 设计系统 token，含响应式、可见 focus、`prefers-reduced-motion`
 
-未完成（下一阶段）：
+尚未实现 / 已知限制：
 
-- 画布内 Tailwind 运行时接入与 `utilities.css` 快照（现在导出 `utilities.css` 为空）
-- 拖拽（Pointer Events）与落点规则、slot 校验
-- 片段模板引擎（`{{param.x}}` / `<slot>`）与内置片段从 3 个扩到 8 个
-- IndexedDB 自动存档、工程 JSON 导入导出
-- 几何指纹采集（`buildPreview()` + Service Worker + 四种视口）
-- 图片导入与 webp 转码、`AssetMeta` 落盘
+- 图片如为外链（`origin: 'url'`）不落 assets 字节，导出只留 URL 与 `W-EXT-SRC` 提醒
+- 粘贴 Tailblocks HTML 的“导入为片段”入口尚未做 UI（净化与解析链路已就绪）
+- 片段库只有内置 8 个，尚无“自建片段”管理面板
+- 导出前几何指纹只测当前页；切换页面后需再测一次以覆盖其它页

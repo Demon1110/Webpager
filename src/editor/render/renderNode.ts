@@ -2,10 +2,11 @@
  * 渲染：节点树 → HTML 字符串（§6.2）。
  * 画布与导出调用同一个 `renderNode()`，只有 mode 一个开关。
  */
-import type { AssetMeta, ElementNode, Node, Page, Project } from '../model/types';
-import { applyIntent, overrideClassOf } from './intent';
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
+import type { AssetMeta, ElementNode, Node, Page, Project } from '../model/types';
+import { applyIntent, overrideClassOf } from './intent';
+import { injectNav } from './nav';
 
 export type RenderMode = 'editor' | 'export';
 
@@ -18,6 +19,11 @@ export interface RenderContext {
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
+
+/** 给 HTML 片段的第一个起始标签插入属性（用于编辑模式标记片段实例） */
+export function withNodeId(html: string, nodeId: string): string {
+  return html.replace(/^(\s*<[a-zA-Z][\w-]*)/, `$1 data-wp-id="${escapeHtml(nodeId)}"`);
+}
 
 export function escapeHtml(value: string): string {
   return value
@@ -66,7 +72,10 @@ export function renderNode(node: Node, ctx: RenderContext): string {
       props: node.props,
       slots
     });
-    return applyScopeClass(html, fragment.scopeClass);
+    const scoped = applyScopeClass(html, fragment.scopeClass);
+    const withNav = injectNav(scoped, ctx.nav);
+    // 编辑模式给片段根元素挂 id，保证可点选、可测量；导出不加
+    return ctx.mode === 'editor' ? withNodeId(withNav, node.id) : withNav;
   }
 
   const { classList, decls } = node.intent ? applyIntent(node, node.intent) : { classList: node.classList, decls: [] };
