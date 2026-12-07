@@ -1,9 +1,25 @@
-import './editor/styles/editor.css';
 import { mountEditor } from './editor/app';
+import './editor/styles/editor.css';
 
 const host = document.getElementById('wp-app');
 if (!host) throw new Error('#wp-app 不存在');
 
-const editor = mountEditor(host);
+/**
+ * dev 下用**懒加载**装配两个示例插件：
+ * - `() => import(...)` 是 loader，返回的 `{ default }` 会被自动解包
+ * - `notes` 提供检查器「结构」页签、片段库「快捷结构」分组、悬浮工具条 `⊞` 与菜单项
+ * - `stats` 把 `notes` 声明为可选依赖，提供顶栏统计按钮
+ * 生产构建不带插件，保持纯原生编辑器。
+ */
+const editor = mountEditor(host, undefined, {
+  plugins: import.meta.env.DEV ? [() => import('./editor/plugins/notes'), () => import('./editor/plugins/stats')] : [],
+  pluginsOpts: {
+    stats: { label: '统计' },
+    notes: { tabLabel: '结构' }
+  },
+  // 一次拖拽可能连发几十次 commit，合并成一个窗口广播；coalesceMs: 0 可关掉合并
+  change: { coalesceMs: 60, maxWaitMs: 400 }
+});
+
 // 便于浏览器控制台调试
 Object.assign(globalThis, { __wpEditor: editor });

@@ -4,6 +4,13 @@
  */
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { applyCommand, undoCommand, type Command, type Patch } from './commands/patch';
+import { ChangeCoalescer, type CoalescedChange } from './core/changes';
+import { CommandRegistry } from './core/commands';
+import { resolveEditorConfig, type EditorConfig, type ResolvedEditorConfig } from './core/config';
+import { EventBus } from './core/events';
+import { Lifecycle, type LifecycleStage } from './core/lifecycle';
+import { PluginManager, type PluginHistory, type PluginRecord } from './core/plugins';
+import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
 import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
 import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/createFromHtml';
@@ -24,7 +31,8 @@ import {
     pathOf,
     resolvePath
 } from './model/project';
-import type { AnimSpec, AssetMeta, ElementNode, NavItem, Node, Page, PageNode, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, NavItem, Node, Page, PageNode, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import { BREAKPOINTS } from './model/types';
 import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
 import { downloadProject, importProject, projectFileName } from './storage/projectIO';
@@ -46,6 +54,19 @@ const SPACING_OPTIONS: { value: SpacingToken; label: string }[] = [
 
 const SWATCHES = ['#134e4a', '#0f766e', '#0d9488', '#14b8a6', '#ea580c', '#dc2626', '#475569', '#ffffff'];
 
+/** 断点档的展示名与区间（区间边界与导出媒体查询一致） */
+const BP_LABELS: Record<Breakpoint, { label: string; range: string }> = {
+  sm: { label: '手机 375', range: '<640' },
+  md: { label: '平板 768', range: '640–1023' },
+  lg: { label: '笔记本 1024', range: '1024–1279' },
+  xl: { label: '桌面 1280', range: '≥1280' }
+};
+
+/** 类名 token 里已经设置了该档隐藏（`sm:hidden` 之类），面板要提示冲突 */
+function classHiddenBps(node: ElementNode): Breakpoint[] {
+  return BREAKPOINTS.filter((bp) => node.classList.includes(`${bp}:hidden`));
+}
+
 /** 左侧"任意元素"快捷标签：插入的是空节点，不是预设组件 */
 const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
@@ -62,12 +83,50 @@ type HistoryEntry =
   | { kind: 'nav'; before: NavItem[]; after: NavItem[] }
   | { kind: 'pages'; before: Page[]; after: Page[] };
 
+/** 编辑器对外事件表：插件与宿主都靠它挂钩，不依赖内部私有方法 */
+export interface EditorEventMap extends Record<string, unknown[]> {
+  'editor:init': [EditorApp];
+  'editor:beforeLoad': [EditorApp];
+  'editor:load': [EditorApp];
+  'editor:ready': [EditorApp];
+  'editor:render': [{ pageId: string; selectedId: string | null }];
+  'editor:select': [{ id: string | null; previous: string | null; tag: string | null }];
+  'editor:change': [CoalescedChange];
+  'editor:destroy': [EditorApp];
+  'editor:error': [{ context: string; error: Error }];
+  'editor:plugin-error': [{ context: string; error: Error }];
+}
+
 export class EditorApp {
   private project: Project;
   private selectedPageId: string;
+  /** 解析后的配置（功能开关、插件清单、错误出口） */
+  private readonly config: ResolvedEditorConfig<EditorApp>;
+  /** 事件总线：内部模块与插件共用 */
+  readonly events: EventBus<EditorEventMap> = new EventBus<EditorEventMap>();
+  /** 命令注册表：插件注册动作，界面按 id 调用 */
+  readonly commands: CommandRegistry<EditorApp> = new CommandRegistry<EditorApp>();
+  /** 生命周期状态机：created → init → beforeLoad → load → ready → destroyed */
+  readonly lifecycle: Lifecycle = new Lifecycle();
+  /** 插件管理器 */
+  readonly plugins: PluginManager<EditorApp>;
+  /** UI 插槽注册表：插件往顶栏 / 检查器页签 / 片段库分组 / 悬浮工具条里塞东西 */
+  readonly slots: SlotRegistry<EditorApp> = new SlotRegistry<EditorApp>();
+  /** `editor:change` 合并器：拖拽等连续改动只广播一次 */
+  private readonly changes: ChangeCoalescer;
+  /** 各插槽当前的卸载函数，重绘前先拆旧监听 */
+  private slotDisposers: Record<string, Array<() => void>> = {};
+  /** 插件注入的 `<style>`，按 id 覆盖，销毁时统一移除 */
+  private readonly styleTags = new Map<string, HTMLStyleElement>();
+  /** 销毁回调（倒序执行，插件在此清理自己的监听与 DOM） */
+  private readonly destroyCallbacks: Array<() => void> = [];
+  /** 首次 ready 后 resolve；插件可 await 它做延迟初始化 */
+  readonly ready: Promise<void>;
   private selectedId: string | null = null;
-  /** 右侧检查器的两个页签：页面设置 / 元素设置 */
-  private inspectorTab: 'page' | 'element' = 'page';
+  /** 上一次已广播的选中，用来把选中变化变成 `editor:select` 事件 */
+  private emittedSelection: string | null = null;
+  /** 右侧检查器页签：`page` / `element` / 插件页签（`plugin:<id>`） */
+  private inspectorTab: string = 'page';
   /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
@@ -89,7 +148,14 @@ export class EditorApp {
   private floatBar: HTMLElement | null = null;
   private floatMenu: HTMLElement | null = null;
 
-  constructor(private readonly root: HTMLElement, project: Project) {
+  constructor(private readonly root: HTMLElement, project: Project, config: EditorConfig<EditorApp> = {}) {
+    this.config = resolveEditorConfig<EditorApp>(config);
+    this.plugins = new PluginManager<EditorApp>(this, {
+      events: this.events,
+      persistence: this.config.pluginPersistence,
+      onError: (error, context) => this.reportError(error, context)
+    });
+    this.changes = new ChangeCoalescer((change) => this.events.emit('editor:change', change), this.config.change);
     this.project = project;
     this.selectedPageId = project.pages[0].id;
     setCustomFragments(loadCustomFragments());
@@ -119,9 +185,351 @@ export class EditorApp {
     });
 
     this.bindChrome();
+    this.registerBuiltinCommands();
+    this.applyFeatureFlags();
+    this.lifecycle.advance('init');
+    this.events.emit('editor:init', this);
     this.renderRail();
     this.render();
-    void this.restore();
+    // 插件在 init 之后、加载工程之前激活（与 GrapesJS 的 initModules → plugins → onLoad 同序）
+    this.ready = this.boot();
+  }
+
+  /** 启动序列：插件 → beforeLoad → 读存档 → load → ready */
+  private async boot(): Promise<void> {
+    await this.plugins.activate(this.config.plugins, this.config.pluginsOpts);
+    if (this.lifecycle.is('destroyed')) return;
+    this.lifecycle.advance('beforeLoad');
+    this.events.emit('editor:beforeLoad', this);
+    await this.plugins.runHook('beforeLoad');
+    if (this.config.storage.autoRestore) await this.restore();
+    if (this.lifecycle.is('destroyed')) return;
+    this.lifecycle.advance('load');
+    this.events.emit('editor:load', this);
+    await this.plugins.runHook('load');
+    // 工程数据到位后重绘一次顶栏插槽：插件在 init 时读到的还是空工程，
+    // 否则按钮上的节点数会一直停在初始值，直到用户第一次改动才更新。
+    if (!this.lifecycle.is('destroyed')) this.paintSlot('header');
+    this.lifecycle.advance('ready');
+    this.events.emit('editor:ready', this);
+    await this.plugins.runHook('ready');
+  }
+
+  // ---------- 对外 API ----------
+
+  /** 订阅编辑器事件，返回取消订阅函数 */
+  on<K extends keyof EditorEventMap & string>(event: K, handler: (...args: EditorEventMap[K]) => void): () => void {
+    return this.events.on(event, handler);
+  }
+
+  once<K extends keyof EditorEventMap & string>(event: K, handler: (...args: EditorEventMap[K]) => void): () => void {
+    return this.events.once(event, handler);
+  }
+
+  off<K extends keyof EditorEventMap & string>(event: K, handler: (...args: EditorEventMap[K]) => void): void {
+    this.events.off(event, handler);
+  }
+
+  /** 广播自定义事件（插件之间通信）；命名请带前缀，避免与内置事件撞名 */
+  emit(event: string, ...args: unknown[]): void {
+    this.events.emit(event, ...args);
+  }
+
+  get state(): LifecycleStage {
+    return this.lifecycle.current;
+  }
+
+  getConfig(): ResolvedEditorConfig<EditorApp> {
+    return this.config;
+  }
+
+  getPluginRecords(): PluginRecord[] {
+    return this.plugins.list();
+  }
+
+  /** 上次及更早几次启动的插件激活快照（来自 localStorage，刷新后仍可查） */
+  getPluginHistory(): PluginHistory {
+    return this.plugins.history();
+  }
+
+  /** 按 id 运行已注册命令，结果对象带 ok/error，不抛错 */
+  runCommand(id: string, args?: unknown) {
+    return this.commands.run(id, this, args);
+  }
+
+  // ---------- 插槽 ----------
+
+  private slotContext(slot: string): SlotContext<EditorApp> {
+    // 选中 / 页 / 页签都做成 getter：插槽挂载时只快照一次，点击时必须读到最新值
+    const app = this;
+    const ctx = { editor: this, slot } as unknown as SlotContext<EditorApp>;
+    Object.defineProperties(ctx, {
+      selectedId: { get: () => app.selectedId, enumerable: true },
+      pageId: { get: () => app.selectedPageId, enumerable: true },
+      tab: { get: () => app.inspectorTab, enumerable: true }
+    });
+    return ctx;
+  }
+
+  /**
+   * 注册一个 UI 插槽项（顶栏 / 检查器页签 / 片段库分组 / 悬浮工具条与菜单）。
+   * 返回移除函数；注册时若编辑器已渲染，会自动重绘对应区域。
+   */
+  addSlot(item: SlotItem<EditorApp>): () => void {
+    const dispose = this.slots.register(item);
+    if (!this.lifecycle.is('destroyed') && this.lifecycle.atLeast('init')) this.paintSlot(item.slot);
+    let removed = false;
+    return () => {
+      if (removed) return;
+      removed = true;
+      dispose();
+      if (!this.lifecycle.is('destroyed')) this.paintSlot(item.slot);
+    };
+  }
+
+  /** 按插槽名重绘它的宿主；未知插槽忽略（宿主插件可自行在 mount 里处理） */
+  private paintSlot(name: string): void {
+    if (name === 'header') {
+      const host = this.root.querySelector<HTMLElement>('#wp-header-slot');
+      if (!host) return;
+      host.innerHTML = this.slots.html('header', this.slotContext('header'));
+      this.mountSlot('header', host);
+      return;
+    }
+    if (name === 'rail-group') {
+      this.renderRail();
+      return;
+    }
+    if (name === 'inspector-tab') {
+      this.renderInspector();
+      return;
+    }
+    if (name === 'float-bar') {
+      this.rebuildFloatBar();
+      return;
+    }
+    if (name === 'float-menu') {
+      if (this.floatMenu) this.rebuildFloatMenu();
+    }
+  }
+
+  /** 挂载插槽并记住卸载函数；同一插槽重复挂载会先拆旧的 */
+  private mountSlot(name: string, container: HTMLElement | null): void {
+    this.unmountSlot(name);
+    const ctx = this.slotContext(name);
+    this.slotDisposers[name] = [this.slots.mount(name, container, ctx)];
+    // 重绘后的就地刷新（插件可用它同步计数/文案，不必重建结构）
+    this.slots.update(name, container, ctx);
+  }
+
+  /**
+   * 重绘某个插槽的宿主并重新挂载（含 `update` 刷新）。
+   * 插件在数据变化后想同步自己的插槽内容时调它，不必碰私有方法。
+   */
+  refreshSlot(slot: SlotItem<EditorApp>['slot']): void {
+    if (this.lifecycle.is('destroyed')) return;
+    this.paintSlot(slot);
+  }
+
+  /**
+   * 注入插件样式：同 id 后注册覆盖先注册，销毁时自动移除。
+   * 样式只作用于编辑器外壳（不会进入导出产物），但仍建议用 `.wp-` 前缀或 `[data-slot-item]` 限定。
+   */
+  addStyles(id: string, css: string): () => void {
+    const key = id.trim();
+    if (!key) throw new Error('插件样式必须有 id');
+    this.styleTags.get(key)?.remove();
+    const tag = document.createElement('style');
+    tag.dataset.wpPluginStyle = key;
+    tag.textContent = css;
+    document.head.appendChild(tag);
+    this.styleTags.set(key, tag);
+    return () => {
+      if (this.styleTags.get(key) !== tag) return;
+      tag.remove();
+      this.styleTags.delete(key);
+    };
+  }
+
+  private unmountSlot(name: string): void {
+    for (const dispose of this.slotDisposers[name] ?? []) dispose();
+    delete this.slotDisposers[name];
+  }
+
+  /** 顶栏扩展点：插件追加自己的按钮，返回移除函数 */
+  addHeaderButton(action: {
+    id: string;
+    label: string;
+    title?: string;
+    onClick: (editor: EditorApp) => void;
+  }): () => void {
+    return this.addSlot({
+      id: action.id,
+      slot: 'header',
+      button: {
+        label: action.label,
+        title: action.title,
+        buttonClass: 'wp-btn',
+        onClick: (editor) => action.onClick(editor)
+      }
+    });
+  }
+
+  /** 注册销毁回调（插件清理监听/按钮用），返回取消注册函数 */
+  onDestroy(callback: () => void): () => void {
+    this.destroyCallbacks.push(callback);
+    return () => {
+      const index = this.destroyCallbacks.indexOf(callback);
+      if (index >= 0) this.destroyCallbacks.splice(index, 1);
+    };
+  }
+
+  /** 轻提示：插件向用户反馈的唯一推荐入口 */
+  notify(text: string): void {
+    this.toast(text);
+  }
+
+  getSelectionId(): string | null {
+    return this.selectedId;
+  }
+
+  /** 当前页节点总数（含文本节点） */
+  nodeCount(): number {
+    const count = (node: Node): number =>
+      node.kind === 'text' ? 1 : 1 + (node.children ?? []).reduce((sum, child) => sum + count(child), 0);
+    return count(this.page().root);
+  }
+
+  currentProject(): Project {
+    return this.project;
+  }
+
+  /** 释放资源；销毁后不再响应渲染与事件 */
+  destroy(): void {
+    if (this.lifecycle.is('destroyed')) return;
+    void this.plugins.runHook('destroy');
+    for (const callback of [...this.destroyCallbacks].reverse()) {
+      try {
+        callback();
+      } catch (error) {
+        this.reportError(error instanceof Error ? error : new Error(String(error)), 'destroy-callback');
+      }
+    }
+    this.destroyCallbacks.length = 0;
+    this.lifecycle.advance('destroyed');
+    this.events.emit('editor:destroy', this);
+    // 丢弃挂起的编辑器变更（此时插件已拿到 destroy，不该再收到 change）
+    this.changes.cancel();
+    for (const name of Object.keys(this.slotDisposers)) this.unmountSlot(name);
+    this.slots.clear();
+    for (const tag of this.styleTags.values()) tag.remove();
+    this.styleTags.clear();
+    this.hideFloatMenu();
+    this.floatBar?.remove();
+    this.floatBar = null;
+    this.events.clear();
+    this.commands.clear();
+    this.plugins.clear();
+    this.root.innerHTML = '';
+  }
+
+  /**
+   * 内置命令：插件不必碰私有方法，用命令 id 就能插入元素、选中节点、切检查器页签。
+   * 命名前缀 `element:` / `node:` / `fragment:` / `inspector:` / `project:`。
+   */
+  private registerBuiltinCommands(): void {
+    this.commands.register('element:insert', {
+      label: '插入空元素',
+      run: (_editor, args) => {
+        const payload =
+          typeof args === 'string' ? { tag: args } : ((args ?? {}) as { tag?: string; containerId?: string; index?: number });
+        const tag = payload.tag?.trim();
+        if (!tag) return false;
+        const containerId = payload.containerId ?? this.page().root.id;
+        if (!this.pathOf(containerId)) return false;
+        this.insertElement(tag, containerId, undefined, payload.index);
+        return true;
+      }
+    });
+
+    this.commands.register('fragment:insert', {
+      label: '插入片段',
+      run: (_editor, args) => {
+        const id = typeof args === 'string' ? args : (args as { fragmentId?: string } | undefined)?.fragmentId;
+        if (!id || !getFragment(id)) return false;
+        this.insertFragment(id, this.page().root.id, undefined);
+        return true;
+      }
+    });
+
+    this.commands.register('node:select', {
+      label: '选中节点',
+      run: (_editor, args) => {
+        const id = typeof args === 'string' ? args : (args as { id?: string } | undefined)?.id;
+        if (!id || !this.nodeOf(id)) return false;
+        this.selectedId = id;
+        this.revealedId = null;
+        this.render();
+        return true;
+      }
+    });
+
+    this.commands.register('node:delete', {
+      label: '删除选中节点',
+      run: () => {
+        if (!this.selectedId) return false;
+        this.removeNode(this.selectedId);
+        return true;
+      }
+    });
+
+    this.commands.register('node:duplicate', {
+      label: '复制选中节点',
+      run: () => {
+        if (!this.selectedId) return false;
+        this.duplicateNode(this.selectedId);
+        return true;
+      }
+    });
+
+    this.commands.register('inspector:tab', {
+      label: '切换检查器页签',
+      run: (_editor, args) => {
+        const tab = typeof args === 'string' ? args : (args as { tab?: string } | undefined)?.tab;
+        if (!tab || tab === this.inspectorTab) return false;
+        if (tab === 'element' && !this.selectedId) return false;
+        this.inspectorTab = tab;
+        this.renderInspector();
+        return true;
+      }
+    });
+
+    this.commands.register('project:flush', {
+      label: '立刻广播挂起的改动',
+      run: () => {
+        this.changes.flush();
+        return true;
+      }
+    });
+  }
+
+  /** 按功能开关隐藏入口（示例：嵌进别处时只保留画布与导出） */
+  private applyFeatureFlags(): void {
+    const { features } = this.config;
+    const toggle = (selector: string, enabled: boolean) => {
+      for (const el of this.root.querySelectorAll<HTMLElement>(selector)) el.hidden = !enabled;
+    };
+    toggle('#wp-paste', features.pasteFragment);
+    toggle('#wp-rail-paste', features.pasteFragment);
+    toggle('#wp-import', features.importProject);
+    toggle('#wp-save-json', features.exportProject);
+    toggle('#wp-fingerprint', features.fingerprint);
+    toggle('#wp-export', features.exportSite);
+  }
+
+  private reportError(error: Error, context: string): void {
+    if (this.config.onError) this.config.onError(error, context);
+    this.events.emit('editor:error', { context, error });
   }
 
   // ---------- 基础 ----------
@@ -161,6 +569,7 @@ export class EditorApp {
         <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} 导出工程</button>
         <button id="wp-fingerprint" class="wp-btn" type="button">${ICON.target} 几何指纹</button>
         <button id="wp-export" class="wp-btn wp-btn--primary" type="button">${ICON.package} 导出站点</button>
+        <span id="wp-header-slot" class="wp-header-slot"></span>
       </div>
     </div>
 
@@ -261,6 +670,7 @@ export class EditorApp {
         }
         const frame = this.must<HTMLElement>('#wp-canvas-frame');
         frame.style.maxWidth = this.viewport ? `${this.viewport}px` : '100%';
+        this.applyViewportBreakpoint();
       });
     });
 
@@ -470,7 +880,14 @@ export class EditorApp {
 
   private commit(label: string, patches: Patch[], keepInspector = false): void {
     const pageId = this.page().id;
-    const command: Command = { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, patches };
+    // replace 的逆 patch 要靠 before 才能还原；调用方通常只给 after，这里统一补上当前快照
+    const beforePage = this.project.pages.find((candidate) => candidate.id === pageId);
+    const filled = patches.map((patch) => {
+      if (patch.op !== 'replace' || patch.before || !beforePage) return patch;
+      const node = resolvePath(beforePage.root, patch.path);
+      return node ? { ...patch, before: node } : patch;
+    });
+    const command: Command = { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, patches: filled };
     const result = applyCommand(this.project, command, pageId);
     this.project = result.project;
     this.history.push({ kind: 'node', pageId, command, inverse: result.inverse });
@@ -479,6 +896,7 @@ export class EditorApp {
     // 属性面板连续录入时保留检查器 DOM，避免每改一项就丢焦点
     if (keepInspector) this.renderCanvas();
     else this.render();
+    this.changes.push({ label, pageId, patches: filled.length });
   }
 
   /** 导航与页面级改动：整段快照入栈，撤销同样可逆 */
@@ -501,6 +919,7 @@ export class EditorApp {
     this.persist();
     if (keepInspector) this.renderCanvas();
     else this.render();
+    this.changes.push({ label: `保存${kind === 'nav' ? '导航' : '页面'}`, pageId: this.selectedPageId, patches: 0 });
   }
 
   private undo(): void {
@@ -510,6 +929,8 @@ export class EditorApp {
     this.future.push(entry);
     this.persist();
     this.render();
+    // 撤销也广播一次 change：插件不必自己监听 render 才能跟上节点数
+    this.changes.push({ label: '撤销', pageId: this.selectedPageId, patches: 0 });
   }
 
   private redo(): void {
@@ -519,6 +940,7 @@ export class EditorApp {
     this.history.push(entry);
     this.persist();
     this.render();
+    this.changes.push({ label: '重做', pageId: this.selectedPageId, patches: 0 });
   }
 
   private applyHistory(entry: HistoryEntry, direction: 'undo' | 'redo'): void {
@@ -697,12 +1119,38 @@ export class EditorApp {
   // ---------- 渲染 ----------
 
   private render(): void {
+    if (this.lifecycle.is('destroyed')) return;
+    const previous = this.emittedSelection;
     this.renderCanvas();
     this.renderInspector();
+    if (previous !== this.selectedId) {
+      this.emittedSelection = this.selectedId;
+      const node = this.selectedId ? this.nodeOf(this.selectedId) : null;
+      this.events.emit('editor:select', {
+        id: this.selectedId,
+        previous,
+        tag: node && node.kind === 'element' ? node.tag : null
+      });
+    }
+    this.events.emit('editor:render', { pageId: this.selectedPageId, selectedId: this.selectedId });
+  }
+
+  /**
+   * 预览档 → 画布断点标记。
+   * 编辑器不能用媒体查询表达断点隐藏（媒体查询跟浏览器窗口走，不跟画布宽度走），
+   * 所以把当前档写到画布上，由 editor.css 的 `[data-wp-bp] [data-wp-hidden~=档]` 规则生效。
+   * 自适应档不抑制任何内容：设计态要能看到全部节点。
+   */
+  private applyViewportBreakpoint(): void {
+    const byWidth: Record<number, Breakpoint> = { 375: 'sm', 768: 'md', 1024: 'lg', 1280: 'xl' };
+    const breakpoint = byWidth[this.viewport];
+    if (breakpoint) this.canvas.dataset.wpBp = breakpoint;
+    else delete this.canvas.dataset.wpBp;
   }
 
   /** 只重绘画布与页面标签，保留检查器 DOM（导航编辑时避免输入框失焦） */
   private renderCanvas(): void {
+    this.applyViewportBreakpoint();
     const page = this.page();
     const overrides = new Map<string, string[]>();
     const ctx: RenderContext = { mode: 'editor', nav: this.project.nav, assets: this.project.assets, overrides };
@@ -711,7 +1159,9 @@ export class EditorApp {
       : `<div class="wp-canvas-empty">从左侧拖一个片段到这里开始搭建页面</div>`;
     this.runtime.ensure(collectClassNames(page.root));
 
-    // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本
+    // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本。
+    // 断点隐藏只在导出时落媒体查询；画布按当前预览档用 `data-wp-hidden` + editor.css 规则，
+    // 否则媒体查询会跟着浏览器窗口宽度走，与 375/768/1024/1280 的档位选择对不上。
     const overrideCss = buildOverrideCss(overrides);
     let overrideStyle = document.getElementById('wp-overrides') as HTMLStyleElement | null;
     if (!overrideStyle) {
@@ -739,7 +1189,12 @@ export class EditorApp {
     }
 
     this.must<HTMLElement>('#wp-canvas-meta').textContent = `${countNodes(page.root)} 节点`;
-    this.must<HTMLElement>('#wp-class-meta').textContent = `${this.runtime.size} 类名`;
+    const classMeta = this.must<HTMLElement>('#wp-class-meta');
+    const missing = this.runtime.unresolved();
+    classMeta.textContent = `${this.runtime.size} 类名 · ${this.runtime.resolved} 生效`;
+    classMeta.title = missing.length
+      ? `以下类名没有生成规则（拼写不对或运行时未支持）：\n${missing.slice(0, 30).join('\n')}${missing.length > 30 ? `\n… 共 ${missing.length} 个` : ''}`
+      : '画布内所有类名都已生成规则';
     this.undoBtn.disabled = this.history.length === 0;
     this.redoBtn.disabled = this.future.length === 0;
     this.renderPages();
@@ -755,13 +1210,7 @@ export class EditorApp {
     bar.hidden = true;
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', '节点操作');
-    bar.innerHTML = `
-      <button type="button" data-float-action="select-parent" title="选中父级">↑</button>
-      <button type="button" data-float-action="move" title="拖动调整位置">✥</button>
-      <button type="button" data-float-action="duplicate" title="复制节点">⧉</button>
-      <button type="button" data-float-action="delete" title="删除节点" class="wp-float-danger">✕</button>
-      <button type="button" data-float-action="more" title="更多操作">⋯</button>
-    `;
+    bar.innerHTML = this.floatBarHtml();
 
     bar.addEventListener('click', (event) => {
       const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action]');
@@ -774,15 +1223,18 @@ export class EditorApp {
       this.runNodeAction(action!, this.selectedId);
     });
 
-    // 拖动按钮：直接启动画布内移动（等价于 Alt + 拖动），拖动期间工具条让出命中
-    bar.querySelector<HTMLElement>('[data-float-action="move"]')?.addEventListener('pointerdown', (event) => {
-      if (!this.selectedId) return;
+    // 拖动按钮：直接启动画布内移动（等价于 Alt + 拖动），拖动期间工具条让出命中。
+    // 用委托而不是逐个绑定，插槽重绘后依然有效。
+    bar.addEventListener('pointerdown', (event) => {
+      const move = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action="move"]');
+      if (!move || !this.selectedId) return;
       event.preventDefault();
       this.drag.start(event, { kind: 'node', nodeId: this.selectedId });
     });
 
     document.body.append(bar);
     this.floatBar = bar;
+    this.mountSlot('float-bar', bar);
 
     // 点工具条与菜单以外的任何地方收掉菜单
     document.addEventListener(
@@ -799,6 +1251,39 @@ export class EditorApp {
     return bar;
   }
 
+  /** 工具条 HTML：内置五个动作 + 插件插槽按钮 */
+  private floatBarHtml(): string {
+    return `
+      <button type="button" data-float-action="select-parent" title="选中父级">↑</button>
+      <button type="button" data-float-action="move" title="拖动调整位置">✥</button>
+      <button type="button" data-float-action="duplicate" title="复制节点">⧉</button>
+      <button type="button" data-float-action="delete" title="删除节点" class="wp-float-danger">✕</button>
+      <button type="button" data-float-action="more" title="更多操作">⋯</button>
+      ${this.slots.html('float-bar', this.slotContext('float-bar'))}
+    `;
+  }
+
+  private rebuildFloatBar(): void {
+    if (!this.floatBar) return;
+    this.unmountSlot('float-bar');
+    this.floatBar.innerHTML = this.floatBarHtml();
+    this.mountSlot('float-bar', this.floatBar);
+    this.positionFloatBar();
+  }
+
+  /** 菜单 HTML：内置动作 + 插件插槽项 */
+  private floatMenuHtml(): string {
+    return `
+      <button type="button" data-menu-action="up">上移一层</button>
+      <button type="button" data-menu-action="down">下移一层</button>
+      <button type="button" data-menu-action="select-parent">选中父级</button>
+      <button type="button" data-menu-action="image">插入图片</button>
+      ${this.config.features.saveFragment ? `<button type="button" data-menu-action="save-fragment">另存为片段</button>` : ''}
+      <button type="button" data-menu-action="delete" class="wp-float-danger">删除节点</button>
+      ${this.slots.html('float-menu', this.slotContext('float-menu'))}
+    `;
+  }
+
   private toggleFloatMenu(anchor: HTMLElement): void {
     if (this.floatMenu) {
       this.hideFloatMenu();
@@ -807,17 +1292,15 @@ export class EditorApp {
     const menu = document.createElement('div');
     menu.className = 'wp-float-menu';
     menu.setAttribute('role', 'menu');
-    menu.innerHTML = `
-      <button type="button" data-menu-action="up">上移一层</button>
-      <button type="button" data-menu-action="down">下移一层</button>
-      <button type="button" data-menu-action="select-parent">选中父级</button>
-      <button type="button" data-menu-action="image">插入图片</button>
-      <button type="button" data-menu-action="save-fragment">另存为片段</button>
-      <button type="button" data-menu-action="delete" class="wp-float-danger">删除节点</button>
-    `;
+    menu.innerHTML = this.floatMenuHtml();
     menu.addEventListener('click', (event) => {
       const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-menu-action]');
-      if (!btn || !this.selectedId) return;
+      if (!btn) {
+        // 插件菜单项：由插件自己的 mount 处理，这里只负责收起菜单
+        this.hideFloatMenu();
+        return;
+      }
+      if (!this.selectedId) return;
       const action = btn.dataset.menuAction!;
       this.hideFloatMenu();
       if (action === 'image') {
@@ -835,9 +1318,18 @@ export class EditorApp {
     menu.style.top = `${box.bottom + 6}px`;
     menu.style.left = `${Math.max(8, Math.min(box.right - 140, window.innerWidth - 150))}px`;
     this.floatMenu = menu;
+    this.mountSlot('float-menu', menu);
+  }
+
+  private rebuildFloatMenu(): void {
+    if (!this.floatMenu) return;
+    const anchor = this.floatBar?.querySelector<HTMLElement>('[data-float-action="more"]');
+    this.hideFloatMenu();
+    if (anchor) this.toggleFloatMenu(anchor);
   }
 
   private hideFloatMenu(): void {
+    this.unmountSlot('float-menu');
     this.floatMenu?.remove();
     this.floatMenu = null;
   }
@@ -945,6 +1437,8 @@ export class EditorApp {
         }
       </section>
 
+      ${this.slots.html('rail-group', this.slotContext('rail-group'))}
+
       <section class="wp-rail-sec" data-element-sec="1">
         <div class="wp-rail-group">任意元素 <span class="wp-chip">HTML</span></div>
         <div class="wp-el-grid">
@@ -957,6 +1451,7 @@ export class EditorApp {
         <p class="wp-frag-empty">插入的是空节点，样式与属性都在右侧面板里配——任何元素都是可拖拽的节点。</p>
       </section>`;
 
+    this.mountSlot('rail-group', host);
     this.must<HTMLElement>('#wp-frag-count').textContent = `${allFragments().length} 个`;
     const search = this.root.querySelector<HTMLInputElement>('#wp-search');
     if (search?.value) this.applyFragFilter(search.value);
@@ -1515,21 +2010,31 @@ export class EditorApp {
 
   /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */
   private inspectorTabsHtml(hasElement: boolean): string {
-    const tab = (id: 'page' | 'element', label: string, hint: string) => `
-      <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${id}"
-        aria-selected="${this.inspectorTab === id}" aria-label="${label}" ${id === 'element' && !hasElement ? 'disabled' : ''}
-        title="${hint}">${label}</button>`;
+    const tab = (id: string, label: string, hint: string, disabled = false) => `
+      <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${escapeAttr(id)}"
+        aria-selected="${this.inspectorTab === id}" aria-label="${escapeAttr(label)}" ${disabled ? 'disabled' : ''}
+        title="${escapeAttr(hint)}">${escapeHtml(label)}</button>`;
+    const pluginTabs = this.slots
+      .tabItems()
+      .map((item) =>
+        tab(`plugin:${item.id}`, item.tab!.label, item.tab!.title ?? item.tab!.label, Boolean(item.tab!.needsSelection) && !hasElement)
+      )
+      .join('');
     return `<div class="wp-insp-tabs" role="tablist" aria-label="检查器视图">
       ${tab('page', '页面设置', '页面标题、路径与站点导航')}
-      ${tab('element', '元素设置', '选中节点的样式、属性与内容')}
+      ${tab('element', '元素设置', '选中节点的样式、属性与内容', !hasElement)}
+      ${pluginTabs}
     </div>`;
   }
 
   private bindInspectorTabs(hasElement: boolean): void {
     for (const button of this.inspector.querySelectorAll<HTMLButtonElement>('[data-insp-tab]')) {
       button.addEventListener('click', () => {
-        const next = button.dataset.inspTab as 'page' | 'element';
+        const next = button.dataset.inspTab ?? '';
         if (next === 'element' && !hasElement) return;
+        const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === next);
+        if (next !== 'page' && next !== 'element' && !pluginTab) return;
+        if (pluginTab?.tab?.needsSelection && !hasElement) return;
         if (this.inspectorTab === next) return;
         this.inspectorTab = next;
         this.renderInspector();
@@ -1538,12 +2043,36 @@ export class EditorApp {
   }
 
   private renderInspector(): void {
+    this.unmountSlot('inspector-tab');
     const picked = this.selectedId ? this.nodeOf(this.selectedId) : null;
     const element = picked && picked.kind === 'element' ? picked : null;
     // 选中对象变了才自动切页签；手动切到“页面设置”后，重绘不会把人弹回元素页
     if (this.selectedId !== this.lastInspectedId) {
       this.inspectorTab = this.selectedId ? 'element' : 'page';
       this.lastInspectedId = this.selectedId;
+    }
+
+    // 插件页签优先：它自己决定渲染什么，app 只负责外壳与页签按钮
+    const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === this.inspectorTab);
+    if (pluginTab?.tab) {
+      if (pluginTab.tab.needsSelection && !element) {
+        this.inspectorTab = element ? 'element' : 'page';
+      } else {
+        this.inspector.innerHTML = `
+          <div class="wp-inspector-head">
+            <h2 class="wp-inspector-title">${escapeHtml(pluginTab.tab.label)}</h2>
+            <p class="wp-inspector-sub">${element ? `当前选中 &lt;${escapeHtml(element.tag)}&gt;` : '未选中节点'}</p>
+          </div>
+          ${this.inspectorTabsHtml(Boolean(element))}
+          <div class="wp-insp-plugin-body" id="wp-insp-plugin-body">
+            <span class="wp-slot-item" data-slot-item="${escapeAttr(pluginTab.id)}" style="display:contents">${pluginTab.tab.body(
+              this.slotContext('inspector-tab')
+            )}</span>
+          </div>`;
+        this.bindInspectorTabs(Boolean(element));
+        this.mountSlot('inspector-tab', this.inspector.querySelector<HTMLElement>('#wp-insp-plugin-body'));
+        return;
+      }
     }
 
     if (!element || this.inspectorTab === 'page') {
@@ -1638,6 +2167,30 @@ export class EditorApp {
       ${this.attrsPanelHtml(node)}
       ${this.textPanelHtml(node)}
 
+      ${
+        fragment
+          ? ''
+          : `<details class="wp-section"><summary>响应式隐藏${
+              node.hidden?.length ? ` · ${node.hidden.map((bp) => BP_LABELS[bp].label).join(' / ')}` : ''
+            }</summary><div class="wp-section-body">
+              <div class="wp-bp-grid">
+                ${BREAKPOINTS.map(
+                  (bp) => `<label class="wp-bp-item"><input type="checkbox" data-hidden="${bp}" ${
+                    node.hidden?.includes(bp) ? 'checked' : ''
+                  }><span>${BP_LABELS[bp].label}</span></label>`
+                ).join('')}
+              </div>
+              <span class="wp-empty-hint">勾选后在对应档隐藏：${BREAKPOINTS.map((bp) => `${bp} ${BP_LABELS[bp].range}`).join(' · ')}。画布切到该档即可预览，“自适应”档显示全部节点。</span>
+              ${
+                classHiddenBps(node).length > 0
+                  ? `<span class="wp-empty-hint wp-conflict">类名里已有 ${classHiddenBps(node)
+                      .map((bp) => `${bp}:hidden`)
+                      .join('、')}：两套机制同时生效时由层序决定（site.css 在 utilities.css 之后）。</span>`
+                  : ''
+              }
+            </div></details>`
+      }
+
       <details class="wp-section"><summary>快捷样式 · 间距 / 圆角 / 配色</summary><div class="wp-section-body">
         ${spacingSelect('paddingY', '上下内边距')}
         ${spacingSelect('paddingX', '左右内边距')}
@@ -1716,7 +2269,7 @@ export class EditorApp {
       <details class="wp-section"><summary>更多</summary><div class="wp-section-body">
         <div class="wp-row">
           <button class="wp-btn" type="button" data-action="image">插入图片</button>
-          <button class="wp-btn" type="button" data-action="save-fragment">另存为片段</button>
+          ${this.config.features.saveFragment ? `<button class="wp-btn" type="button" data-action="save-fragment">另存为片段</button>` : ''}
         </div>
         <span class="wp-empty-hint">“另存为片段”会把当前节点连同整棵子树收进自建片段库（样式转成内联、导航保留占位），下次可整块复用。</span>
         <span class="wp-empty-hint">上移、下移、复制、删除在画布选中节点右上角的悬浮工具条上，也可以按 Delete 键删除。</span>
@@ -1899,6 +2452,24 @@ export class EditorApp {
 
   private bindInspector(node: ElementNode, fragment: ReturnType<typeof getFragment>): void {
     this.bindStyleEditor(node);
+    // 断点隐藏：勾选即写入 node.hidden（走 updateNode，可撤销）
+    for (const input of this.inspector.querySelectorAll<HTMLInputElement>('[data-hidden]')) {
+      const breakpoint = input.dataset.hidden as Breakpoint;
+      input.addEventListener('change', () => {
+        this.updateNode(
+          node.id,
+          (clone) => {
+            const next = new Set(clone.hidden ?? []);
+            if (input.checked) next.add(breakpoint);
+            else next.delete(breakpoint);
+            const ordered = BREAKPOINTS.filter((bp) => next.has(bp));
+            if (ordered.length > 0) clone.hidden = ordered;
+            else delete clone.hidden;
+          },
+          true
+        );
+      });
+    }
     for (const input of this.inspector.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-prop]')) {
       const key = input.dataset.prop!;
       const spec = fragment?.params.find((param) => param.key === key);
@@ -2153,6 +2724,7 @@ export class EditorApp {
   }
 
   private async exportSite(): Promise<void> {
+    this.changes.flush();
     this.toast('校验几何一致性…');
     const fingerprint = await this.measureAllPages();
     const drift = fingerprint.entries
@@ -2326,8 +2898,12 @@ function downloadBlob(blob: Blob, fileName: string): void {
 }
 
 /** 供 main.ts 使用：把已有工程与容器拼起来 */
-export function mountEditor(root: HTMLElement, project: Project = createEmptyProject()): EditorApp {
-  return new EditorApp(root, project);
+export function mountEditor(
+  root: HTMLElement,
+  project: Project = createEmptyProject(),
+  config: EditorConfig<EditorApp> = {}
+): EditorApp {
+  return new EditorApp(root, project, config);
 }
 
 export { newNodeId, resolvePath, validate };

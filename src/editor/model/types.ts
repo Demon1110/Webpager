@@ -10,6 +10,12 @@ export type PageId = string;
 /** 5 档间距 token（§5.4 SpacingToken 映射） */
 export type SpacingToken = 'none' | 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
+/** 断点档位（§5.2）：对应四档预览宽度 375 / 768 / 1024 / 1280 */
+export type Breakpoint = 'sm' | 'md' | 'lg' | 'xl';
+
+/** 四档断点的取值顺序（面板与导出按此顺序排列，保证字节稳定） */
+export const BREAKPOINTS: Breakpoint[] = ['sm', 'md', 'lg', 'xl'];
+
 /** 意图（属性面板产出），落地分工见 §5.4 */
 export interface StyleIntent {
   paddingY?: SpacingToken;
@@ -58,6 +64,12 @@ export interface ElementNode {
   rawHtml?: string;
   parseStatus?: 'ok' | 'parseError';
   intent?: StyleIntent;
+  /**
+   * 在哪些断点档隐藏（§5.2）。空/缺省 = 不隐藏。
+   * 与 classList 里的 `sm:hidden` 是两套机制：本字段由面板写、导出成媒体查询；
+   * 类名由 token 编辑器写，两者同时存在时按层序决出胜负，面板会提示冲突。
+   */
+  hidden?: Breakpoint[];
 }
 
 export interface PageNode extends ElementNode {

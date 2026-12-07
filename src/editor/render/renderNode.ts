@@ -4,7 +4,8 @@
  */
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
-import type { AssetMeta, ElementNode, Node, Page, Project } from '../model/types';
+import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project } from '../model/types';
+import { BREAKPOINTS } from '../model/types';
 import { animAttrs, withAnim } from '../motion/motion';
 import { styleDeclsOf } from './inlineStyle';
 import { applyIntent, overrideClassOf } from './intent';
@@ -18,6 +19,11 @@ export interface RenderContext {
   assets: Record<string, AssetMeta>;
   /** 收集覆盖类声明：nodeId → decls */
   overrides: Map<string, string[]>;
+  /**
+   * 收集断点隐藏：nodeId → Breakpoint[]。
+   * 只有导出时需要落成媒体查询；编辑模式改用 `data-wp-hidden` + 画布档位规则。
+   */
+  hiddens?: Map<string, Breakpoint[]>;
   /**
    * 保留 `data-wp-nav` 占位、且不填充导航项。
    * 仅“节点树另存为片段”时开启：模板里要留占位，不能把当时的导航项固化进去。
@@ -91,13 +97,20 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   // 内联样式（面板写的 CSS 原生属性）并入同一个覆盖类，后写者覆盖先写者
   const allDecls = [...decls, ...styleDeclsOf(node.inlineStyle)];
   if (allDecls.length > 0) ctx.overrides.set(node.id, allDecls);
+  // 断点隐藏：导出走媒体查询（也需要覆盖类做选择器锚点），编辑走 data 属性
+  const hidden = node.hidden ?? [];
+  if (hidden.length > 0) {
+    ctx.hiddens ??= new Map<string, Breakpoint[]>();
+    ctx.hiddens.set(node.id, hidden);
+  }
 
   const classes = [...classList];
-  if (allDecls.length > 0) classes.push(overrideClassOf(node.id));
+  if (allDecls.length > 0 || hidden.length > 0) classes.push(overrideClassOf(node.id));
 
   const tag = node.tag;
   const classAttr = classes.length > 0 ? ` class="${escapeHtml(classes.join(' '))}"` : '';
-  const idAttr = ctx.mode === 'editor' ? ` data-wp-id="${escapeHtml(node.id)}"` : '';
+  const hiddenAttr = ctx.mode === 'editor' && hidden.length > 0 ? ` data-wp-hidden="${escapeHtml(hidden.join(' '))}"` : '';
+  const idAttr = ctx.mode === 'editor' ? ` data-wp-id="${escapeHtml(node.id)}"${hiddenAttr}` : '';
 
   if (node.tag === 'img') return renderImage(node, ctx, classAttr, idAttr);
 
@@ -149,12 +162,32 @@ function classesInHtml(html: string): string[] {
   return out;
 }
 
-/** 覆盖类 CSS：`.wp-page .wp-n-<id> { ... }`，按 nodeId 排序保证字节稳定 */
-export function buildOverrideCss(overrides: Map<string, string[]>): string {
-  const ids = [...overrides.keys()].sort();
-  return ids
-    .map((id) => `.wp-page .${overrideClassOf(id)} { ${overrides.get(id)!.join(' ')} }`)
-    .join('\n');
+/** 断点档 → 媒体查询区间，边界取 Tailwind 默认断点（sm 640 / md 768 / lg 1024 / xl 1280） */
+const BREAKPOINT_MEDIA: Record<Breakpoint, string> = {
+  sm: '(max-width: 639px)',
+  md: '(min-width: 640px) and (max-width: 1023px)',
+  lg: '(min-width: 1024px) and (max-width: 1279px)',
+  xl: '(min-width: 1280px)'
+};
+
+/** 覆盖类 CSS：`.wp-page .wp-n-<id> { ... }`，按 nodeId 排序保证字节稳定；断点隐藏追加在末尾 */
+export function buildOverrideCss(overrides: Map<string, string[]>, hiddens?: Map<string, Breakpoint[]>): string {
+  const blocks: string[] = [];
+  for (const id of [...overrides.keys()].sort()) {
+    const decls = overrides.get(id)!;
+    if (decls.length === 0) continue;
+    blocks.push(`.wp-page .${overrideClassOf(id)} { ${decls.join(' ')} }`);
+  }
+  for (const breakpoint of BREAKPOINTS) {
+    const ids = [...(hiddens?.entries() ?? [])]
+      .filter(([, list]) => list.includes(breakpoint))
+      .map(([id]) => id)
+      .sort();
+    if (ids.length === 0) continue;
+    const selectors = ids.map((id) => `.wp-page .${overrideClassOf(id)}`).join(',\n');
+    blocks.push(`@media ${BREAKPOINT_MEDIA[breakpoint]} {\n${selectors} { display: none; }\n}`);
+  }
+  return blocks.join('\n');
 }
 
 export function renderDocument(page: Page, ctx: RenderContext): string {

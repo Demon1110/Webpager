@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createElementNode, createEmptyProject, createTextNode } from '../src/editor/model/project';
-import { buildOverrideCss, renderDocument, renderNode, type RenderContext } from '../src/editor/render/renderNode';
 import { exportProject, zipExport } from '../src/editor/export/exportProject';
-import { normalizePath, validate, CSS_BYTES_BLOCK, CSS_BYTES_WARN } from '../src/editor/validate/validators';
+import { createElementNode, createEmptyProject, createTextNode } from '../src/editor/model/project';
 import type { Project } from '../src/editor/model/types';
+import { buildOverrideCss, renderDocument, renderNode, type RenderContext } from '../src/editor/render/renderNode';
 import { baseCss } from '../src/editor/styles/base';
+import { CSS_BYTES_BLOCK, CSS_BYTES_WARN, normalizePath, validate } from '../src/editor/validate/validators';
 
 function ctxOf(project: Project): RenderContext {
   return { mode: 'export', nav: project.nav, assets: project.assets, overrides: new Map() };
@@ -48,6 +48,42 @@ describe('renderNode', () => {
     ]);
     const css = buildOverrideCss(overrides);
     expect(css.indexOf('wp-n-n_a')).toBeLessThan(css.indexOf('wp-n-n_b'));
+  });
+
+  it('断点隐藏：导出落媒体查询，编辑只挂 data 属性', () => {
+    const project = createEmptyProject();
+    const node = createElementNode('section', { hidden: ['md', 'xl'], children: [createTextNode('x')] });
+
+    // 编辑模式：不加媒体查询，只给画布选择器用的 data 属性
+    const editorCtx = { ...ctxOf(project), mode: 'editor' as const, overrides: new Map<string, string[]>() };
+    const editorHtml = renderNode(node, editorCtx);
+    expect(editorHtml).toContain('data-wp-hidden="md xl"');
+    expect(buildOverrideCss(editorCtx.overrides)).toBe('');
+
+    // 导出模式：节点拿到覆盖类锚点，媒体查询按断点顺序与 nodeId 排序输出
+    const exportCtx = { ...ctxOf(project), overrides: new Map<string, string[]>(), hiddens: new Map() };
+    const exportHtml = renderNode(node, exportCtx);
+    expect(exportHtml).not.toContain('data-wp-hidden');
+    expect(exportHtml).toContain(`wp-n-${node.id}`);
+    const css = buildOverrideCss(exportCtx.overrides, exportCtx.hiddens);
+    expect(css).toContain('@media (min-width: 640px) and (max-width: 1023px)');
+    expect(css).toContain('@media (min-width: 1280px)');
+    expect(css).not.toContain('@media (max-width: 639px)'); // 未勾 sm 就不出这条
+    expect(css).toContain(`.wp-page .wp-n-${node.id} { display: none; }`);
+    // md 在 xl 之前
+    expect(css.indexOf('max-width: 1023px')).toBeLessThan(css.indexOf('min-width: 1280px'));
+  });
+
+  it('断点隐藏只写 hidden 也生成覆盖类，但不产空规则', () => {
+    const project = createEmptyProject();
+    const node = createElementNode('div', { hidden: ['sm'] });
+    const ctx = { ...ctxOf(project), overrides: new Map<string, string[]>(), hiddens: new Map() };
+    const html = renderNode(node, ctx);
+    expect(html).toContain(`wp-n-${node.id}`);
+    expect(ctx.overrides.has(node.id)).toBe(false);
+    const css = buildOverrideCss(ctx.overrides, ctx.hiddens);
+    expect(css).not.toContain('{  }');
+    expect(css.startsWith('@media')).toBe(true);
   });
 });
 

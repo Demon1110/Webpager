@@ -27,6 +27,8 @@ npm run frag:new -- <id>   # 生成片段目录骨架
 
 ```
 src/editor/
+  core/         生命周期阶段机、类型化事件总线、命令注册表、插件管理器（懒加载/软依赖/激活快照）、插槽注册表、改动合并、配置解析（无 DOM 依赖）
+  plugins/      示例插件（stats：命令 + 顶栏插槽 + 事件计数；notes：检查器页签 + 片段库分组 + 悬浮工具条 + 菜单）
   model/        数据模型（Project / Page / Node / AssetMeta，§5.1）；id 规则与路径解析
   tailwind/     类名解析 + 运行时 CSS 生成（classGroups / palette / parseUtilityClass / runtime）
   render/       renderNode / renderDocument / 意图落地 / 覆盖类 CSS（§6.2）
@@ -80,6 +82,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 - 导出白名单按“内置 + 自建”全集判定，自建片段随站点一起导出
 - 几何指纹覆盖全部页面：逐页把画布切到目标页测量后还原，导出前自动跑，任一页 >4px 都阻断
 - 入场动效：5 预设（上浮淡入 / 淡入 / 轻微放大 / 从右滑入 / 从左滑入）× 3 触发（载入 / 滚动进入 / 悬停）+ 延迟 0–2000ms、时长 200–1200ms（均 50ms 步长）+ 3 种缓动 + “只播一次”；检查器面板写入 `ElementNode.anim`，只在导出时落 `data-wp-*` 属性，画布保持静态终态（指纹不受影响）
+- **响应式隐藏**：`ElementNode.hidden: Breakpoint[]`（`sm|md|lg|xl`），检查器「响应式隐藏」面板四个勾选框；导出成媒体查询（`sm <640` / `md 640–1023` / `lg 1024–1279` / `xl ≥1280`，按档位顺序 + nodeId 排序保证字节稳定）；画布切到 375/768/1024/1280 档即按 `data-wp-hidden` 预览，“自适应”档显示全部节点，被隐藏的选中节点用虚线轮廓露出以便继续编辑。与类名 `sm:hidden` 是两套机制，面板检测到类名已设隐藏时给出冲突提示
 - 导出动效：页面里有动效节点才产出 `js/motion.js`（约 1.7KB，≤3KB），并在 `<head>` 同步注入脚本；脚本先给 `<html>` 加 `wp-motion`，初值只写在它之下——脚本缺失、被拦或 `prefers-reduced-motion: reduce` 时元素直接显示终态，没有“白屏等动画”风险
 - 节点复制：检查器“结构”里一键复制子树（含片段参数、插槽内容、动效），副本重新分配全部 id 并紧跟原节点插入，可撤销
 - **万物皆节点**：组件与片段插入时不再建“实例节点”，而是把模板（已填参数）渲染成 HTML 再解析成普通节点树——插入后每个元素都能单独选中、拖拽、改样式和属性；根节点只留 `sourceFragmentId` 作溯源，导出时据此收集片段脚本与样式
@@ -93,10 +96,19 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 - **旧数据迁移**：加载工程或导入 `.wp.json` 时，历史“片段实例”会被原地展开成普通节点（含已放入 slot 的子节点），视觉不变但从此可编辑；同时修复早期实现丢掉的 `data-wp-nav` 占位，导航仍由 `Project.nav` 单一驱动
 - 检查器结构：`样式 · CSS`（分组折叠，有设置的组带圆点）/ `标签属性` / `文本内容` / `快捷样式`（间距、圆角、配色 token，折叠保留）/ 图片 / 动效 / 更多
 - 校验去重：`W-TW-UNDEFINED` 同一类名只报一次，导出抽屉不再被同一告警刷屏
+- **生命周期与插件机制**（参考 GrapesJS，不引依赖）：显式阶段机 `created → init → beforeLoad → load → ready → destroyed`，只许前进、重复进入返回 false、销毁后再推进抛错；`lifecycle.on(stage, cb)` 若阶段已达成立即执行。插件契约 `{ id, name, requires?, optionalRequires?, defaults?, init(editor, options, context), hooks{beforeLoad/load/ready/destroy} }`，支持按 id 全局注册、依赖稳定拓扑排序（环依赖按声明顺序兜底）、依赖缺失记 `skipped`、`init` 抛错记 `failed` 但不影响其他插件、选项与 `defaults` 深合并。扩展点：`commands.register`（`run` 返回结果对象不抛错）、类型化事件总线（`editor:init/beforeLoad/load/ready/render/select/change/destroy/error/plugin-error`）、`onDestroy`、`notify`。配置驱动：`features`（粘贴建片段 / 另存为片段 / 导入 / 导出工程 / 几何指纹 / 导出站点）与 `storage.autoRestore` 一处开关即隐藏入口
+- **插槽体系**（`core/slots.ts`）：五个内置插槽 `header`（顶栏）/ `inspector-tab`（检查器页签）/ `rail-group`（片段库分组）/ `float-bar`（悬浮工具条）/ `float-menu`（悬浮 `⋯` 菜单），`slot` 名是开放字符串，加新插槽不用改核心。一个插槽项可同时给 `render`（自定义 HTML）、`tab`（app 代画页签 + 内容体）、`button`（app 代画按钮并绑点击）、`mount`（拿到宿主自己绑事件，返回清理函数）、`update`（重绘后就地刷新，不重建结构）。每项包在 `display:contents` 的定位壳里，不影响父级排版；同 id 后注册者覆盖（并打告警），移除函数只删自版本；`mount` / `update` 抛错只影响该项。`SlotContext` 的 `selectedId / pageId / tab` 是 getter，挂载只快照一次，回调里永远读最新值。检查器页签行按数量自动等分；`editor.refreshSlot(slot)` 重绘某个插槽并触发 `update`，`load` 后顶栏会自动重绘一次（避免插件读到空工程时的初始数字一直不更新）
+- **插件自带样式**：`editor.addStyles(id, css)` 注入 `<style data-wp-plugin-style="id">`，同 id 覆盖、`destroy()` 自动移除；只作用于编辑器外壳，不进导出产物
+- **插件懒加载**：`plugins` 支持 `() => import('./plugins/x')`，返回 `{ default }` / `{ plugin }` / 命名空间任一带 `id` 的导出都能解包；loader 抛错或没返回插件记 `skipped` 且不中断其它插件。生产构建因此不带任何示例插件（`main.ts` 用 `import.meta.env.DEV` 切换）
+- **插件激活快照**：每次激活把 `{ id, status, origin, at, durationMs, missing, reason, errorMessage }` 写进 `localStorage['webpager.plugins.history']`（保留最近 3 次，`pluginPersistence:false` 可关），`editor.getPluginHistory()` 可回看“上次为什么没生效”；`Error` 只存文案
+- **可选依赖**：`optionalRequires` 只参与排序，缺失不跳过，而是记进 `record.missing.optional` 与 `init` 第三参 `context.missing.optional`；`requires` 仍是硬依赖
+- **改动合并**：`editor:change` 由 `ChangeCoalescer` 做 trailing debounce（默认 60ms）+ `maxWaitMs`（默认 400ms）上限，拖拽连续改动只广播一次，payload 扩为 `{ label, labels[], patches, count }`；撤销与重做也广播（`label` 为 `撤销` / `重做`）；`exportSite()` 前自动 `flush`，`destroy()` 时 `cancel`
+- **内置命令**：`element:insert` / `fragment:insert` / `node:select` / `node:delete` / `node:duplicate` / `inspector:tab` / `project:flush`，插件不必碰私有方法；同 id 重复注册打告警并保留先注册者（要替换传 `{ override: true }`）
+- 示例插件 `plugins/stats.ts`（顶栏插槽 + `mount/update` 就地刷新 + `stats:report` 命令 + `editor:change` 计数 + 软依赖 notes + 自带样式）与 `plugins/notes.ts`（检查器「结构」页签 + 片段库「快捷结构」分组 + 悬浮 `⊞` 插入容器 + `⋯` 菜单统计），仅 dev 启用。设计说明见 `docs/impl/editor-lifecycle-and-plugins.md`
 
 尚未实现 / 已知限制：
 
-- 响应式显隐（设计 §5.2 的 `hidden?: Breakpoint[]` 与检查器面板）尚未实现；类名 token 编辑器（§2.3 逃生舱）尚未提供
+- **撤销覆盖全部属性编辑**：`commit()` 会给缺 `before` 的 `replace` patch 自动补当前节点快照，因此样式面板、标签属性、断点隐藏这类“只给 after”的改动也能撤销（此前这类 patch 的逆操作是空操作）；类名 token 编辑器（§2.3 逃生舱）仍未提供
 - 样式面板只能表达“无修饰符”的声明：`hover:`、`md:`、`focus-visible:` 这类变体仍只能写在类名里（面板不提供伪类/媒体查询入口）；需要时可在“其他属性”之外用类名 token 编辑器补，或直接改工程 JSON
 - 已展开的节点是普通节点，不再与片段模板联动——片段升级不会回写到已插入的内容；反向的“选中节点树另存为自建片段”已可用，但存下来的是**快照**：不抽参数（文本是死的）、不带插槽，原片段若将来有 `styleCss` 也不会随快照带过去
 - 另存片段里的图片引用保留为 `assets/<file>`；同一工程内导出正常（导出会全量打包 `assets/`），跨工程导入该片段则图片可能缺失
@@ -104,3 +116,6 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 - 图片如为外链（`origin: 'url'`）不落 assets 字节，导出只留 URL 与 `W-EXT-SRC` 提醒，也不会在导出时把外链图 fetch 下来
 - 自建片段不支持带 `<slot>`（粘贴进来的 slot 标签会被净化剥离），只能靠 `{{param.x}}` 参数
 - 自建片段存在浏览器 localStorage，换机器不随 `.wp.json` 工程迁移；工程里引用了本机没有的自建片段会报 `E-FRAG-MISSING`
+- 插槽项的内容 HTML 只在 `addSlot` / 宿主重绘时生成一次，依赖实时状态的插件要自己在 `mount` 里维护（没有 `update` 钩子）；插件也还没有样式注入 API
+- 插件同 id 冲突（插槽后者覆盖、命令默认不覆盖）暂无统一告警；插件清单仍是代码里的数组，没有外置 `plugins.json`
+- 撤销/重做不广播 `editor:change`，插件做增量统计需自行订阅 `editor:render` 兜底

@@ -2,7 +2,7 @@
  * 导出（§5.9 / §6.2）：内存文件表 → zip。
  * 只有一种产物形态：独立静态站点。
  */
-import type { AssetMeta, Project } from '../model/types';
+import type { AssetMeta, Breakpoint, Project } from '../model/types';
 import { withMotionScript } from '../motion/motion';
 import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
 import { hasBlocker, validate, type ValidationRecord } from '../validate/validators';
@@ -57,13 +57,14 @@ export function exportProject(
 ): ExportResult {
   const runtimeMode = options.runtimeMode ?? 'normal';
   const overrides = new Map<string, string[]>();
+  const hiddens = new Map<string, Breakpoint[]>();
   const files: ZipEntry[] = [];
   const htmlByPage = new Map<string, string>();
   const renderErrors: { page: string; path: string; message: string }[] = [];
 
   for (const page of project.pages) {
     try {
-      const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides };
+      const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides, hiddens };
       const html = renderDocument(page, ctx);
       htmlByPage.set(page.id, html);
       const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
@@ -73,7 +74,7 @@ export function exportProject(
     }
   }
 
-  const siteCss = buildOverrideCss(overrides);
+  const siteCss = buildOverrideCss(overrides, hiddens);
   const utilitiesCss = runtimeMode === 'normal' ? (options.utilitiesCss ?? '') : '';
   const cssFiles: ZipEntry[] = [
     { path: 'css/base.css', data: bytesOf(options.baseCss ?? '') },

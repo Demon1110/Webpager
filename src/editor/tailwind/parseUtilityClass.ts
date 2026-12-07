@@ -17,26 +17,59 @@ export interface UtilityToken {
   isIntentGroup: boolean;
   /** 是否颜色族（不改写，只做调色板告警） */
   isColorGroup: boolean;
+  /** 负值类（`-mt-4` / `-translate-x-1/2`） */
+  negative?: boolean;
+  /** 强制优先级（`!p-4` 或 `p-4!`） */
+  important?: boolean;
 }
 
 const INTENT_SORTED: string[] = [...INTENT_GROUPS].sort((a, b) => b.length - a.length);
 const COLOR_SET = new Set<string>(COLOR_GROUPS);
 
 const VARIANTS = new Set([
+  /* 断点 */
   'sm',
   'md',
   'lg',
   'xl',
   '2xl',
+  'max-sm',
+  'max-md',
+  'max-lg',
+  'max-xl',
+  'max-2xl',
+  /* 状态 */
   'hover',
   'focus',
+  'focus-visible',
+  'focus-within',
   'active',
-  'dark',
+  'visited',
+  'disabled',
+  'checked',
+  'required',
+  'invalid',
+  'target',
+  /* 组 / 兄弟 */
   'group-hover',
+  'group-focus',
+  'group-active',
+  'peer-hover',
+  'peer-focus',
+  'peer-checked',
+  /* 位置 */
   'first',
   'last',
+  'only',
   'odd',
-  'even'
+  'even',
+  'first-of-type',
+  'last-of-type',
+  /* 环境 */
+  'dark',
+  'motion-safe',
+  'motion-reduce',
+  'print'
 ]);
 
 function splitLeadingVariants(token: string): { variants: string[]; rest: string } {
@@ -51,15 +84,74 @@ function splitLeadingVariants(token: string): { variants: string[]; rest: string
   return { variants, rest: parts.join(':') };
 }
 
-/** 双词族：grid-cols-2 / col-span-2 这类，按最长族名切开才能被运行时生成 */
-const MULTIWORD_UTILITIES = ['grid-cols', 'col-span'];
+/** 双词 / 三词族：grid-cols-2、space-y-6、border-t-2 这类，按最长族名切开才能生成 */
+const MULTIWORD_UTILITIES = [
+  'grid-cols',
+  'grid-rows',
+  'grid-flow',
+  'col-span',
+  'col-start',
+  'col-end',
+  'row-span',
+  'row-start',
+  'row-end',
+  'auto-cols',
+  'auto-rows',
+  'space-x',
+  'space-y',
+  'divide-x',
+  'divide-y',
+  'border-x',
+  'border-y',
+  'border-t',
+  'border-r',
+  'border-b',
+  'border-l',
+  'border-s',
+  'border-e',
+  'bg-gradient-to',
+  'justify-items',
+  'justify-self',
+  'place-items',
+  'place-content',
+  'place-self',
+  'transition',
+  'translate-x',
+  'translate-y',
+  'line-clamp'
+];
 
 export function parseUtilityClass(raw: string): UtilityToken | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  const { variants, rest } = splitLeadingVariants(trimmed);
-  if (!rest) return null;
+  // `!p-4` / `p-4!` 两种 Tailwind 语法都认
+  let working = trimmed;
+  let important = false;
+  if (working.startsWith('!')) {
+    important = true;
+    working = working.slice(1);
+  }
+  if (working.endsWith('!')) {
+    important = true;
+    working = working.slice(0, -1);
+  }
+
+  const { variants, rest: afterVariants } = splitLeadingVariants(working);
+  if (!afterVariants) return null;
+
+  // 负值：`-mt-4`
+  let negative = false;
+  let rest = afterVariants;
+  if (rest.startsWith('-')) {
+    negative = true;
+    rest = rest.slice(1);
+  }
+
+  const flags = {
+    ...(important ? { important: true } : {}),
+    ...(negative ? { negative: true } : {})
+  };
 
   const arbitraryMatch = /^(?<utility>[a-z-]+)-\[(?<value>.+)\]$/.exec(rest);
   if (arbitraryMatch?.groups) {
@@ -71,7 +163,8 @@ export function parseUtilityClass(raw: string): UtilityToken | null {
       value,
       arbitrary: true,
       isIntentGroup: INTENT_SORTED.includes(utility),
-      isColorGroup: COLOR_SET.has(utility)
+      isColorGroup: COLOR_SET.has(utility),
+      ...flags
     };
   }
 
@@ -85,7 +178,8 @@ export function parseUtilityClass(raw: string): UtilityToken | null {
         value: '',
         arbitrary: false,
         isIntentGroup: true,
-        isColorGroup: false
+        isColorGroup: false,
+        ...flags
       };
     }
     if (rest.startsWith(`${group}-`)) {
@@ -96,27 +190,29 @@ export function parseUtilityClass(raw: string): UtilityToken | null {
         value: rest.slice(group.length + 1),
         arbitrary: false,
         isIntentGroup: true,
-        isColorGroup: false
+        isColorGroup: false,
+        ...flags
       };
     }
   }
 
-  const dash = rest.indexOf('-');
-  const utility = dash === -1 ? rest : rest.slice(0, dash);
-  const value = dash === -1 ? '' : rest.slice(dash + 1);
-
-  const multiword = MULTIWORD_UTILITIES.find((name) => rest.startsWith(`${name}-`));
+  const multiword = MULTIWORD_UTILITIES.find((name) => rest === name || rest.startsWith(`${name}-`));
   if (multiword) {
     return {
       raw,
       variants,
       utility: multiword,
-      value: rest.slice(multiword.length + 1),
+      value: rest === multiword ? '' : rest.slice(multiword.length + 1),
       arbitrary: false,
       isIntentGroup: false,
-      isColorGroup: false
+      isColorGroup: COLOR_SET.has(multiword),
+      ...flags
     };
   }
+
+  const dash = rest.indexOf('-');
+  const utility = dash === -1 ? rest : rest.slice(0, dash);
+  const value = dash === -1 ? '' : rest.slice(dash + 1);
 
   return {
     raw,
@@ -125,7 +221,8 @@ export function parseUtilityClass(raw: string): UtilityToken | null {
     value,
     arbitrary: false,
     isIntentGroup: false,
-    isColorGroup: COLOR_SET.has(utility)
+    isColorGroup: COLOR_SET.has(utility),
+    ...flags
   };
 }
 

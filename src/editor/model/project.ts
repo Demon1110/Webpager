@@ -55,7 +55,8 @@ export function createElementNode(
     children: init.children ?? [],
     rawHtml: init.rawHtml,
     parseStatus: init.parseStatus,
-    intent: init.intent
+    intent: init.intent,
+    ...(init.hidden && init.hidden.length > 0 ? { hidden: init.hidden } : {})
   };
 }
 
