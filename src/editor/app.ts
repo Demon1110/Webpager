@@ -1271,11 +1271,13 @@ export class EditorApp {
     return null;
   }
 
-  /** 把「明暗切换」按钮插进页面：优先 header 末尾，没有 header 就插到页面顶部 */
+  /** 把「明暗切换」按钮插进页面：优先 header 的横向内容行末尾，没有 header 就插到页面顶部 */
   private placeThemeToggle(): void {
     const page = this.page();
     const header = this.firstTagNode(page.root, 'header');
-    const container: ElementNode = header ?? page.root;
+    // header 的直接子节点通常只有一个 flex 行，按钮要落在那一行里，别另起一行
+    const inner = header?.children?.find((child): child is ElementNode => child.kind === 'element');
+    const container: ElementNode = inner ?? header ?? page.root;
     if (!container.children) {
       this.toast('这个容器还没展开，换个位置试试');
       return;
@@ -1283,7 +1285,7 @@ export class EditorApp {
     const before = this.themeToggleIds().length;
     this.insertFragment('theme-toggle', container.id, undefined, container.children.length);
     if (this.themeToggleIds().length > before) {
-      this.toast(header ? '切换按钮已放进 header 末尾' : '页面没有 header，按钮已插到顶部');
+      this.toast(header ? '切换按钮已放进 header 行内' : '页面没有 header，按钮已插到顶部');
     }
   }
 
@@ -2123,7 +2125,7 @@ export class EditorApp {
                   : '站点固定浅色；深色值仍会保留，切到深色模式即可用。'
           }</span>
           ${scheme === 'switch' ? `<div class="wp-theme-actions">
-            <button class="wp-btn wp-btn--ghost" type="button" id="wp-place-toggle">${toggleCount ? '重新放置切换按钮' : '在页面上放切换按钮'}</button>
+            <button class="wp-btn" type="button" id="wp-place-toggle">${toggleCount ? '重新放置切换按钮' : '在页面上放切换按钮'}</button>
             <span class="wp-empty-hint">${toggleCount ? `已放置 ${toggleCount} 个` : '会插进页面的 header 末尾，没有 header 就插到页面顶部'}</span>
           </div>` : ''}
         </div>

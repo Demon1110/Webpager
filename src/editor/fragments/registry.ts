@@ -38,11 +38,11 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
       { key: 'cta', label: '按钮文案', type: 'text', required: false, maxLength: 8, default: '联系我们' }
     ],
     slots: [],
-    templateHtml: `<header class="w-full bg-white border-b border-teal-100">
+    templateHtml: `<header class="w-full wp-t-surface border-b wp-t-line">
   <div class="mx-auto flex max-w-screen-xl items-center justify-between gap-6 px-6 py-4">
-    <a href="/" class="text-xl font-bold tracking-tight text-teal-900">{{param.title}}</a>
+    <a href="/" class="wp-t-ink text-xl font-bold tracking-tight">{{param.title}}</a>
     <nav data-wp-nav="inline" class="hidden items-center gap-8 md:flex"></nav>
-    <a href="#" class="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800">{{param.cta}}</a>
+    <a href="#" class="wp-t-btn px-4 py-2 text-sm">{{param.cta}}</a>
   </div>
 </header>`,
     styleCss: ''
@@ -59,14 +59,14 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
       { key: 'body', label: '正文', type: 'richText', required: false, default: '不写代码，用片段拼出完整门户。' }
     ],
     slots: [],
-    templateHtml: `<section class="w-full bg-teal-50">
+    templateHtml: `<section class="w-full wp-t-surface-soft">
   <div class="mx-auto max-w-screen-xl px-6 py-24 text-center">
-    <p class="mb-4 inline-block rounded-full bg-teal-100 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-teal-800">{{param.eyebrow}}</p>
-    <h1 class="mx-auto max-w-3xl text-4xl font-bold leading-tight tracking-tight text-teal-950">{{param.title}}</h1>
-    <p class="mx-auto mt-6 max-w-xl text-base leading-relaxed text-slate-600">{{param.body}}</p>
+    <p class="wp-t-tint mb-4 inline-block rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-widest">{{param.eyebrow}}</p>
+    <h1 class="mx-auto max-w-3xl leading-tight tracking-tight">{{param.title}}</h1>
+    <p class="wp-t-ink-muted mx-auto mt-6 max-w-xl leading-relaxed">{{param.body}}</p>
     <div class="mt-10 flex flex-wrap items-center justify-center gap-4">
-      <a href="#" class="rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800">开始了解</a>
-      <a href="#" class="rounded-lg border border-teal-300 px-6 py-3 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100">预约演示</a>
+      <a href="#" class="wp-t-btn px-6 py-3 text-sm">开始了解</a>
+      <a href="#" class="wp-t-btn wp-t-btn--ghost px-6 py-3 text-sm">预约演示</a>
     </div>
   </div>
 </section>`,
@@ -80,21 +80,21 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     version: '1.0.0',
     params: [{ key: 'count', label: '卡片数', type: 'number', required: true, min: 1, max: 6, default: 3 }],
     slots: [slot('items', '卡片内容', [], 6)],
-    templateHtml: `<section class="w-full bg-white">
+    templateHtml: `<section class="w-full wp-t-surface">
   <div class="mx-auto max-w-screen-xl px-6 py-20">
-    <h2 class="text-2xl font-bold tracking-tight text-teal-950">核心能力</h2>
+    <h2 class="tracking-tight">核心能力</h2>
     <div class="mt-10 grid gap-6 md:grid-cols-3">
-      <div class="rounded-xl border border-teal-100 bg-white p-6 transition-colors hover:border-teal-300">
-        <h3 class="text-base font-semibold text-teal-900">拖拽拼装</h3>
-        <p class="mt-2 text-sm leading-relaxed text-slate-600">片段直接拖进画布，落点自动吸附。</p>
+      <div class="wp-t-card p-6">
+        <h3>拖拽拼装</h3>
+        <p class="wp-t-ink-muted mt-2 text-sm leading-relaxed">片段直接拖进画布，落点自动吸附。</p>
       </div>
-      <div class="rounded-xl border border-teal-100 bg-white p-6 transition-colors hover:border-teal-300">
-        <h3 class="text-base font-semibold text-teal-900">Tailwind 原生</h3>
-        <p class="mt-2 text-sm leading-relaxed text-slate-600">粘贴 Tailblocks 片段即可用，类名不改写。</p>
+      <div class="wp-t-card p-6">
+        <h3>Tailwind 原生</h3>
+        <p class="wp-t-ink-muted mt-2 text-sm leading-relaxed">粘贴 Tailblocks 片段即可用，类名不改写。</p>
       </div>
-      <div class="rounded-xl border border-teal-100 bg-white p-6 transition-colors hover:border-teal-300">
-        <h3 class="text-base font-semibold text-teal-900">静态导出</h3>
-        <p class="mt-2 text-sm leading-relaxed text-slate-600">一键导出 zip，CSS 快照与画布一致。</p>
+      <div class="wp-t-card p-6">
+        <h3>静态导出</h3>
+        <p class="wp-t-ink-muted mt-2 text-sm leading-relaxed">一键导出 zip，CSS 快照与画布一致。</p>
       </div>
     </div>
     <slot name="items"></slot>
@@ -113,13 +113,13 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
       { key: 'body', label: '正文', type: 'richText', required: false, default: '画布即产物，样式不漂移。' }
     ],
     slots: [slot('media', '图片位', [], 1)],
-    templateHtml: `<section class="w-full bg-teal-50">
+    templateHtml: `<section class="w-full wp-t-surface-soft">
   <div class="mx-auto grid max-w-screen-xl items-center gap-12 px-6 py-20 md:grid-cols-2">
     <div>
-      <h2 class="text-3xl font-bold tracking-tight text-teal-950">{{param.title}}</h2>
-      <p class="mt-4 text-base leading-relaxed text-slate-600">{{param.body}}</p>
+      <h2 class="tracking-tight">{{param.title}}</h2>
+      <p class="wp-t-ink-muted mt-4 leading-relaxed">{{param.body}}</p>
     </div>
-    <div class="overflow-hidden rounded-2xl border border-teal-100 bg-white">
+    <div class="wp-t-card overflow-hidden rounded-2xl">
       <slot name="media"></slot>
     </div>
   </div>
@@ -134,8 +134,8 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     version: '1.0.0',
     params: [{ key: 'body', label: '正文', type: 'richText', required: true, default: '在这里写一段正文。' }],
     slots: [],
-    templateHtml: `<section class="w-full bg-white">
-  <div class="mx-auto max-w-3xl px-6 py-16 text-base leading-relaxed text-slate-700">
+    templateHtml: `<section class="w-full wp-t-surface">
+  <div class="wp-t-ink-muted mx-auto max-w-3xl px-6 py-16 leading-relaxed">
     <p>{{param.body}}</p>
   </div>
 </section>`,
@@ -149,12 +149,12 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     version: '1.0.0',
     params: [{ key: 'autoplay', label: '自动播放', type: 'boolean', required: false, default: true }],
     slots: [slot('slides', '幻灯片', [], 8, true)],
-    templateHtml: `<section class="w-full bg-teal-950">
+    templateHtml: `<section class="w-full wp-t-surface-strong">
   <div class="mx-auto max-w-screen-xl px-6 py-16">
     <div data-wp-carousel class="relative overflow-hidden rounded-2xl">
       <div class="flex transition-transform duration-300">
-        <div class="w-full shrink-0 bg-teal-800 p-16 text-center text-2xl font-semibold text-white">第一屏</div>
-        <div class="w-full shrink-0 bg-teal-700 p-16 text-center text-2xl font-semibold text-white">第二屏</div>
+        <div class="wp-t-accent w-full shrink-0 p-16 text-center text-2xl font-semibold">第一屏</div>
+        <div class="wp-t-tint w-full shrink-0 p-16 text-center text-2xl font-semibold">第二屏</div>
       </div>
     </div>
     <slot name="slides"></slot>
@@ -172,9 +172,9 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
     version: '1.0.0',
     params: [{ key: 'title', label: '标题', type: 'text', required: false, maxLength: 12, default: '菜单' }],
     slots: [slot('items', '菜单项', ['inline'], 10)],
-    templateHtml: `<div class="w-full border-b border-teal-100 bg-white md:hidden">
-  <button data-wp-drawer class="flex w-full items-center justify-between px-6 py-4 text-sm font-semibold text-teal-900">{{param.title}}<span aria-hidden="true">≡</span></button>
-  <div data-wp-drawer-panel class="hidden border-t border-teal-100 py-2">
+    templateHtml: `<div class="wp-t-surface w-full border-b wp-t-line md:hidden">
+  <button data-wp-drawer class="wp-t-ink flex w-full items-center justify-between px-6 py-4 text-sm font-semibold">{{param.title}}<span aria-hidden="true">≡</span></button>
+  <div data-wp-drawer-panel class="hidden border-t wp-t-line py-2">
     <div data-wp-nav="drawer"></div>
     <slot name="items"></slot>
   </div>
@@ -194,11 +194,11 @@ export const BUILTIN_FRAGMENTS: BuiltinFragment[] = [
       { key: 'note', label: '备注', type: 'text', required: false, maxLength: 40, default: '保留所有权利' }
     ],
     slots: [],
-    templateHtml: `<footer class="w-full bg-teal-950">
+    templateHtml: `<footer class="wp-t-surface-strong w-full">
   <div class="mx-auto flex max-w-screen-xl flex-col gap-6 px-6 py-10">
-    <div class="flex flex-wrap items-center justify-between gap-4 text-sm text-teal-200">
-      <span class="font-semibold text-white">{{param.title}}</span>
-      <span>{{param.note}}</span>
+    <div class="flex flex-wrap items-center justify-between gap-4 text-sm">
+      <span class="font-semibold">{{param.title}}</span>
+      <span class="wp-t-dim">{{param.note}}</span>
     </div>
     <nav data-wp-nav="stack" class="flex flex-wrap gap-6"></nav>
   </div>

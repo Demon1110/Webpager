@@ -70,7 +70,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-6"><hr class="mx-auto max-w-screen-lg border-t border-slate-200"></div>`
+    templateHtml: `<div class="px-6 py-6"><hr class="mx-auto max-w-screen-lg border-t wp-t-line"></div>`
   },
 
   // ---------- 文字 ----------
@@ -84,7 +84,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('text', '标题文字', '标题文字')],
     slots: [],
     styleCss: '',
-    templateHtml: `<section class="px-6 py-8"><h2 class="mx-auto max-w-screen-lg text-3xl font-bold text-slate-900">{{param.text}}</h2></section>`
+    templateHtml: `<section class="px-6 py-8"><h2 class="mx-auto max-w-screen-lg wp-t-ink tracking-tight">{{param.text}}</h2></section>`
   },
   {
     id: 'basic-paragraph',
@@ -96,7 +96,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('text', '正文', '在这里写一段说明文字。', 600)],
     slots: [],
     styleCss: '',
-    templateHtml: `<section class="px-6 py-4"><p class="mx-auto max-w-screen-lg text-base leading-7 text-slate-600">{{param.text}}</p></section>`
+    templateHtml: `<section class="px-6 py-4"><p class="mx-auto max-w-screen-lg wp-t-ink-muted leading-7">{{param.text}}</p></section>`
   },
   {
     id: 'basic-caption',
@@ -108,7 +108,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('text', '说明文字', '补充说明一行。', 200)],
     slots: [],
     styleCss: '',
-    templateHtml: `<section class="px-6 py-3"><p class="mx-auto max-w-screen-lg text-sm text-slate-500">{{param.text}}</p></section>`
+    templateHtml: `<section class="px-6 py-3"><p class="mx-auto max-w-screen-lg text-sm wp-t-ink-muted">{{param.text}}</p></section>`
   },
 
   // ---------- 按钮 ----------
@@ -180,7 +180,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     ],
     slots: [],
     styleCss: '',
-    templateHtml: `<figure class="px-6 py-6"><img src="{{param.src}}" alt="{{param.alt}}" width="960" height="640" class="mx-auto w-full max-w-screen-md rounded-xl bg-slate-200 object-cover"><figcaption class="mx-auto mt-2 max-w-screen-md text-center text-sm text-slate-500">{{param.caption}}</figcaption></figure>`
+    templateHtml: `<figure class="px-6 py-6"><img src="{{param.src}}" alt="{{param.alt}}" width="960" height="640" class="mx-auto w-full max-w-screen-md rounded-xl bg-slate-200 object-cover"><figcaption class="mx-auto mt-2 max-w-screen-md text-center text-sm wp-t-ink-muted">{{param.caption}}</figcaption></figure>`
   },
 
   // ---------- 视频 ----------
@@ -213,7 +213,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     ],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><input type="{{param.type}}" name="{{param.name}}" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium wp-t-ink">{{param.label}}</span><input type="{{param.type}}" name="{{param.name}}" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></label></div>`
   },
   {
     id: 'basic-textarea',
@@ -225,7 +225,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '字段名', '留言'), text('placeholder', '占位提示', '想说的话…'), text('name', '字段名 name', 'message')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><textarea name="{{param.name}}" rows="4" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></textarea></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium wp-t-ink">{{param.label}}</span><textarea name="{{param.name}}" rows="4" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></textarea></label></div>`
   },
   {
     id: 'basic-select',
@@ -237,7 +237,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '字段名', '选择方案'), text('name', '字段名 name', 'plan')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><select name="{{param.name}}" class="wp-t-field pointer-events-none w-full px-3 py-2"><option>选项一</option><option>选项二</option><option>选项三</option></select></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium wp-t-ink">{{param.label}}</span><select name="{{param.name}}" class="wp-t-field pointer-events-none w-full px-3 py-2"><option>选项一</option><option>选项二</option><option>选项三</option></select></label></div>`
   },
   {
     id: 'basic-checkbox',
@@ -249,7 +249,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '选项文字', '同意服务条款'), text('name', '字段名 name', 'agree')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-3"><label class="mx-auto flex max-w-screen-sm items-center gap-2"><input type="checkbox" name="{{param.name}}" class="pointer-events-none h-4 w-4 rounded border border-slate-300 text-teal-600"><span class="text-sm text-slate-700">{{param.label}}</span></label></div>`
+    templateHtml: `<div class="px-6 py-3"><label class="mx-auto flex max-w-screen-sm items-center gap-2"><input type="checkbox" name="{{param.name}}" class="pointer-events-none h-4 w-4 rounded border wp-t-line"><span class="text-sm wp-t-ink">{{param.label}}</span></label></div>`
   },
   {
     id: 'basic-radio',
@@ -261,6 +261,6 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '组名', '套餐'), text('name', '字段名 name', 'plan')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><div class="mx-auto block max-w-screen-sm"><span class="mb-2 block text-sm font-medium text-slate-700">{{param.label}}</span><label class="mb-2 flex items-center gap-2"><input type="radio" name="{{param.name}}" class="pointer-events-none h-4 w-4 border border-slate-300 text-teal-600"><span class="text-sm text-slate-700">选项一</span></label><label class="flex items-center gap-2"><input type="radio" name="{{param.name}}" class="pointer-events-none h-4 w-4 border border-slate-300 text-teal-600"><span class="text-sm text-slate-700">选项二</span></label></div></div>`
+    templateHtml: `<div class="px-6 py-4"><div class="mx-auto block max-w-screen-sm"><span class="mb-2 block text-sm font-medium wp-t-ink">{{param.label}}</span><label class="mb-2 flex items-center gap-2"><input type="radio" name="{{param.name}}" class="pointer-events-none h-4 w-4 border wp-t-line"><span class="text-sm wp-t-ink">选项一</span></label><label class="flex items-center gap-2"><input type="radio" name="{{param.name}}" class="pointer-events-none h-4 w-4 border wp-t-line"><span class="text-sm wp-t-ink">选项二</span></label></div></div>`
   }
 ];

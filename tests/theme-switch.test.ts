@@ -20,7 +20,7 @@ describe('明暗切换（Tailwind class 策略）', () => {
     expect(css).toContain('.wp-theme-toggle-sun');
     expect(css).toContain(':where(.dark) .wp-theme-toggle .wp-theme-toggle-moon');
     // 变量块也在：深色只换底色 / 文字 / 边框
-    expect(css).toContain(':where(.dark) {');
+    expect(css).toContain('.dark {');
   });
 
   it('首屏脚本按模式决定 .dark，不依赖 CSS 媒体查询', () => {
@@ -70,5 +70,39 @@ describe('明暗切换（Tailwind class 策略）', () => {
     page.root.children = [...(page.root.children ?? []), toggle];
 
     expect(outputOf(project, 'index.html')).toContain('js/theme.js');
+  });
+
+  it('导出的 theme.js 真能翻根元素类名并记住选择', () => {
+    localStorage.clear();
+    document.documentElement.className = '';
+    document.body.innerHTML = '<button class="wp-theme-toggle"><span class="wp-theme-toggle-sun"></span><span class="wp-theme-toggle-moon"></span></button>';
+    // 脚本按产物里的方式执行：一段自执行的 IIFE，只碰根元素与按钮
+    new Function(themeRuntimeScript())();
+
+    const button = document.querySelector('.wp-theme-toggle') as HTMLElement;
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    button.click();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(localStorage.getItem('wp-theme')).toBe('dark');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    button.click();
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.classList.contains('light')).toBe(true);
+    expect(localStorage.getItem('wp-theme')).toBe('light');
+  });
+
+  it('首屏脚本按固定深色直接挂类，按固定浅色不挂', () => {
+    localStorage.clear();
+    document.documentElement.className = '';
+    new Function(themeBootScript(withScheme('dark')))();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    document.documentElement.className = '';
+    localStorage.setItem('wp-theme', 'light');
+    new Function(themeBootScript(withScheme('dark')))();
+    // 访问者选过浅色，优先于站点默认
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.classList.contains('light')).toBe(true);
+    localStorage.clear();
   });
 });

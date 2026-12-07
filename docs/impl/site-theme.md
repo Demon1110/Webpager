@@ -17,7 +17,7 @@
 `src/editor/model/theme.ts` 定义 `SiteTheme`，挂在 `Project.theme?: SiteTheme` 上（可选字段，老工程不用迁移）。
 
 ```
-scheme   light / dark / auto（跟随系统）
+scheme   light / dark / auto（跟随系统）/ switch（页内切换）
 colors   primary / secondary / accent / success / warning / error
 body     background / color / fontSize / lineHeight / fontFamily
 dark     background / color / border（深色模式的三项，语义色深浅共用）
@@ -90,24 +90,25 @@ border   color / radius
 
 ## 7. 色彩模式与配色方案
 
-### 7.1 三种色彩模式
+### 7.1 四种色彩模式
 
-`scheme` 只有三个值，语义明确写死在 `SCHEMES` 里：
+`scheme` 有四个值，语义明确写死在 `SCHEMES` 里：
 
 - `light`：站点固定浅色，导出后与用户系统设置无关。
 - `dark`：站点固定深色，`--wp-color-bg / text / border` 直接取 `dark` 三项。
 - `auto`：跟随系统，导出后由 `prefers-color-scheme` 决定。
+- `switch`：页内切换——页面上放一个按钮，访问者自己点，选过就记住（见 7.4）。
 
 CSS 产出顺序（`themeToCss`，顺序即优先级）：
 
 ```
 :root { 浅色（scheme=dark 时换成深色值） }
-@media (prefers-color-scheme: dark) { :root { 深色 } }   ← 仅 scheme=auto 时生成
-[data-wp-scheme='light'] { 浅色 }
-[data-wp-scheme='dark'] { 深色 }
+@media (prefers-color-scheme: dark) { :root:not(.light) { 深色 } }   ← 仅 scheme=auto 时生成
+:where(.light) { 浅色 }
+:where(.dark) { 深色 }
 ```
 
-显式属性块永远最后写：同一元素上 `[data-wp-scheme]` 与 `:root` 的特异性同为 0-1-0，后写取胜，所以“手动切换”能压过“系统偏好”。这也让画布可以用同一条规则强制预览：`applyCanvasScheme()` 在 `light` / `dark` 时给 `#wp-canvas` 打 `data-wp-scheme`，`auto` 时删掉属性、交给真实媒体查询。
+深色走的是 **Tailwind 的 class 策略**（`darkMode: 'class'`）：`.dark` 挂在 `<html>` 上就行，两个 `:where()` 块特异性同为 0，靠顺序取胜，所以手动切换能压过系统偏好，画布也能用同一条规则强制预览（`applyCanvasScheme()` 只改 `#wp-canvas` 的 `.light` / `.dark` 类）。
 
 `themeVariables(theme, mode)` 第二参只切换那三个变量，用于面板色卡预览与导出核对。
 
@@ -133,9 +134,22 @@ CSS 产出顺序（`themeToCss`，顺序即优先级）：
 检查器「站点主题」页签最上面两个分组：
 
 - **配色方案 16 套**：两列网格，每张卡 = 4 个色点（主色 / 强调 / 底色 / 文字）+ 名称 + `浅色·深色·跟随 + 说明`。点击 = 一次 `commitTheme`，可撤销。
-- **色彩模式**：三档分段控件（`.wp-scheme-seg`），带随模式变化的说明文案。切模式只改 `scheme`，不动配色。
+- **色彩模式**：四档分段控件（`.wp-scheme-seg`，2×2 排布），带随模式变化的说明文案。切模式只改 `scheme`，不动配色。选「页内切换」时若页面上还没有切换按钮，会自动放一个（并给一次撤销点）；已有则只显示「重新放置切换按钮」入口。
 
 下面才是原先的 色彩 / 正文 / 深色模式 / 标题 / 按钮 / 链接 / 边框 / 恢复默认。新增的「深色模式」分组就是 `dark` 三项的可视化编辑入口。
+
+### 7.4 页内切换（Tailwind class 策略）
+
+「页内切换」不是特效，就是 Tailwind 官方的 `darkMode: 'class'`：
+
+1. **开关本体**：根元素上的 `.dark` 类。主题变量块 `:where(.dark)` 与工具类 `dark:bg-slate-900` 编译出的 `:is(.dark *)` 同时认这个类，所以按钮按一下，底色、文字、边框和所有 `dark:` 工具类一起翻。
+2. **按钮是一个普通节点**：基础组件「明暗切换」（`theme-toggle`）展开成 `<button class="wp-theme-toggle">☀/☾ + 文案</button>`，可以选中、拖走、改文案、删掉。太阳/月亮不是两套图片，靠 `:where(.dark) .wp-theme-toggle-sun { display:none }` 互斥。
+3. **首屏不闪**：`renderDocument()` 在 `<head>` 里内联一段 `themeBootScript()`，在 body 渲染前就按「已存偏好 → 站点默认 → 系统偏好」的顺序决定是否加 `.dark`。
+4. **记住选择**：`js/theme.js` 绑定 `.wp-theme-toggle` 的点击，切类名 + 写 `localStorage['wp-theme']`；`auto` 模式下没有手动选择时还会跟随 `prefers-color-scheme` 变化。
+5. **只在需要时注入**：`themeNeedsRuntime(scheme, hasToggle)` —— 页面上有按钮，或主题是 `switch`，才产出 `js/theme.js`；固定深色直接写进 `<html class="dark">`，连脚本都不用跑。
+6. **画布同构**：画布不跑脚本，`applyCanvasScheme()` 直接把 `.dark` / `.light` 打在 `#wp-canvas` 上；在画布上点这个按钮只切预览（不入撤销栈、不改工程主题），方便检查两套配色。
+
+产物里就是这三件：`<html class="dark">`（可选）、`<script defer src="js/theme.js">`、`.wp-theme-toggle` 的样式与节点。没有任何框架依赖，`file://` 打开也能点。
 
 ## 8. 撤销
 
@@ -160,6 +174,8 @@ CSS 产出顺序（`themeToCss`，顺序即优先级）：
 - **已有节点不跟随**：主题只影响“没有类名覆盖的元素”。之前插入的片段已展开成带 Tailwind 类的普通节点，改主题它们不会变——这是“类名优先”的必然结果，也是不破坏既有设计稿的代价。
 - **内置片段不跟随**：hero、feature-cards 等自带品牌色与字号，改主题不生效。
 - **深色模式下自带浅底色的片段会“半截”**：`bg-teal-50` / `text-teal-900` 这类硬编码类名不会随 `scheme=dark` 反转，画布上会出现深底 + 浅色卡片并存。要彻底一致，得把片段配色改成主题变量（尚未做，见待办）。
+- **`dark:` 只在有 `.dark` 祖先时生效**：这是 class 策略的代价——`auto` 模式靠首屏脚本补类，禁用 JS 时 `dark:` 工具类不生效（主题变量仍按媒体查询正常切换）。
+- **页内切换按钮不会自己同步选中态**：画布上点它只切预览，不走 `commitTheme`，所以撤销栈里没有这一步；要改按钮文案 / 位置，直接从元素设置面板改。
 - **深色只覆盖三项**：`dark` 只有底色 / 文字 / 边框，主色与强调色深浅共用。需要“深色下按钮更亮”就要给 `dark` 加 `primary` 覆盖字段（尚未做）。
 - **方案只换色不换排版**：字体、字号比例、圆角、间距都不在 `patch` 里。
 - **标题颜色为空才继承**：一旦给 H2 设了颜色，它就不再跟正文色走。
@@ -167,8 +183,8 @@ CSS 产出顺序（`themeToCss`，顺序即优先级）：
 
 ## 11. 验证记录
 
-- `npx tsc --noEmit` 通过；`npx vitest run` **17 文件 / 194 例全绿**（`tests/theme.test.ts` 由 10 例扩到 17 例，新增深色变量、三种模式 CSS、非法模式回落、16 套方案合法性、方案不动排版、`matchPreset`、深色方案落进 base.css 七组断言）。
-- `npx vite build`：CSS 26.27KB / gzip 5.21KB，JS 210.26KB / gzip 67.66KB。
+- `npx tsc --noEmit` 通过；`npx vitest run` **18 文件 / 202 例全绿**（`tests/theme.test.ts` 17 例覆盖深色变量 / 四种模式 CSS / 非法模式回落 / 16 套方案合法性 / 方案不动排版 / `matchPreset`；新增 `tests/theme-switch.test.ts` 8 例，其中两例真的在 jsdom 里执行 `theme.js` 与首屏脚本，验证点击翻类名、写 `localStorage`、`aria-pressed` 与「已存偏好优先于站点默认」）。
+- `npx vite build`：CSS 26.27KB / gzip 5.21KB，JS 215.80KB / gzip 69.59KB。
 - 浏览器实测（`127.0.0.1:4317`）：
   - 主题页签渲染 16 张方案卡、3 个模式按钮，默认高亮「青瓷」，模式高亮「浅色」。
   - 点「石墨黑」→ 卡片高亮、模式高亮「深色」、画布 `data-wp-scheme=dark`、画布背景 `rgb(11,15,22)`（`#0b0f16`）、正文色 `rgb(230,237,243)`（`#e6edf3`）、`--wp-color-primary` 变 `#22d3ee`。
@@ -177,4 +193,6 @@ CSS 产出顺序（`themeToCss`，顺序即优先级）：
   - 手动把模式切到「浅色」后方案卡全部取消高亮（配色仍是昼夜双色的值、但 mode 不符，`matchPreset` 判为未匹配）。
   - 撤销一次：回到上一套方案，画布背景与 `data-wp-scheme` 同步回滚。
   - 重新加载页面（等满 600ms 存档节流）：仍是「午夜紫」+ 深色，画布背景 `rgb(18,14,31)`、主色 `#a78bfa`，模式段高亮「深色」——`scheme` 与 `dark` 三项随工程一起持久化。
+  - 模式切到「页内切换」：分段控件变 2×2 四档；画布 `#wp-canvas` 类名从 `… dark` 变 `… light`，「明暗切换」组件自动插进 header 的 flex 行内（`offsetTop=16`，没有另起一行）；面板出现「重新放置切换按钮 / 已放置 1 个」。
+  - 点画布里的切换按钮：`#wp-canvas` 类名 `light → dark`，太阳图标 `display:block → none`、月亮 `none → block`，正文色跟到 `rgb(232,227,247)`；再点回浅色。这次点击不产生撤销记录（只切预览）。
   - 既有能力回归：主色联动按钮、裸 `h2` 取主题字号、画布背景变化不污染编辑器自身 `body`，均与上一轮一致。

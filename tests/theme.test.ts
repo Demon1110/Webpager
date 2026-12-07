@@ -144,8 +144,8 @@ describe('站点主题', () => {
     const lightCss = themeToCss({ ...cloneTheme(DEFAULT_THEME), scheme: 'light' });
     expect(lightCss.startsWith(`:root {\n  --wp-color-primary`)).toBe(true);
     expect(lightCss).not.toContain('@media (prefers-color-scheme');
-    expect(lightCss).toContain(':where(.light) {');
-    expect(lightCss).toContain(':where(.dark) {');
+    expect(lightCss).toContain('.light {');
+    expect(lightCss).toContain('.dark {');
 
     const darkCss = themeToCss({ ...cloneTheme(DEFAULT_THEME), scheme: 'dark' });
     expect(darkCss).toContain(`--wp-color-bg: ${DEFAULT_THEME.dark.background};`);
@@ -153,12 +153,12 @@ describe('站点主题', () => {
     const autoCss = themeToCss({ ...cloneTheme(DEFAULT_THEME), scheme: 'auto' });
     expect(autoCss).toContain('@media (prefers-color-scheme: dark) {');
     // 显式类块必须排在媒体查询之后，否则系统深色会盖掉手动切换
-    expect(autoCss.indexOf('@media (prefers-color-scheme')).toBeLessThan(autoCss.indexOf(':where(.light)'));
+    expect(autoCss.indexOf('@media (prefers-color-scheme')).toBeLessThan(autoCss.indexOf('.light {'));
 
     // 页内切换：不落媒体查询（明暗由按钮的 .dark 类决定）
     const switchCss = themeToCss({ ...cloneTheme(DEFAULT_THEME), scheme: 'switch' });
     expect(switchCss).not.toContain('@media (prefers-color-scheme');
-    expect(switchCss).toContain(':where(.dark) {');
+    expect(switchCss).toContain('.dark {');
   });
 
   it('非法色彩模式回落到浅色，不会写进 CSS', () => {
@@ -180,7 +180,7 @@ describe('站点主题', () => {
       expect(applied.scheme).toBe(preset.scheme);
       // 生成的 CSS 里深色块始终在
       const css = themeToCss(applied);
-      expect(css).toContain(':where(.dark) {');
+      expect(css).toContain('.dark {');
       expect(getPreset(preset.id)?.name).toBe(preset.name);
     }
   });

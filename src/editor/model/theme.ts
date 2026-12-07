@@ -253,6 +253,17 @@ export function themeVariables(theme: SiteTheme, mode: 'light' | 'dark' = 'light
     ['--wp-font-body', safeFontFamily(safe.body.fontFamily)],
     ['--wp-body-size', safeLength(safe.body.fontSize, DEFAULT_THEME.body.fontSize)],
     ['--wp-body-leading', clean(safe.body.lineHeight, DEFAULT_THEME.body.lineHeight)],
+    // 语义表面色：片段不再写死 `bg-teal-50` / `text-slate-600`，改引这几层，
+    // 深浅两套各算一遍（由 `--wp-color-bg` / `--wp-color-text` / `--wp-color-primary` 混出来），
+    // 所以换主题、换深浅都不需要改片段模板
+    ['--wp-surface', dark ? 'color-mix(in srgb, #ffffff 8%, var(--wp-color-bg))' : 'color-mix(in srgb, #ffffff 92%, var(--wp-color-bg))'],
+    ['--wp-surface-soft', dark ? 'color-mix(in srgb, var(--wp-color-primary) 15%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-primary) 7%, var(--wp-color-bg))'],
+    ['--wp-surface-strong', dark ? 'color-mix(in srgb, var(--wp-color-primary) 24%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-primary) 58%, #0b1220)'],
+    ['--wp-ink-muted', dark ? 'color-mix(in srgb, var(--wp-color-text) 58%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-text) 62%, var(--wp-color-bg))'],
+    ['--wp-tint', dark ? 'color-mix(in srgb, var(--wp-color-primary) 20%, var(--wp-color-bg))' : 'color-mix(in srgb, var(--wp-color-primary) 13%, var(--wp-surface))'],
+    ['--wp-tint-ink', dark ? 'color-mix(in srgb, var(--wp-color-primary) 85%, var(--wp-color-text))' : 'color-mix(in srgb, var(--wp-color-primary) 72%, var(--wp-color-text))'],
+    ['--wp-on-accent', dark ? 'color-mix(in srgb, var(--wp-color-bg) 88%, #000000)' : '#ffffff'],
+    ['--wp-on-strong', dark ? 'var(--wp-color-text)' : '#ffffff'],
     ['--wp-btn-bg', safeColor(safe.button.background, DEFAULT_THEME.button.background)],
     ['--wp-btn-color', safeColor(safe.button.color, DEFAULT_THEME.button.color)],
     ['--wp-btn-radius', safeLength(safe.button.radius, DEFAULT_THEME.button.radius)],
@@ -287,8 +298,9 @@ function declarations(rows: Array<[string, string]>, indent = '  '): string {
  * 三条约束：
  * 1. 元素级规则一律 `:where()`，把特异性压到 0——主题是**默认值**，任何工具类 / 覆盖类都必须能压过它；
  * 2. 全部作用域在 `.wp-page` 之下（变量块除外），否则导出站点没事，编辑器自己的按钮会被一起染上主题色；
- * 3. 变量块顺序 `:root` → `@media`（仅 auto）→ `:where(.light)` → `:where(.dark)`，
- *    `:where()` 让深色块的 specificity 与浅色块相同，靠先后顺序取胜；
+ * 3. 变量块顺序 `:root` → `@media`（仅 auto）→ `.light` → `.dark`。
+ *    类选择器与 `:root` 同为 0-1-0，靠先后顺序取胜；**不能用 `:where()`**——
+ *    特异性归零后就永远压不过 `:root`，画布切深浅会静默失败（踩过一次）。
  *    `.dark` / `.light` 挂在根元素上就是 Tailwind 的 class 策略，`dark:` 工具类与变量永远同步。
  */
 export function themeToCss(theme: SiteTheme): string {
@@ -302,8 +314,8 @@ export function themeToCss(theme: SiteTheme): string {
     schemeBlocks.push(`@media (prefers-color-scheme: dark) {\n  :root:not(.light) {\n${declarations(themeVariables(safe, 'dark'), '    ')}\n  }\n}`);
   }
   // Tailwind 的 class 策略：`.dark` 挂在 <html> 上，变量跟着类走，`dark:` 工具类也认这个类
-  schemeBlocks.push(`:where(.light) {\n${light}\n}`);
-  schemeBlocks.push(`:where(.dark) {\n${darkDecls}\n}`);
+  schemeBlocks.push(`.light {\n${light}\n}`);
+  schemeBlocks.push(`.dark {\n${darkDecls}\n}`);
 
   const headings = HEADING_KEYS.map((key) => {
     const heading = safe.headings[key];
@@ -356,9 +368,26 @@ ${headings}
   border-color: var(--wp-color-primary);
 }
 :where(.wp-page) .wp-t-card {
+  background: var(--wp-surface);
   border: 1px solid var(--wp-border-color);
   border-radius: var(--wp-border-radius);
+  transition: border-color .15s ease;
 }
+:where(.wp-page) .wp-t-card:hover { border-color: color-mix(in srgb, var(--wp-color-primary) 45%, var(--wp-border-color)); }
+:where(.wp-page) .wp-t-surface { background: var(--wp-surface); }
+:where(.wp-page) .wp-t-surface-soft { background: var(--wp-surface-soft); }
+:where(.wp-page) .wp-t-surface-strong { background: var(--wp-surface-strong); color: var(--wp-on-strong); }
+:where(.wp-page) .wp-t-ink { color: var(--wp-color-text); }
+:where(.wp-page) .wp-t-ink-muted { color: var(--wp-ink-muted); }
+:where(.wp-page) .wp-t-line { border-color: var(--wp-border-color); }
+:where(.wp-page) .wp-t-tint { background: var(--wp-tint); color: var(--wp-tint-ink); }
+:where(.wp-page) .wp-t-accent {
+  background: var(--wp-color-primary);
+  color: var(--wp-on-accent);
+  transition: filter .15s ease;
+}
+:where(.wp-page) .wp-t-accent:hover { filter: brightness(.93); }
+:where(.wp-page) .wp-t-dim { color: color-mix(in srgb, currentColor 68%, transparent); }
 `;
 }
 
