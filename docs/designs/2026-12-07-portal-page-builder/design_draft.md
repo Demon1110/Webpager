@@ -124,7 +124,7 @@
 
 死线压到 2 周时的功能裁剪顺序（自上而下砍，砍到哪一行就交付到哪一行为止）：
 
-1. 先砍：导航三处联动之外的高级项（多页 >2 页）、动效参数化的 5 预设 × 3 触发（留 2 预设 × load/scroll）；
+1. 先砍：内置片段从 8 个减到 6 个（删 `image-text`、`text-block`，用途由粘贴路径覆盖）；导航三处联动之外的高级项（多页 >2 页）、动效参数化的 5 预设 × 3 触发（留 2 预设 × load/scroll）；
 2. 再砍：工程 JSON 导入（只保留自动存档恢复）；
 3. 再砍：多页站点（只留单页）、图片外链本地化（一律保留外链 + `no-referrer`）；
 4. 仍不够则退备选 C（块级拼装，§4.3）。
@@ -170,8 +170,9 @@ interface AssetMeta {
   fileName: string;               // 导出文件名，"hero.webp"
   mime: "image/webp" | "image/svg+xml" | "application/octet-stream";
   // 记的是**产物** mime：本地图片（png/jpeg/gif/avif）落盘统一转 webp；svg 原样保留；
-  // 外链本地化失败、保留原 URL 时记 application/octet-stream（此时不写 width/height，并给 W-IMG-NOSIZE）
-  // 消费点有三处：① 决定导出文件扩展名（.webp/.svg/.bin）；② 决定是否走 §5.5 的 SVG 剥离链路（image/svg+xml 才走）；
+  // 外链本地化失败时该资产**不落盘**（只在产物里留 URL），此时 mime 记 application/octet-stream 表示"无产物文件"，
+  // 不写 width/height（给 W-IMG-NOSIZE），导出也不生成 .bin 文件、不参与 assets/ 体积统计。
+  // 消费点有三处：① 决定落盘文件的扩展名（.webp/.svg；octet-stream 不落盘）；② 决定是否走 §5.5 的 SVG 剥离链路（image/svg+xml 才走）；
   // ③ 属性面板按 mime 决定是否展示"尺寸/裁剪"控件（.bin 时不展示）。
   width: number;                  // 仅 origin="url" 量取失败时为 0（W-IMG-NOSIZE），其余必填 >0
   height: number;
@@ -276,18 +277,19 @@ interface RenderContext {
 
 interface FragmentRegistry {
   get(id: string): FragmentManifest | null;        // 不存在返回 null
-  groupOf(id: string): string;                     // 缺失时返回 ""
-  scopeClassOf(id: string): string;                // 缺失时返回 ""
-  paramsOf(id: string): ParamSpec[];               // 缺失时返回 []
-  slotsOf(id: string): SlotSpec[];                 // 缺失时返回 []
+  groupOf(id: string): string;                     // 只对已通过存在性校验的 id 调用；id 不存在直接抛错（由 E-FRAG-MISSING 拦截，不返回空兜底）
+  scopeClassOf(id: string): string;                // 同上
+  paramsOf(id: string): ParamSpec[];               // 同上；无参数返回 []
+  slotsOf(id: string): SlotSpec[];                 // 同上；无 slot 返回 []
 }
 
 // 片段参数与插槽的声明（以 fragment.json 为准，构建期生成，运行期只读）
 interface ParamSpec {
   key: string;                                  // 模板内以 {{param.<key>}} 引用
   label: string;                                // 面板显示名 ≤8 字
-  type: "text" | "number" | "image" | "richtext";
+  type: "text" | "number" | "image" | "richText" | "boolean"; // 与 §5.7 字段表同一集合
   required: boolean;
+  default?: string | number | boolean;          // 取值类型随 type 约束；缺省时面板显示空
   maxLength?: number;                           // type="text" 时必填
   min?: number;                                 // type="number" 时必填
   max?: number;
@@ -296,8 +298,9 @@ interface ParamSpec {
 interface SlotSpec {
   name: string;                                 // 模板内以 <slot name="..."> 声明
   label: string;                                // 拖拽落点提示文案 ≤8 字
-  allowedGroups: string[];                      // 空数组 = 允许任意片段（与 §5.1 缺省口径一致）
+  allowedGroups: string[];                      // 空数组 = 允许任意片段（与 §5.1 缺省口径一致）；"inline" 是保留组名，指非片段节点
   maxItems: number;                             // ≥1
+  required?: boolean;                           // 缺省 false；为 true 且无子节点时触发 W-SLOT-EMPTY
 }
 
 // NodePath：从页面根到目标节点的 id 链（含叶子），数组顺序即层级；片段实例的 slot 子节点
@@ -374,7 +377,7 @@ function parseUtilityClass(token: string): UtilityToken | null;
 - **背景遮罩不做**：`background.type="image"` 只写 `background-image`，不加 `::before`、不加透明度变量；需要压暗图片的区块用带遮罩层的粘贴片段或自建片段（v1 无该控件）。
 - **`inlineStyle` 与意图同路**：`inlineStyle` 的声明与意图落地结果合并进同一个覆盖类，不写元素 `style` 属性。合并顺序：意图字段先生成声明，`inlineStyle` 后写（同名属性以 `inlineStyle` 为准，因为它是粘贴原样样式）。因此覆盖类、`classList`、`inlineStyle` 三者的优先级恒为"覆盖类 > utilities > 片段样式"，由层序与选择器权重共同保证（§6.2）。
 
-类族正则表（`src/editor/tailwind/classGroups.ts` 的单一来源）：`p|px|py|pt|pr|pb|pl`、`m|mx|my|mt|mr|mb|ml`、`gap|gap-x|gap-y`、`rounded|rounded-{t,r,b,l,tl,tr,br,bl}`、`text-left|text-center|text-right`。**颜色不进类族**：`bg-*`、`text-<color>` 一律不改写，面板改色统一落覆盖类（见 §5.4 首行），避免同一意图两条产物路径。`shadow-*` 同样不做意图改写，仅作为粘贴素材的只读 token 由类名 token 编辑器处理。
+类族正则表（`src/editor/tailwind/classGroups.ts` 的单一来源，该文件随工程脚手架新建，非现有代码）：`p|px|py|pt|pr|pb|pl`、`m|mx|my|mt|mr|mb|ml`、`gap|gap-x|gap-y`、`rounded|rounded-{t,r,b,l,tl,tr,br,bl}`、`text-left|text-center|text-right`。**颜色不进类族**：`bg-*`、`text-<color>` 一律不改写，面板改色统一落覆盖类（见 §5.4 首行），避免同一意图两条产物路径。`shadow-*` 同样不做意图改写，仅作为粘贴素材的只读 token 由类名 token 编辑器处理。
 
 ### 5.5 净化规则
 
@@ -404,7 +407,7 @@ function parseUtilityClass(token: string): UtilityToken | null;
 | 条件 | 处理 |
 | --- | --- |
 | 目标节点 `children === null`（惰性） | 首次作为落点前调用 `parseChildren()`；解析失败则禁止拖入并提示（E-PARSE），不退化为首尾插入 |
-| 片段实例 | 只接受 manifest 声明过的 slot 名；被拖入节点的组：片段节点取注册表 `manifest.group`（按 `fragment.id` 查，缺失时按 `""`），非片段节点（粘贴元素、文本、页面根）一律取 `"inline"`。`allowedGroups` 为空数组或缺省 = 不限；非空时必须包含该组名才允许落入 |
+| 片段实例 | 只接受 manifest 声明过的 slot 名；被拖入节点的组：片段节点取注册表 `manifest.group`（按 `fragment.id` 查，缺失时按 `""`），非片段节点（粘贴元素、文本、页面根）一律取 `"inline"`。`allowedGroups` 为空数组或缺省 = 不限；非空时必须包含该组名才允许落入。非片段节点的组名恒为 `"inline"`，因此 slot 若不把 `"inline"` 列进 `allowedGroups`，就等于声明"只收片段、不收粘贴节点与文本"——这是刻意允许的配置，不是漏洞。 |
 | 普通元素 | 接受任意节点。`TextNode` 只能落在 `p`/`h1–h6`/`span`/`a`/`li`/`td`/`th`/`figcaption`/`blockquote` 的子列表中，落点下标按同级文本与元素的混合序列计算；把元素拖到两个相邻文本节点之间时，不合并、不改写任何文本，只按当前下标插入 |
 
 插入下标：取落点直接子节点（`children` 或 `slots[slotName]`）的 bounding rect，按容器主轴取最近间隙；主轴判定只读 `getComputedStyle` 的 `display` / `flex-direction` / `grid-template-columns`。拖拽开始时缓存全部落点 rect，滚动或窗口尺寸变化时在下一帧失效重建。
@@ -476,13 +479,13 @@ E-NAV-LINK 只校验带 `href` 的 `a` 元素与 `NavItem`，触发条件是归�
 interface ExportOptions {
   // v1 只有一种产物形态：独立静态站点（自带 preflight）。嵌入既有门户页面的 embed 模式不做，
   // 理由见 §2.1 与 §9 的取舍说明；需要嵌入时属 v2，届时以"是否注入 preflight"为唯一开关重开。
-  includeReport: boolean;         // 默认 true；false 时不写 report.json
+  includeReport: false;           // 仅测试与内部分发用；v1 不是对外开关，正常导出恒产出 report.json
 }
 function exportProject(p: Project, opts: ExportOptions): Promise<Blob>;  // 直接触发下载
 function buildPreview(p: Project): Promise<PreviewHandle>;               // 见 §6.2，几何采集用
 
 interface PreviewHandle {
-  url: string;                              // "/__wp-preview/index.html" 这类预览入口
+  url: string;                              // 预览入口，形如 "/__wp-preview/<page>.html"（首页 page 即 index）
   files: { path: string; blob: Blob }[];    // 解压后的内存文件表（path 与 zip 内路径一致）
   dispose(): Promise<void>;                 // 注销 Service Worker 路由、释放所有 blob、移除 iframe
 }
@@ -522,6 +525,7 @@ interface Report {
   strippedTags: number;      // 表外标签整体剥离的次数（§5.5 标签白名单）
   strippedAttrs: number;     // 属性白名单外的属性被丢弃的次数（含 on* 与非法 target）
   strippedStyles: number;    // 内联样式整条丢弃的条数（含值命中 url(javascript:)/expression）
+  convertedButtons: number;  // button 转 span/a 的个数（§5.5 "button" 行），与 W-SCRIPT 同源计数
   strippedComments: number;     // 往返解析时丢弃的注释数（SVG 子树保真口径见 §5.5）
   skippedLazy: number;          // 惰性节点数：不参与指纹（画布与导出两侧都没有可比矩形）
   previewSkipped: boolean;      // Service Worker 不可用导致预览与指纹整体跳过（§6.2）
@@ -539,7 +543,7 @@ interface ValidationRecord {
 
 interface FingerprintEntry {
   nodeId: NodeId;
-  viewport: 375 | 768 | 1280;
+  viewport: 375 | 768 | 1024 | 1280;          // 四档对齐 sm/md/lg/xl 断点，保证"相邻档"在 lg 上成立
   canvasRect: { x: number; y: number; w: number; h: number };
   exportRect: { x: number; y: number; w: number; h: number };
   deltaPx: number;              // max(|Δx|,|Δy|,|Δw|,|Δh|)
@@ -551,9 +555,9 @@ interface FingerprintEntry {
 
 ### 5.10 片段与样式
 
-片段目录：`fragments/<id>/` 内含 `fragment.json`、`template.html`、`style.css`（可选）、`script.js`（可选，仅交互片段）、`thumb.webp`。
+片段目录：`fragments/<id>/` 内含 `fragment.json`、`template.html`、`style.css`（可选）、`script.js`（可选，仅交互片段）、`thumb.webp`。构建期把 `script.js` 复制为产物的 `js/<fragmentId>.js`（文件名即目录 id），非交互片段不产出 js 文件。
 
-v1 内置片段共 8 个（基准清单，就是要在 v1 交付的 8 个）；A2 提到的"砍到 6 个"是死线压缩时的唯一允许削减档，削减顺序与判定见 §4.5，两处数字是"基准 8 / 最低 6"，不是两个候选清单：
+v1 内置片段规划基线 8 个；死线压缩时唯一允许的最低档是 6 个（削减顺序见 §4.5 第 1 条：先删 image-text 与 text-block，其用途由粘贴路径覆盖），砍减后不回补。以下为 8 个的基准清单：
 
 | id | 职责 | 交互 | 被谁消费 |
 | --- | --- | --- | --- |
@@ -626,7 +630,7 @@ function applyCommand(p: Project, c: Command, dir: "do" | "undo"): Project;
 | E-NAV-LINK | 带 `href` 的 `a` 或 `NavItem` 归一化后未命中任何页 path 或目标页 anchor | Blocker | 节点 id / 导航项 id |
 | E-FRAG-MISSING | `fragment.id` 在注册表中不存在 | Blocker | 节点 id + 片段 id |
 | E-FRAG-PARAM | 片段参数越界：`required` 缺值、`image` 的 assetId 不存在 | Blocker | 节点 id + 参数 key |
-| W-FRAG-PARAM | `text` 超 `maxLength` 或 `number` 越 `min/max`（导入与工程加载时按边界裁剪并记此码；面板输入层直接约束，不产生校验码） | Warning | 节点 id + 参数 key + 原值 |
+| W-FRAG-PARAM | `text` 超 `maxLength`（导入时按边界裁剪并记此码；`number` 越 `min/max` 属于结构校验失败，直接拒绝导入） | Warning | 节点 id + 参数 key + 原值 |
 | E-PARSE | 存在 `parseError` 状态的节点 | Blocker | 节点 id |
 | E-RENDER | `renderNode` 抛错 | Blocker | 节点路径 + 堆栈 |
 | E-SNAPSHOT | 运行时已判定可用，但快照时 `cssRules` 为空或读取失败 | Blocker | 运行时状态 |
@@ -637,14 +641,15 @@ function applyCommand(p: Project, c: Command, dir: "do" | "undo"): Project;
 | E-IMG-TOOBIG | 单个文件 >20MB | Blocker | 资产 id |
 | F-MULTIROOT | 片段 `template.html` 非单一根元素 | Blocker（片段加载期） | 片段 id |
 | F-FRAG-CSS | 片段 CSS 含 `@apply`/`@tailwind`/`!important` | Blocker（片段加载期） | 片段 id |
-| W-TW-UNDEFINED | classList 中的颜色类使用了默认调色板以外的色名（如 `bg-brand-500`）。判定：`parseUtilityClass` 解析出的颜色 token 在 `src/editor/tailwind/palette.ts` 的色名表中查不到即触发；表内容 = Tailwind v3.4 默认调色板 22 族（slate…rose）各 11 档 + `transparent`/`current`/`black`/`white` | Warning | 节点 id + 类名 |
+| W-TW-UNDEFINED | classList 中的颜色类使用了默认调色板以外的色名（如 `bg-brand-500`）。判定：`parseUtilityClass` 解析出的颜色 token 在 `src/editor/tailwind/palette.ts`（随工程新建）的色名表中查不到即触发；表内容 = Tailwind v3.4 默认调色板 22 族（slate…rose）各 11 档 + `transparent`/`current`/`black`/`white` | Warning | 节点 id + 类名 |
 | W-IMG-NOSIZE | 图片 `width`/`height` 为 0，导出不写尺寸属性 | Warning | 资产 id |
 | W-EXT-SRC | 外链图片未能本地化 | Warning | 资产 id + URL |
 | W-CSS-BYTES | 导出 CSS 体积落在 60–80KB | Warning | 字节数 |
 | E-CSS-BYTES | 导出 CSS 体积 >80KB | Blocker | 字节数 + 体积前 5 的规则来源 |
 | W-SCRIPT | 粘贴时剥离过脚本或去掉了按钮交互 | Info | 次数 |
 | W-INLINE-DROP | 粘贴 `inlineStyle` 中的颜色声明未通过 `CSS.supports("color")` | Warning | 节点 id + 被丢弃的声明 |
-| W-NAV-LABEL | 导航项 label 去空白后为空 | Warning | 导航项 id |
+| W-BTN-HREF-DROP | `data-href` 转 `a` 时未通过 scheme 白名单，该 `button` 按无链接处理 | Warning | 节点 id + 原值 |
+| W-NAV-LABEL | 导航项 label 去空白后为空（面板层同时拒绝该次添加、不产生命令；本码只报已存在工程中的空值，不阻断导出） | Warning | 导航项 id |
 | W-ALT-CONFLICT | 粘贴元素自带 `alt` 与已有资产的 `alt` 不一致 | Warning | 资产 id + 节点 id |
 | W-SLOT-EMPTY | 片段实例的必填 slot 无子节点（画布正常显示空占位） | Warning | 节点 id + slot 名 |
 
@@ -661,9 +666,9 @@ CSS 体积口径（基准规模：10 个区块、约 200 节点、3 张图片，
 5. 用 `lightningcss-wasm` 压缩 CSS，JS 用 esbuild 的浏览器构建压缩；
 6. 打包 zip（文件名 `<project>-<yyyyMMdd-HHmm>.zip`，文件时间戳固定为导出时刻）；
 7. 几何指纹：**先产出可服务的预览副本，再两侧采集并配对**。导出流程分两步——`buildPreview()` 把内存中的导出文件表挂到 Service Worker 的 `/__wp-preview/` 作用域（HTML、assets、css、js 逐路径返回对应 blob），在同一页面的隐藏 iframe 里加载 `/__wp-preview/<page>.html`；`exportProject()` 只负责把这些文件表打成 zip 下载，预览不落盘、不依赖 `npx serve`。
-   - 采集：画布侧与预览 iframe 侧，各把视口宽度固定为 375 / 768 / 1280（iframe 宽即视口宽，不含外层滚动条），对每个已解析节点取 `getBoundingClientRect()`，按 `nodeId + viewport` 配对写 `FingerprintEntry.status`；
+   - 采集：画布侧与预览 iframe 侧，各把视口宽度固定为 375 / 768 / 1024 / 1280（iframe 宽即视口宽，不含外层滚动条），对每个已解析节点取 `getBoundingClientRect()`，按 `nodeId + viewport` 配对写 `FingerprintEntry.status`；
    - Service Worker 不可用（例如以 `file://` 打开工具）时，预览与指纹都跳过，界面提示"以本地 http 服务打开后可做几何校验"，导出照常进行，报告记 `previewSkipped: true`；
-   - 断点临界：三档之外不采任何视口（不记录 767/769 之类的临界值），跨档错位的定位靠该节点在相邻两档的 `deltaPx` 对比；
+   - 断点临界：只采上述四档，不记录 767/769 这类临界值；跨档错位的定位靠该节点在相邻两档的 `deltaPx` 对比（四档与 sm/md/lg/xl 一一对应，"相邻"在 lg 上成立）；
    - 判定：`deltaPx ≤1` → `pass`；`1< deltaPx ≤4` → `warn`（报告列出偏差最大的前 10 个节点，导出继续）；`deltaPx >4` → `block` 并给 E-GEOMETRY。
 
 preflight 基准：画布与导出都注入同一份 preflight（构建期从 Tailwind v3.4 产出并固化），因此两侧的布局基准一致，指纹比较才成立。v1 只有这一种产物形态，不存在"哪种模式不含 preflight"的分支。
@@ -702,9 +707,7 @@ preflight 基准：画布与导出都注入同一份 preflight（构建期从 Ta
 | 外链 URL | 编辑期直接用原 URL，同时 `new Image()` 量取尺寸写回 `AssetMeta`；量取失败记 0 并给 W-IMG-NOSIZE |
 | 导出 | 逐个 `fetch` 转 blob 落盘，超时 8s，不重试（CORS 类失败重试无恢复价值）；失败保留外链并写 `referrerpolicy="no-referrer"`，给 W-EXT-SRC。外链占比不设阻断线（门户历史素材大量为外链，阻断等于不可用） |
 | 裁切 | v1 不裁切：按等比缩放输出，窄栏位由 `object-fit: cover` + 容器高度决定显示区域；裁切作为 v2 能力 |
-
-内联 SVG 的 `data:image/svg+xml` 同样在 scheme 白名单内（与 SVG 资产支持一致）：导入期解码落盘为本地 svg 资产，走 §6.4"本地导入 SVG"一行；解码后仍过 §5.5 的 SVG 剥离规则。
-| `data:image/*` | 导入期解码落盘为本地资产，从 attrs 移除 src |
+| `data:image/*`（粘贴内联图） | 导入期解码落盘为本地资产，从 attrs 移除 src；其中 `data:image/svg+xml` 与本地导入 SVG 同一条链路（不转 webp、不缩放、过 §5.5 SVG 剥离） |
 
 alt 单一真源：`AssetMeta.alt` 是唯一来源，`ElementNode.attrs` 不留 `alt`。导入/粘贴时若元素自带 `alt`，把它并入对应资产的 `alt`（资产已存在且 alt 不同则保留资产原值并记 W-ALT-CONFLICT），渲染时由 `AssetMeta.alt` 统一写出 `alt` 属性——同一资产被多个节点引用时 alt 天然共享。
 
@@ -718,7 +721,7 @@ alt 流程：粘贴/导入时按"文件名去扩展名 → 空"生成 `alt` 草�
 
 ### 6.6 存储与一致性
 
-- IndexedDB 写入失败（配额、隐私模式）：切内存模式，顶部常驻红条"未保存"，提供"立即导出工程 JSON"，每 30s 重试一次写入。
+- IndexedDB 写入失败（配额、隐私模式）：切内存模式，顶部常驻红条"未保存"，提供"立即导出工程 JSON"；不做周期重试，用户导出 JSON、刷新或关闭隐私模式后重新进入编辑器即重新初始化存档。
 - 一致性检测：只比较"已解析子树"的节点数与 `data-wp-node` 数量（惰性节点以 1 个占位元素计 1）；不一致触发整页重渲染并记 `RENDER-DRIFT`。
 - 存档恢复：单份存档，恢复后清空撤销栈并提示时间点；不做多版本历史（v2 迭代再看）。
 
@@ -780,7 +783,7 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 | 粘贴路径降级 | Safari 风格 `text/html`（含多根注释、`<html>` 包裹） | 断言多根拆成同级节点、注释丢弃、纯空白文本丢弃、`parseStatus` 正确 |
 | 性能 | 1000 节点页面拖拽 10s + 连续 20 次改间距 | 基准脚本；断言逐帧 ≤16ms、单帧脚本 P95 ≤8ms、样式生效 P95 ≤100ms |
 | 运行时失效 | 打桩让探针 `paddingTop` 恒为 0 | 断言进入受限模式、意图编辑仍产生覆盖类、导出报告 `runtimeMode:"restricted"` |
-| 存储失败 | 打桩 IDB 抛 `QuotaExceededError` | 断言红条出现、可导出 JSON、30s 后重试被调用 |
+| 存储失败 | 打桩 IDB 抛 `QuotaExceededError` | 断言红条出现、可导出 JSON、内存模式下次写入不再抛错且不重试 |
 | preflight 一致性 | 导出一页 | 断言产物含 preflight（`h1` 被 reset）、画布内同样生效（画布探针 `h1` 的 margin 与产物一致）；不引入第二套 base |
 | 动效降级 | 禁用 JS 打开导出页 | 断言全部内容可见、无 `opacity:0` 残留、无布局跳动 |
 | 无障碍与链接 | 导出包 | 内部链接检查 0 断链；`/`、`/index.html`、`index.html`、`about.html`、`#pricing` 五种写法各一正例；图片 alt 与重复 id 由 E-ALT / E-DUPID 覆盖（不引入 axe-core 这类外部审计依赖） |
@@ -805,16 +808,16 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 | 节点树 JSON 为唯一真源，DOM 是投影 | 面板直接写 DOM 会让导出、撤销、校验失去依据 | 每次编辑重渲染子树，需处理焦点保持 | 七镜头"长期技术债" |
 | 支持粘贴任意 Tailwind HTML | 团队主素材来自 tailblocks 一类站点 | 净化与往返保真成本上升 | 用户说明；A7 |
 | 未编辑子树保留 `rawHtml` 惰性解析 | 往返解析会改坏 SVG/注释/空白；大粘贴只解析被碰到的分支 | 树与 DOM 短暂不一致，需清晰的 `parseChildren` 边界 | §5.11；性能口径 |
-| 单文档架构（画布 + Tailwind 运行时 + Shadow DOM 隔离 UI），不用隐藏 iframe | iframe 禁脚本则运行时不可执行，放脚本则形成两套渲染环境 | 需自证 UI 样式不混入导出（§10 断言） | voided-round-01 F5-01/F7-04/F9-08 |
+| 单文档架构（画布 + Tailwind 运行时 + Shadow DOM 隔离 UI），不用隐藏 iframe | iframe 禁脚本则运行时不可执行，放脚本则形成两套渲染环境 | 需自证 UI 样式不混入导出（§10 断言） | iframe 方案的两条死路见 §4.3 备选 B；隔离口径见 §5.9 |
 | 导出快照画布运行时的 CSS，而非离线编译 | 浏览器内无可用离线编译器；快照能保证画布与产物类覆盖一致 | 导出依赖画布运行时状态（E-SNAPSHOT 兜底） | A8 |
-| 意图统一落覆盖类，Tailwind 节点另行改写 utility | 三条样式来源必须有确定优先级 | 两类节点产物不同，跨路径不做字节等价 | voided-round-01 F5-04/F5-06 |
-| 校验对象是最终 HTML 而非节点树 | 惰性子树不在树里，只有产物才是全集 | 校验前必须先渲染（多一次渲染开销） | voided-round-01 F5-02 |
-| 引入 `TextNode` | `<p>标题 <span>高亮</span></p>` 无法用叶子 `text` 表达 | 遍历与插入逻辑多一种节点类型 | voided-round-01 F5-03 |
-| 命令用节点级 patch，revert 由统一应用器生成 | `apply`/`revert` 双写必然漂移 | patch 路径需稳定寻址 | voided-round-01 F5-25 |
+| 意图统一落覆盖类，Tailwind 节点另行改写 utility | 三条样式来源必须有确定优先级 | 两类节点产物不同，跨路径不做字节等价 | 分工表见 §5.4；同源断言见 §6.2 |
+| 校验对象是最终 HTML 而非节点树 | 惰性子树不在树里，只有产物才是全集 | 校验前必须先渲染（多一次渲染开销） | 惰性 `rawHtml` 见 §5.11；校验流程见 §6.1 |
+| 引入 `TextNode` | `<p>标题 <span>高亮</span></p>` 无法用叶子 `text` 表达 | 遍历与插入逻辑多一种节点类型 | 落点规则见 §5.6；节点类型见 §5.2 |
+| 命令用节点级 patch，revert 由统一应用器生成 | `apply`/`revert` 双写必然漂移 | patch 路径需稳定寻址 | 快照与套用约定见 §5.12 |
 | 动效只做 5 个预设 + 参数 | 时间轴约多 1/4 工作量 | 复杂动效后续扩展 | A2 |
 | 拖拽用 Pointer Events 自研 | HTML5 DnD 无法控制拖拽图像与逐帧命中测试 | 自动滚动、阈值、取消逻辑自己写 | 工程判断 |
-| 砍掉 `cssStrategy:"source"`、主题扩展、历史快照、批量本地化 | v1 无消费方，且各连带多处配套逻辑 | 受限模式下的出口变少（只剩阻断 + 提示） | voided-round-01 F8-01–F8-10 |
-| 片段只校验存在性，不做版本比对 | v1 片段与工具同仓同版本，没有跨工程分发的错配场景 | 将来片段外发时需补版本校验 | round-03 F5-02 |
+| 砍掉 `cssStrategy:"source"`、主题扩展、历史快照、批量本地化 | v1 无消费方，且各连带多处配套逻辑 | 受限模式下的出口变少（只剩阻断 + 提示） | 主题色只给 W-TW-UNDEFINED（§6.1）；受限模式出口见 §6.3 |
+| 片段只校验存在性，不做版本比对 | v1 片段与工具同仓同版本，没有跨工程分发的错配场景 | 将来片段外发时需补版本校验 | 加载规则见 §9.2；`FragmentRef` 只存 id（§5.2） |
 
 ## 13. 附录：假设与成功判据（自包含）
 

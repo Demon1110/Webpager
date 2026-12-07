@@ -281,6 +281,39 @@
 | F9-08 | PROPOSE FIX | `target` 取值与 `_blank` 补 `rel` 规则未定 | §5.5 属性行补：只允许 `_self`/`_blank`，`_blank` 强制 `rel="noopener noreferrer"` | settled |
 | F9-09 | PROPOSE FIX | "独立 SPA"与"无路由静态站点"术语混用 | §2.1 改为"一个 HTML 的静态站点"，注明编辑器是 SPA、产物不是 | settled |
 
+## round-05 台账（v5 修复后，40 条：10 Major / 25 Minor / 5 Nit）
+
+| Finding | 裁决 | 问题 | 处置（落入 v5 增补） | 状态 |
+| --- | --- | --- | --- | --- |
+| F5-01 F6-02 F7-03 F9-05 | PROPOSE FIX | §5.7 `version` 行被上一轮补丁拆断，残留孤立续行 | 合并为单行、必填改"否"，版本口径一句写清 | settled |
+| F5-02 F6-01 F7-02 F9-01 | PROPOSE FIX | §5.12 `PatchSnapshot` 后多一个孤立 `}` | 删除多余右花括号，代码块仅两条顶层声明 | settled |
+| F5-03 | PROPOSE FIX | `ParamSpec.type` 与 §5.7 枚举不一致（`richtext` vs `richText`，缺 `boolean`） | §5.3 改为 `"text"｜"number"｜"image"｜"richText"｜"boolean"`，与 §5.7、`PropValue` 对齐 | settled |
+| F5-04 F7-01 | PROPOSE FIX | §4.2"产物同构性"行仍写"配色改写 utility" | 改为"间距/圆角/对齐改写 utility；背景色与文本色落覆盖类" | settled |
+| F5-05 F9-07 | PROPOSE FIX | scheme 白名单缺 `svg+xml`、`avif` | 白名单补 `avif` 与 `svg+xml`；§6.4 内联 SVG 行并入表体 | settled |
+| F5-06 | PROPOSE FIX | `W-INLINE-DROP` 被复用于按钮链接丢弃 | 新增 `W-BTN-HREF-DROP`（Warning），§5.5 button 行改引该码 | settled |
+| F5-07 F6-05 F7-04 F9-06 | PROPOSE FIX | §6.4 被散文中断，`data:image/*` 成孤立表行 | 散文删除并为表内两行（SVG 与 data URI），表体闭合 | settled |
+| F5-08 | PROPOSE FIX | 几何指纹三档跳过 lg 断点 | 视口补 1024，四档与 sm/md/lg/xl 一一对应；§6.2 采集与断点说明同步 | settled |
+| F5-09 | PROPOSE FIX | `PreviewHandle.url` 示例写成 `index.html` | 改为 `/__wp-preview/<page>.html` | settled |
+| F5-10 F7-05 | PROPOSE FIX | §12 依据列引用白名单外的历史 finding 编号，文档不自包含 | 四条依据改写为本文内章节引用（§4.3/§5.4/§5.6/§5.11/§5.12/§6.1/§6.2/§6.3/§9.2） | settled |
+| F6-03 | PROPOSE FIX | 正文粘贴与富文本参数的标签集合边界不清 | §5.5 补"两套白名单分工"段：行内语义标签走正文通道，`u/s/mark/code` 参数里剥离 | settled |
+| F6-04 | PROPOSE FIX | 片段目录 `script.js` 与产物 `js/<fragmentId>.js` 无映射说明 | §5.10 补：构建期复制并改名，非交互片段不产出 js | settled |
+| F6-06 | PROPOSE FIX | "基准 8 / 最低 6"在本文件内无出处 | §5.10 改写为"基线 8、死线最低 6"；§4.5 第 1 条补"删 image-text 与 text-block" | settled |
+| F7-06 | PROPOSE FIX | "阻断该次添加"与 Warning 不阻断出口混淆 | §6.1 `W-NAV-LABEL` 注明面板层拒绝入栈、该码只报已存在工程、不阻断导出 | settled |
+| F7-07 | PROPOSE FIX | `mime` 扩展名用途未排除外链回退 | §5.1 注释补：外链失败不落盘、不生成 `.bin`、不计入 assets 体积 | settled |
+| F7-08 | PROPOSE FIX | `allowedGroups` 与保留组名 `"inline"` 的关系未写 | §5.6 补：不含 `"inline"` 即声明"只收片段"，是刻意配置 | settled |
+| F8-01 | DECLINE | 建议删 `origin:"inline"` 归入 local | 保留：它是 data URI 导入分支的唯一标记，产物行为无差异已写明；复查时机：若出现"需追溯图片来源"的需求再删 | settled |
+| F8-02 | PROPOSE FIX | number 参数越界保留裁剪+Warning 链路，属对外部脏数据的防御 | 收窄：`W-FRAG-PARAM` 只留 text 超长裁剪；number 越界按结构校验失败拒绝导入 | settled |
+| F8-03 | PROPOSE FIX | manifest `version` 必填但无人读 | 改为"否"（选填），变更追溯交给 git | settled |
+| F8-04 | PROPOSE FIX | `includeReport` 开关无 v1 消费方 | 标注为"仅测试与内部分发用"，正常导出恒产出 `report.json` | settled |
+| F8-05 | PROPOSE FIX | IDB 失败后 30s 周期重试，属自愈防御 | 删除周期重试：进内存模式常驻提示，导出或重开即重初始化；§10 用例同步改 | settled |
+| F8-06 | PROPOSE FIX | 注册表缺失返回空串/空数组，与 `E-FRAG-MISSING` 重复兜底 | 改为缺失即抛错，由 E-FRAG-MISSING 拦截；空数组仅表示"无参数/无 slot" | settled |
+| F8-07 | PROPOSE FIX | `application/octet-stream` 与 `.bin` 落盘分支无实际产物 | 保留 mime 取值但明确"不落盘、不生成 .bin、不计体积"，只表示"无产物文件" | settled |
+| F9-02 | PROPOSE FIX | `SlotSpec` 缺 `required`，与字段表、`W-SLOT-EMPTY` 冲突 | `SlotSpec` 补 `required?: boolean`（缺省 false） | settled |
+| F9-03 | PROPOSE FIX | `ParamSpec` 无 `default`，示例却在用 | 补 `default?: string \| number \| boolean`，取值类型随 `type` 约束 | settled |
+| F9-04 | PROPOSE FIX | `convertedButtons` 无报告落点 | `Report` 增 `convertedButtons: number`，与 `W-SCRIPT` 同源计数 | settled |
+| F9-08 | PROPOSE FIX | `classGroups.ts`/`palette.ts` 被写成"现有源码" | 两处都注明"随工程脚手架新建，非现有代码" | settled |
+| F9-09 | PROPOSE FIX | 简报控件枚举缺"动效"，与草案 §1.2 不一致 | 简报补"动效参数" | settled |
+
 ## 收敛记录
 
 | 轮次 | Blocker | Major | Minor | Nit | 本轮 clean | 备注 |
@@ -289,7 +322,8 @@
 | round-01（v2） | 0 | 22 | 42 | 10 | 否 | 74 条全部裁决并落入 v3 |
 | round-02（v3） | 0 | 11 | 31 | 10 | 否 | 52 条全部裁决并落入 v4 |
 | round-03（v4） | 0 | 12 | 29 | 8 | 否 | 49 条全部裁决并落入 v5；Major 从"同码两级"转向"契约缺类型/缺字段"，已按 embed 砍除与字段补齐处理 |
-| round-04（v5） | 0 | 16 | 30 | 8 | 否 | 54 条全部裁决并落入 v5；Major 全为上一轮补丁的残留矛盾（命名/版本/口径/缺类型），已逐条消解；**五轮额度用尽** |
+| round-04（v5） | 0 | 16 | 30 | 8 | 否 | 54 条全部裁决并落入 v5；Major 全为上一轮补丁的残留矛盾（命名/版本/口径/缺类型），已逐条消解；五轮额度用尽 |
+| round-05（v5 增补） | 0 | 10 | 25 | 5 | 否 | 用户批准追加的第 6 轮；40 条全部裁决并落盘。**10 条 Major 全是我上一轮补丁的机械缺陷**（表格拆断、多余花括号、枚举拼写、孤立表行、引用白名单外编号），无一条是新的设计分歧 |
 
 ## 未决问题（等用户拍板）
 
