@@ -93,7 +93,8 @@ export function createFragmentFromHtml(input: {
     name,
     group: input.group?.trim() || 'custom',
     templateHtml,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    lostInteraction: lostInteractionOf(sanitize)
   };
 
   return {

@@ -5,7 +5,7 @@
  */
 import type { ElementNode, StyleIntent } from '../model/types';
 import { SPACING_PX, type SpacingTokenName } from '../tailwind/classGroups';
-import { replaceGroupToken, parseUtilityClass } from '../tailwind/parseUtilityClass';
+import { parseUtilityClass, replaceGroupToken } from '../tailwind/parseUtilityClass';
 
 /** token → Tailwind 间距刻度 */
 export const TOKEN_TO_TW: Record<SpacingTokenName, string> = {
@@ -36,8 +36,11 @@ function isTailwindNode(node: ElementNode): boolean {
   return node.fragment === null && node.classList.length > 0;
 }
 
-export function applyIntent(node: ElementNode, intent: StyleIntent): IntentResult {
-  const tailwind = isTailwindNode(node);
+/**
+ * @param restricted 受限模式（§6.3）：Tailwind 运行时不可用时，一律落覆盖类，不改 utility 类
+ */
+export function applyIntent(node: ElementNode, intent: StyleIntent, restricted = false): IntentResult {
+  const tailwind = isTailwindNode(node) && !restricted;
   let classList = [...node.classList];
   const decls: string[] = [];
 

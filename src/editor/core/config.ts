@@ -58,6 +58,11 @@ export interface EditorConfig<E = unknown> {
   features?: EditorFeatures;
   storage?: EditorStorageOptions;
   change?: EditorChangeOptions;
+  /**
+   * Tailwind 运行时探针（§6.3）：`off` 恒为 normal（测试 / 已知环境正常时用），
+   * `auto` 启动后实测 `p-4` 是否生效，失败即进受限模式。默认 `off`，宿主显式开。
+   */
+  runtimeProbe?: 'auto' | 'off';
   /** 全局错误出口：插件、命令、生命周期钩子的异常都汇到这里 */
   onError?: (error: Error, context: string) => void;
 }
@@ -71,6 +76,7 @@ export interface ResolvedEditorConfig<E = unknown> {
   features: Required<EditorFeatures>;
   storage: EditorStorageOptions & { autoRestore: boolean };
   change: Required<EditorChangeOptions>;
+  runtimeProbe: 'auto' | 'off';
   onError: (error: Error, context: string) => void;
 }
 
@@ -102,6 +108,7 @@ export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): 
     features: { ...DEFAULT_FEATURES, ...(config.features ?? {}) },
     storage: { ...DEFAULT_STORAGE, ...(config.storage ?? {}) },
     change: { ...DEFAULT_CHANGE, ...(config.change ?? {}) },
+    runtimeProbe: config.runtimeProbe ?? 'off',
     onError:
       config.onError ??
       ((error, context) => {

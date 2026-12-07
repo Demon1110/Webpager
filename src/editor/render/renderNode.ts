@@ -33,6 +33,10 @@ export interface RenderContext {
   keepNavPlaceholder?: boolean;
   /** 站点主题：决定 `<html class="dark">` 与首屏防闪脚本；不传就是纯浅色文档 */
   theme?: SiteTheme;
+  /**
+   * 受限模式（§6.3）：Tailwind 运行时不可用 → 意图全落覆盖类，导出不产出 / 不链接 utilities.css
+   */
+  restricted?: boolean;
   /** 需要额外 `defer` 加载的脚本（相对产物根），如 `js/theme.js` */
   scripts?: string[];
   /** 额外的样式表（相对产物根），如页面自定义样式集 `css/pages/<page>.css` */
@@ -109,7 +113,7 @@ export function renderNode(node: Node, ctx: RenderContext): string {
     return ctx.mode === 'editor' ? withNodeId(withMotion, node.id) : withMotion;
   }
 
-  const { classList, decls } = node.intent ? applyIntent(node, node.intent) : { classList: node.classList, decls: [] };
+  const { classList, decls } = node.intent ? applyIntent(node, node.intent, ctx.restricted === true) : { classList: node.classList, decls: [] };
   // 规则化样式的节点声明排在意图之后、内联面板之前（内联仍是最后一道逃生舱）
   const ruleDecls = ctx.ruleDecls?.get(node.id) ?? [];
   const allDecls = [...decls, ...ruleDecls, ...styleDeclsOf(node.inlineStyle)];
@@ -166,17 +170,17 @@ export function renderNode(node: Node, ctx: RenderContext): string {
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */
-export function collectClassNames(node: Node): string[] {
+export function collectClassNames(node: Node, restricted = false): string[] {
   if (node.kind === 'text') return [];
   const out = [...node.classList];
-  if (node.intent) out.push(...applyIntent(node, node.intent).classList);
+  if (node.intent) out.push(...applyIntent(node, node.intent, restricted).classList);
   if (node.fragment) {
     const fragment = getFragment(node.fragment.id);
     if (fragment) out.push(...classesInHtml(fragment.templateHtml));
   }
-  if (node.children) for (const child of node.children) out.push(...collectClassNames(child));
+  if (node.children) for (const child of node.children) out.push(...collectClassNames(child, restricted));
   if (node.slots) {
-    for (const list of Object.values(node.slots)) for (const child of list) out.push(...collectClassNames(child));
+    for (const list of Object.values(node.slots)) for (const child of list) out.push(...collectClassNames(child, restricted));
   }
   return out;
 }
@@ -232,8 +236,7 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   <title>${escapeHtml(page.title)}</title>${description}
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/fragments.css">
-  <link rel="stylesheet" href="css/utilities.css">
-  <link rel="stylesheet" href="css/site.css">${extraCss}${boot}${scripts}
+${ctx.restricted ? '' : '  <link rel="stylesheet" href="css/utilities.css">\n'}  <link rel="stylesheet" href="css/site.css">${extraCss}${boot}${scripts}
 </head>
 <body>
 ${body}

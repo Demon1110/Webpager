@@ -72,6 +72,7 @@ import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, NavItem, Node, Page,
 import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
+import { probeTailwindRuntime, type RuntimeMode } from './runtime/probe';
 import { downloadProject, importProject, projectFileName } from './storage/projectIO';
 import { ProjectStore } from './storage/projectStore';
 import { attrFieldsFor, BOOLEAN_ATTRS, groupTraits, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
@@ -108,6 +109,18 @@ function classHiddenBps(node: ElementNode): Breakpoint[] {
     .filter((bp) => node.classList.includes(`${bp}:hidden`));
 }
 
+/** 工程里是否有 Tailwind / 自定义类名（受限模式据此拒绝导入） */
+function hasTailwindClasses(project: Project): boolean {
+  const visit = (node: Node): boolean => {
+    if (node.kind === 'text') return false;
+    if (node.classList.some((name) => name.trim() !== '')) return true;
+    if ((node.children ?? []).some((child) => visit(child))) return true;
+    for (const list of Object.values(node.slots ?? {})) if (list.some((child) => visit(child))) return true;
+    return false;
+  };
+  return project.pages.some((page) => visit(page.root));
+}
+
 /** 左侧"任意元素"快捷标签：插入的是空节点，不是预设组件 */
 const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
@@ -142,6 +155,8 @@ export interface EditorEventMap extends Record<string, unknown[]> {
   'editor:beforeLoad': [EditorApp];
   'editor:load': [EditorApp];
   'editor:ready': [EditorApp];
+  /** 运行时模式变化（§6.3）：探针判定后广播，宿主可据此提示或禁用入口 */
+  'editor:runtime-mode': [RuntimeMode];
   'editor:render': [{ pageId: string; selectedId: string | null }];
   'editor:select': [{ id: string | null; previous: string | null; tag: string | null }];
   'editor:change': [CoalescedChange];
@@ -216,6 +231,8 @@ export class EditorApp {
   private previewDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-color-scheme: dark)').matches
     : false;
+  /** 受限模式（§6.3）：Tailwind 运行时探针失败后置 `restricted`，意图全落覆盖类 */
+  private runtimeMode: RuntimeMode = 'normal';
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
@@ -307,6 +324,8 @@ export class EditorApp {
     this.lifecycle.advance('ready');
     this.events.emit('editor:ready', this);
     await this.plugins.runHook('ready');
+    // 探针放在 ready 之后：此时画布已渲染一次，运行时 style 也已注入
+    if (!this.lifecycle.is('destroyed')) await this.detectRuntime();
   }
 
   // ---------- 对外 API ----------
@@ -914,6 +933,19 @@ export class EditorApp {
         this.drawer('导入失败', [{ title: result.code, body: result.message, tone: 'error' }]);
         return;
       }
+      if (this.runtimeMode === 'restricted' && hasTailwindClasses(result.project)) {
+        this.drawer(
+          this.t('导入被拒绝'),
+          [
+            {
+              title: 'restricted',
+              body: this.t('受限模式不接受含 Tailwind 类的工程：这些类在导出时不产出 utilities.css，页面会掉样式。请换一个不含 Tailwind 类的工程，或在运行时恢复后重试。'),
+              tone: 'error'
+            }
+          ]
+        );
+        return;
+      }
       this.project = result.project;
       this.selectedId = null;
       this.history = [];
@@ -1497,6 +1529,69 @@ export class EditorApp {
   }
 
   /** 只重绘画布与页面标签，保留检查器 DOM（导航编辑时避免输入框失焦） */
+  /** 当前运行时模式：`restricted` 时意图全落覆盖类、导出不产出 utilities.css */
+  getRuntimeMode(): RuntimeMode {
+    return this.runtimeMode;
+  }
+
+  // ---------- 受限模式（§6.3） ----------
+
+  /** 启动探针：`runtimeProbe: 'auto'` 才实测，失败即降级；`off` 恒为 normal */
+  private async detectRuntime(): Promise<void> {
+    if (this.config.runtimeProbe !== 'auto') {
+      this.applyRuntimeMode('normal');
+      return;
+    }
+    const available = await probeTailwindRuntime(this.canvas);
+    if (this.lifecycle.is('destroyed')) return;
+    this.applyRuntimeMode(available ? 'normal' : 'restricted');
+  }
+
+  /** 切运行时模式：重绘画布（意图落点变了）、顶栏提示条、粘贴/导入闸门一起跟上 */
+  applyRuntimeMode(mode: RuntimeMode): void {
+    const changed = this.runtimeMode !== mode;
+    this.runtimeMode = mode;
+    this.root.dataset.runtime = mode;
+    this.paintRuntimeBanner();
+    this.applyRuntimeGates();
+    if (changed) {
+      this.renderCanvas();
+      this.renderInspector();
+      this.events.emit('editor:runtime-mode', mode);
+    }
+  }
+
+  /** 顶栏提示条：受限时常驻，说明降级原因与后果 */
+  private paintRuntimeBanner(): void {
+    let banner = this.root.querySelector<HTMLElement>('#wp-runtime-banner');
+    if (this.runtimeMode !== 'restricted') {
+      banner?.remove();
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'wp-runtime-banner';
+      banner.className = 'wp-runtime-banner';
+      banner.setAttribute('role', 'status');
+      this.root.append(banner);
+    }
+    banner.innerHTML = `<strong>${this.t('受限模式')}</strong><span>${escapeHtml(
+      this.t('Tailwind 运行时未生效：间距 / 对齐 / 圆角等意图改为写覆盖类，粘贴建片段与含 Tailwind 类工程的导入已禁用；导出不产出 utilities.css，报告记 runtimeMode=restricted。')
+    )}</span>`;
+  }
+
+  /** 受限闸门：粘贴入口禁用，类名 token 面板只读，导出走确认弹窗 */
+  private applyRuntimeGates(): void {
+    const restricted = this.runtimeMode === 'restricted';
+    for (const id of ['#wp-paste', '#wp-rail-paste']) {
+      const button = this.root.querySelector<HTMLButtonElement>(id);
+      if (button) {
+        button.disabled = restricted;
+        button.title = restricted ? this.t('受限模式下不可用：Tailwind 运行时未生效') : '';
+      }
+    }
+  }
+
   private renderCanvas(): void {
     this.applyBaseCss();
     this.applyCanvasScheme();
@@ -1508,12 +1603,13 @@ export class EditorApp {
       nav: this.project.nav,
       assets: this.project.assets,
       overrides,
+      restricted: this.runtimeMode === 'restricted',
       ruleDecls: nodeRuleDeclMap(page.styles, this.project.globalStyles)
     };
     this.canvas.innerHTML = page.root.children?.length
       ? renderNode(page.root, ctx)
       : `<div class="wp-canvas-empty">${this.t('从左侧拖一个片段到这里开始搭建页面')}</div>`;
-    this.runtime.replace(collectClassNames(page.root));
+    this.runtime.replace(this.runtimeMode === 'restricted' ? [] : collectClassNames(page.root));
 
     // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本。
     // 断点隐藏只在导出时落媒体查询；画布按当前预览档用 `data-wp-hidden` + editor.css 规则，
@@ -1898,7 +1994,47 @@ export class EditorApp {
     this.toast('已从片段库移除');
   }
 
+  /** 受限模式导出前确认（§6.3）：说明不产出 utilities.css，用户可取消 */
+  private confirmRestrictedExport(): Promise<boolean> {
+    document.querySelector('.wp-modal-overlay')?.remove();
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'wp-modal-overlay';
+      overlay.innerHTML = `
+        <div class="wp-modal" role="dialog" aria-modal="true" aria-labelledby="wp-restricted-export-title">
+          <header class="wp-modal-head">
+            <div>
+              <h2 id="wp-restricted-export-title">${this.t('受限模式导出')}</h2>
+              <p class="wp-modal-hint">${this.t('Tailwind 运行时未生效，本次导出不会产出 css/utilities.css：所有意图已落成覆盖类，报告会记 runtimeMode=restricted。确认继续？')}</p>
+            </div>
+            <button class="wp-icon-btn" type="button" data-close aria-label="${escapeAttr(this.t('关闭'))}">×</button>
+          </header>
+          <footer class="wp-modal-actions">
+            <button class="wp-btn" type="button" data-close>${this.t('取消')}</button>
+            <button class="wp-btn wp-btn--primary" type="button" id="wp-restricted-export-go">${this.t('仍然导出')}</button>
+          </footer>
+        </div>`;
+      const done = (value: boolean) => {
+        overlay.remove();
+        resolve(value);
+      };
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) done(false);
+      });
+      overlay.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => done(false)));
+      overlay.querySelector('#wp-restricted-export-go')?.addEventListener('click', () => done(true));
+      overlay.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') done(false);
+      });
+      document.body.append(overlay);
+    });
+  }
+
   private openPasteDialog(): void {
+    if (this.runtimeMode === 'restricted') {
+      this.toast(this.t('受限模式下不可用：Tailwind 运行时未生效'));
+      return;
+    }
     document.querySelector('.wp-modal-overlay')?.remove();
     const overlay = document.createElement('div');
     overlay.className = 'wp-modal-overlay';
@@ -2728,10 +2864,14 @@ export class EditorApp {
       <div class="wp-section-body wp-class-panel">
         <div class="wp-token-list">${chipHtml}</div>
         <div class="wp-attr-add">
-          <input class="wp-input" id="wp-class-input" placeholder="md:p-6  hover:bg-teal-600  w-[calc(100%-2rem)]" aria-label="${escapeAttr(this.t('新增类名'))}">
-          <button class="wp-btn" type="button" id="wp-class-add">${this.t('添加')}</button>
+          <input class="wp-input" id="wp-class-input" ${this.runtimeMode === 'restricted' ? 'disabled' : ''} placeholder="md:p-6  hover:bg-teal-600  w-[calc(100%-2rem)]" aria-label="${escapeAttr(this.t('新增类名'))}">
+          <button class="wp-btn" type="button" id="wp-class-add" ${this.runtimeMode === 'restricted' ? 'disabled' : ''}>${this.t('添加')}</button>
         </div>
-        <span class="wp-empty-hint">${this.t('一个输入可放多个（空格 / 逗号分隔）。变体照 Tailwind 写法：')}<code>hover:</code>${this.t(' 悬停、')}<code>md:</code> ≥640、<code>dark:</code>${this.t(' 深色；')}<code>wp-t-*</code>${this.t(' 是站点主题语义色。黄标 = 未识别，不会生效。')}</span>
+        ${
+          this.runtimeMode === 'restricted'
+            ? `<span class="wp-empty-hint wp-conflict">${this.t('受限模式：新增类名不会生成 utility，已在输入框禁用；样式请用「CSS 属性」面板落覆盖类。')}</span>`
+            : `<span class="wp-empty-hint">${this.t('一个输入可放多个（空格 / 逗号分隔）。变体照 Tailwind 写法：')}<code>hover:</code>${this.t(' 悬停、')}<code>md:</code> ≥640、<code>dark:</code>${this.t(' 深色；')}<code>wp-t-*</code>${this.t(' 是站点主题语义色。黄标 = 未识别，不会生效。')}</span>`
+        }
       </div>
     </details>`;
   }
@@ -2917,6 +3057,24 @@ export class EditorApp {
   }
 
   /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */
+  /** 粘贴通道的交互失效提示（§5.11）：常驻到节点上，直到用户手动关掉 */
+  private deinteractedNoticeHtml(node: ElementNode): string {
+    const lost = node.deinteracted!;
+    const parts = [
+      lost.scripts > 0 ? this.t('粘贴时剥离了 {count} 个脚本', { count: lost.scripts }) : '',
+      lost.buttons > 0 ? this.t('{count} 个按钮的交互被去掉', { count: lost.buttons }) : ''
+    ].filter(Boolean);
+    return `<div class="wp-notice wp-notice--warn" role="status">
+      <strong>${this.t('原有交互已失效')}</strong>
+      <span>${escapeHtml(parts.join('，'))}${this.t('；需要交互请用内置片段重新拼，静态导出只保留样式与链接。')}</span>
+      <div class="wp-notice-actions">
+        <button class="wp-btn wp-btn--sm" type="button" data-deinteracted-snippet="carousel">${this.t('插入轮播')}</button>
+        <button class="wp-btn wp-btn--sm" type="button" data-deinteracted-snippet="mobile-drawer">${this.t('插入移动端抽屉')}</button>
+        <button class="wp-btn wp-btn--sm wp-btn--ghost" type="button" data-deinteracted-dismiss>${this.t('知道了')}</button>
+      </div>
+    </div>`;
+  }
+
   private inspectorTabsHtml(hasElement: boolean): string {
     const tab = (id: string, label: string, hint: string, disabled = false) => `
       <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${escapeAttr(id)}"
@@ -3078,6 +3236,8 @@ export class EditorApp {
           node.sourceFragmentId ? `来自 ${escapeHtml(getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId)} · ` : ''
         }${node.id}</p>
       </div>
+
+      ${node.deinteracted ? this.deinteractedNoticeHtml(node) : ''}
 
       ${this.inspectorTabsHtml(true)}
 
@@ -3644,6 +3804,17 @@ export class EditorApp {
       });
     }
 
+    for (const btn of this.inspector.querySelectorAll<HTMLElement>('[data-deinteracted-snippet]')) {
+      btn.addEventListener('click', () => {
+        this.insertFragment(btn.dataset.deinteractedSnippet!, node.id, undefined);
+      });
+    }
+    this.inspector.querySelector('[data-deinteracted-dismiss]')?.addEventListener('click', () => {
+      this.updateNode(node.id, (clone) => {
+        delete clone.deinteracted;
+      });
+    });
+
     this.inspector.querySelector('[data-action="up"]')?.addEventListener('click', () => this.nudge(node.id, -1));
     this.inspector.querySelector('[data-action="down"]')?.addEventListener('click', () => this.nudge(node.id, 1));
     this.inspector.querySelector('[data-action="duplicate"]')?.addEventListener('click', () => this.duplicateNode(node.id));
@@ -3747,9 +3918,10 @@ export class EditorApp {
 
   private buildExport(geometryDrift?: { nodeId: string; viewport: number; deltaPx: number }[]) {
     // 不能直接用画布快照：画布只渲染当前页，其它页的类名会漏进 utilities.css
+    const restricted = this.runtimeMode === 'restricted';
     const allClasses: string[] = [];
-    for (const page of this.project.pages) allClasses.push(...collectClassNames(page.root));
-    const utilitiesCss = generateUtilityCss(allClasses);
+    if (!restricted) for (const page of this.project.pages) allClasses.push(...collectClassNames(page.root));
+    const utilitiesCss = restricted ? '' : generateUtilityCss(allClasses);
     const usedFragments = new Set<string>();
     let usesMotion = false;
     const visit = (node: Node) => {
@@ -3770,6 +3942,7 @@ export class EditorApp {
 
     return exportProject(this.project, fragmentIds(), {
       utilitiesCss,
+      runtimeMode: this.runtimeMode === 'restricted' ? 'restricted' : 'normal',
       baseCss: buildBaseCss(this.project.theme),
       fragmentsCss: fragmentsCss(),
       fragmentScripts,
@@ -3893,6 +4066,10 @@ export class EditorApp {
   }
 
   private async exportSite(): Promise<void> {
+    if (this.runtimeMode === 'restricted') {
+      const proceed = await this.confirmRestrictedExport();
+      if (!proceed) return;
+    }
     this.changes.flush();
     this.toast('校验几何一致性…');
     const localized = await this.localizeExternalImages();

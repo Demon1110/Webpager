@@ -20,7 +20,9 @@ const editor = mountEditor(host, undefined, {
     notes: { tabLabel: '结构' }
   },
   // 一次拖拽可能连发几十次 commit，合并成一个窗口广播；coalesceMs: 0 可关掉合并
-  change: { coalesceMs: 60, maxWaitMs: 400 }
+  change: { coalesceMs: 60, maxWaitMs: 400 },
+  // 启动后实测 Tailwind 运行时（`p-4` 是否真的生效）；宿主可改成 'off'
+  runtimeProbe: 'auto'
 });
 
 // 便于浏览器控制台调试

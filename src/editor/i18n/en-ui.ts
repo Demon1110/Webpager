@@ -792,3 +792,27 @@ Object.assign(EN_UI_MORE, {
   '本页 {nodes} 个节点 · {blocks} 个顶层块': '{nodes} nodes on this page · {blocks} top-level blocks',
   '选中一个节点，这里会显示它从页面根开始的路径。': 'Select a node to see its path from the page root.',
 });
+
+Object.assign(EN_UI_MORE, {
+  '受限模式': 'Restricted mode',
+  'Tailwind 运行时未生效：间距 / 对齐 / 圆角等意图改为写覆盖类，粘贴建片段与含 Tailwind 类工程的导入已禁用；导出不产出 utilities.css，报告记 runtimeMode=restricted。':
+    'Tailwind runtime is unavailable: spacing / alignment / radius intents now write override classes; pasted fragments and importing projects with Tailwind classes are disabled; the export omits utilities.css and the report records runtimeMode=restricted.',
+  '受限模式下不可用：Tailwind 运行时未生效': 'Unavailable in restricted mode: Tailwind runtime is not active',
+  '受限模式导出': 'Export in restricted mode',
+  'Tailwind 运行时未生效，本次导出不会产出 css/utilities.css：所有意图已落成覆盖类，报告会记 runtimeMode=restricted。确认继续？':
+    'Tailwind runtime is unavailable, so this export will not include css/utilities.css and every intent is written as an override class (report: runtimeMode=restricted). Continue?',
+  '仍然导出': 'Export anyway',
+  '导入被拒绝': 'Import rejected',
+  '受限模式不接受含 Tailwind 类的工程：这些类在导出时不产出 utilities.css，页面会掉样式。请换一个不含 Tailwind 类的工程，或在运行时恢复后重试。':
+    'Restricted mode does not accept projects with Tailwind classes: those classes lose their utilities.css on export and the page falls back to unstyled. Import a project without Tailwind classes, or retry once the runtime is available.',
+  '受限模式：新增类名不会生成 utility，已在输入框禁用；样式请用「CSS 属性」面板落覆盖类。':
+    'Restricted mode: new class names generate no utilities, so the input is disabled. Use the CSS properties panel to write override classes instead.',
+  '原有交互已失效': 'The original interactions no longer work',
+  '粘贴时剥离了 {count} 个脚本': 'Paste stripped {count} script(s)',
+  '{count} 个按钮的交互被去掉': '{count} button interaction(s) were removed',
+  '；需要交互请用内置片段重新拼，静态导出只保留样式与链接。':
+    '; rebuild the interaction with a built-in fragment — static exports keep only styles and links.',
+  '插入轮播': 'Insert carousel',
+  '插入移动端抽屉': 'Insert mobile drawer',
+  '知道了': 'Got it'
+});
