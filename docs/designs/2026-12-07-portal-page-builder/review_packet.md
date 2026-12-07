@@ -15,7 +15,7 @@
 | 对象类型 | technical |
 | 是否核对代码 | 否（只评文档自身完整性） |
 | 允许阅读文件数 | 2 |
-| 生成时间 | 2026-12-07 17:10 |
+| 生成时间 | 2026-12-07 17:27 |
 
 ## 3. 允许阅读清单（白名单，只有这些）
 
@@ -32,7 +32,7 @@
 ## 5. 输出契约
 
 - 只读：不修改任何文件。
-- 报告写到 reviews/round-03/。
+- 报告写到 reviews/round-04/。
 - 报告开头必须有元信息表：评审者 / 步骤 / 范围 / 对象类型 / 只读 / 隔离模式 / 状态。
 - 问题写在 `## Findings` 下，逐行一行一条，六列：Finding / 严重度 / 位置 / 问题 / 依据 / 建议。
 - Finding 编号格式 `F{step}-NN`（NN 从 01 递增），本轮内不得重号。
@@ -62,6 +62,7 @@
 - `script.js`
 - `mobile-drawer.js`
 - `carousel.js`
+- `src/editor/tailwind/palette.ts`
 - `/__wp-preview/`
 - `/__wp-preview/<page>.html`
 - `motion.js`

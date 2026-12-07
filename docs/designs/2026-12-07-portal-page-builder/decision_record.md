@@ -4,7 +4,7 @@
 | --- | --- |
 | 设计标识 | 2026-12-07-portal-page-builder |
 | 状态 | reviewing |
-| 当前轮次 | round-02（v3 草案） |
+| 当前轮次 | round-04（v5 草案） |
 
 ## 裁决口径
 
@@ -202,14 +202,53 @@
 | F9-05 | PROPOSE FIX | A7/A8 引用错配 | §3 依据改为"A7；运行时可用性见 A8" | settled |
 | F9-06 | PROPOSE FIX | §4.1 概述与 §5.4 分工表冲突 | §4.1 改为按 §5.4 分工表述 | settled |
 
+## 裁决台账（round-03 · v4，49 条）
+
+| Finding | 裁决 | 理由 | 处置 | 状态 |
+| --- | --- | --- | --- | --- |
+| F5-01 | PROPOSE FIX | embed 整套分支在 A9（独立 SPA + zip）下没有登记使用场景，却带来双模式 preflight、`:where` 降权、不采指纹、两套 base 测试 | **砍掉 embed，v1 只有独立静态站点一种产物**；`ExportOptions` 去掉 `mode`；`Report` 去掉 `exportMode`；简报迁移镜头同步改为"embed 属 v2" | settled |
+| F6-01 F6-03 | PROPOSE FIX | 文本色/背景色两处归属冲突（`bg-<color>` 族 vs 覆盖类） | 定为单一真相：颜色意图一律落覆盖类，类族表删 `bg-<color>`/`text-<color>`，落地表把"颜色"独立成列 | settled |
+| F6-02 F7-04 F8-09 F9-01 | PROPOSE FIX | §6.2 要求写 `previewSkipped`、`skippedEmbed`、`skippedLazy`，但 `Report` 没有这些字段 | `Report` 补 `skippedLazy: number`、`previewSkipped: boolean`；`skippedEmbed` 随 embed 一并删除 | settled |
+| F7-01 F6-05 | PROPOSE FIX | `NodePath` 类型未定义，撤销栈与 patch 无法定位 | 定义 `NodePath = NodeId[]`（从页面根到目标的 id 链），`Patch` 补 `op/slot/index`；片段 slot 子节点用父 id + `slot` 字段寻址 | settled |
+| F7-02 | PROPOSE FIX | 导航数据如何进三处片段未定义，props 也没有 nav 类型 | `RenderContext` 增 `nav: NavItem[]`；导航类片段渲染时直接读它，drawer 是独立实例而非 header 的 slot；三处共享同一份 nav | settled |
+| F7-03 F9-06 | PROPOSE FIX | 首页 path 存 `/` 还是 `/index.html`、path 与导出文件名映射、anchor 集合来源未定 | §5.8 增三条硬约定：首页存 `/`；`/`≡`/index.html` 归一且 E-DUP-PATH 按归一值判重；导出映射 `/`→`index.html`；anchor 集合取 `renderDocument` 后带 `id` 元素的 id | settled |
+| F9-02 | PROPOSE FIX | 画布 preflight 一处说关闭、一处说与产物同一份 | 定为**启用 preflight**（与产物一致，几何才可比），§4.1 与 §6.2 同步 | settled |
+| F9-03 F6-06 | PROPOSE FIX | `tokens.css` 与 `base.css` 分界不清、文件树里也没有 tokens.css | 取消 `tokens.css`：常量与 preflight 都写进 `base.css`；文件树与注释同步 | settled |
+| F5-02 | PROPOSE FIX | 片段 major 版本阻断在 v1 无触发路径 | 删除 `FragmentRef.version` 与 E-FRAG-VERSION；只保留 E-FRAG-MISSING | settled |
+| F5-03 | PROPOSE FIX | 痛点是运营，方案能力面向懂前端的人，人群缺口未登记 | §1.1 补"目标用户界定"：操盘手为懂 Tailwind 基本概念的前端/半技术运营；纯内容运营只走文本与图片路径 | settled |
+| F5-04 F5-06 F5-08 | PROPOSE FIX | 备选对比未评估"快照机制外挂 GrapesJS"与块级拼装退路；也缺按判据反推的裁剪顺序 | §4.3 补 GrapesJS 否决理由的真实短板（数据模型不可直接导出）与**备选 C 块级拼装**；新增 §4.5 按判据反推的裁剪顺序（4 级） | settled |
+| F5-05 | PROPOSE FIX | SVG 整支保真承诺超过已登记素材形态 | 收窄为"结构级保真"：标签 + 属性集合一致，不承诺注释/空白/属性顺序；`strippedComments` 计数；用例同步改 | settled |
+| F5-07 | DECLINE | 工程 JSON 落服务端与 A2（3 周 1 前端）、"素材不出本机"直接冲突，换来的版本历史与协同都是非目标 | 不做；复查时机：出现多人协同需求时单独立项 | settled |
+| F6-07 F7-11 | PROPOSE FIX | `application/octet-stream` 资产的渲染与尺寸规则未定义 | 定义：仍写 `<img src>`（外链 + `no-referrer`），不写 width/height，给 W-IMG-NOSIZE | settled |
+| F6-08 F7-06 | PROPOSE FIX | "默认调色板"判定集合未界定 | 定义判定源 `palette.ts` = v3.4 默认 22 族 × 11 档 + transparent/current/black/white；命中不了即 W-TW-UNDEFINED，且不做覆盖类兜底 | settled |
+| F6-09 | PROPOSE FIX | 简报把 v4 写法口径挂到 A8 | 简报改为"同属 A7，运行时可用性是 A8" | settled |
+| F6-10 | PROPOSE FIX | 片段缩略图去向不明 | 明确仅编辑器片段库展示，不进导出包、不参与本地化与体积统计 | settled |
+| F6-11 | PROPOSE FIX | 外链落盘超 20MB 无规则 | 放弃本地化、保留外链 + `no-referrer` + W-EXT-SRC，不阻断 | settled |
+| F6-12 | PROPOSE FIX | 必填 slot 为空只在画布提示，报告无记录 | 新增 W-SLOT-EMPTY（Warning），进 `validations` | settled |
+| F7-07 | PROPOSE FIX | `attrs.alt` 与 `AssetMeta.alt` 双来源 | 定为单一真源 `AssetMeta.alt`；导入时吸收元素 alt，冲突记 W-ALT-CONFLICT，渲染统一由资产写出 | settled |
+| F7-08 F8-06 | PROPOSE FIX | 探索性临界视口记录无数据落点，也无消费方 | 删除探索性记录，只采 375/768/1280；跨档错位改用相邻档 `deltaPx` 对比定位 | settled |
+| F7-09 | PROPOSE FIX | `once` 在 load 下只在注释里说忽略，面板未禁用 | 面板在 `trigger="load"` 时禁用并隐藏该开关 | settled |
+| F7-10 F9-04 | PROPOSE FIX | `lang` 取值无枚举也无校验 | 删除 `PageMeta.lang`，`<html lang>` 固定 `zh-CN`；页面设置面板只留描述 | settled |
+| F8-01 | PROPOSE FIX | `Report.schemaVersion` 固定 1 但无读取方 | 删除该字段，报告不版本化 | settled |
+| F8-02 | DECLINE | `projectUpdatedAt` 是排查"这个包是哪个工程状态产的"唯一线索，删除后无法溯源 | 保留 | settled |
+| F8-03 F9-05 | PROPOSE FIX | `mime` 六值里多数无消费点，gif/avif 转码路径未定义 | `mime` 只记产物值：`image/webp` / `image/svg+xml` / `application/octet-stream`；png/jpeg/gif/avif 均转 webp | settled |
+| F8-04 | DECLINE | `origin: "inline"` 是 data URI 导入分支的判定位，删除会让该分支无标记 | 保留 | settled |
+| F8-05 | PROPOSE FIX | `arbitrary` 标志无人读 | 补用途：面板显示"任意值"徽标，且该类不参与间距族改写 | settled |
+| F8-07 | PROPOSE FIX | `detail` 是无类型袋 | 收窄为 `Record<string, string | number | string[]>` | settled |
+| F8-08 | PROPOSE FIX | `lang` 编辑位为后置能力预留 | 随 F7-10 一并删除 | settled |
+| F9-07 | PROPOSE FIX | `scopeClass` 说是运行时按目录哈希，与浏览器端 SPA 形态冲突 | 改为构建期生成并写死进 `manifest.json`，运行时不计算 | settled |
+| F9-08 | PROPOSE FIX | 交互脚本文件名与重名处理未定义 | 定 `js/<fragmentId>.js`，id 唯一即不重名；合计 ≤6KB | settled |
+| F9-09 | PROPOSE FIX | U6 仍指向白名单外的 `decision_record.md` | 改为"写回本文件 §11 的 U6 行" | settled |
+
 ## 收敛记录
 
 | 轮次 | Blocker | Major | Minor | Nit | 本轮 clean | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
 | voided-round-01 | 6 | 24 | 14 | 5 | 否（作废） | 输入缺口：白名单缺概念简报，step5/6 标 incomplete；94 条已全部裁决并落入 v2 |
 | round-01（v2） | 0 | 22 | 42 | 10 | 否 | 74 条全部裁决并落入 v3 |
-| round-02（v3） | 0 | 11 | 31 | 10 | 否 | 52 条全部裁决并落入 v4；无 Blocker，Major 集中在"同一码两级别/两套口径"与"无消费方的防御设计" |
-| round-03（v4） |  |  |  |  |  | 待评审 |
+| round-02（v3） | 0 | 11 | 31 | 10 | 否 | 52 条全部裁决并落入 v4 |
+| round-03（v4） | 0 | 12 | 29 | 8 | 否 | 49 条全部裁决并落入 v5；Major 从"同码两级"转向"契约缺类型/缺字段"，已按 embed 砍除与字段补齐处理 |
+| round-04（v5） |  |  |  |  |  | 待评审 |
 
 ## 未决问题（等用户拍板）
 
