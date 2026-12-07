@@ -32,14 +32,21 @@ import {
     resolvePath
 } from './model/project';
 import {
+    applyPreset,
     DEFAULT_THEME,
+    getPreset,
     getThemeValue,
+    matchPreset,
     normalizeTheme,
     sanitizeThemeField,
+    SCHEMES,
     setThemeValue,
+    THEME_PRESETS,
     type SiteTheme,
-    type ThemeFieldKind
+    type ThemeFieldKind,
+    type ThemeScheme
 } from './model/theme';
+import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
 import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, NavItem, Node, Page, PageNode, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
 import { BREAKPOINTS } from './model/types';
 import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
@@ -150,6 +157,10 @@ export class EditorApp {
   private readonly assetBytes = new Map<string, Uint8Array>();
   private readonly drag: DragController;
   private viewport = 0;
+  /** 画布预览的深浅状态：`switch` 模式下点切换按钮只改它，不动工程主题 */
+  private previewDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : false;
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
@@ -688,6 +699,12 @@ export class EditorApp {
     });
 
     this.canvas.addEventListener('click', (event) => {
+      // 明暗切换按钮：只切画布预览，不参与选中
+      if ((event.target as HTMLElement).closest('.wp-theme-toggle')) {
+        event.preventDefault();
+        this.toggleCanvasScheme();
+        return;
+      }
       const target = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-id]');
       // 画布里的链接 / 提交按钮只用于选中，不能真的导航或提交（否则编辑状态会丢）
       if ((event.target as HTMLElement).closest('a, button, input[type="submit"], label[for]')) {
@@ -958,6 +975,7 @@ export class EditorApp {
     this.history.push({ kind: 'theme', before, after: structuredClone(after) });
     this.future = [];
     this.applyBaseCss();
+    this.applyCanvasScheme();
     this.persist();
     this.undoBtn.disabled = false;
     this.redoBtn.disabled = true;
@@ -1194,9 +1212,85 @@ export class EditorApp {
     else delete this.canvas.dataset.wpBp;
   }
 
+  /**
+   * 画布色彩模式预览：直接改 `#wp-canvas` 上的 `.dark` / `.light` 类。
+   *
+   * 这就是导出站点的同一套约定（Tailwind class 策略）：`.dark` 一挂，
+   * 主题变量块与 `dark:` 工具类同时翻。三种固定模式强制给类、`auto` 时按系统偏好给类，
+   * 所以编辑者的系统深浅不会污染站点设定。
+   */
+  private applyCanvasScheme(): void {
+    const scheme = this.theme().scheme;
+    const systemDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false;
+    const dark =
+      scheme === 'dark' ? true
+        : scheme === 'light' ? false
+          : scheme === 'switch' ? this.previewDark
+            : systemDark;
+    this.canvas.classList.toggle('dark', dark);
+    this.canvas.classList.toggle('light', !dark);
+    this.canvas.dataset.wpScheme = dark ? 'dark' : 'light';
+  }
+
+  /** 画布上点切换按钮：只改预览，不动工程主题，也不入撤销栈 */
+  private toggleCanvasScheme(): void {
+    this.previewDark = !this.previewDark;
+    this.applyCanvasScheme();
+    this.toast(this.previewDark ? '画布预览：深色' : '画布预览：浅色');
+  }
+
+  /** 当前页面上所有明暗切换按钮的节点 id */
+  private themeToggleIds(): string[] {
+    const found: string[] = [];
+    const walk = (node: Node): void => {
+      if (node.kind !== 'element') return;
+      if (node.classList.includes(THEME_TOGGLE_CLASS)) found.push(node.id);
+      node.children?.forEach(walk);
+      for (const list of Object.values(node.slots ?? {})) list.forEach(walk);
+    };
+    walk(this.page().root);
+    return found;
+  }
+
+  /** 当前页第一个指定标签的节点（用来把切换按钮塞进 header） */
+  private firstTagNode(node: Node, tag: string): ElementNode | null {
+    if (node.kind !== 'element') return null;
+    if (node.tag === tag) return node;
+    for (const child of node.children ?? []) {
+      const hit = this.firstTagNode(child, tag);
+      if (hit) return hit;
+    }
+    for (const list of Object.values(node.slots ?? {})) {
+      for (const child of list) {
+        const hit = this.firstTagNode(child, tag);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  /** 把「明暗切换」按钮插进页面：优先 header 末尾，没有 header 就插到页面顶部 */
+  private placeThemeToggle(): void {
+    const page = this.page();
+    const header = this.firstTagNode(page.root, 'header');
+    const container: ElementNode = header ?? page.root;
+    if (!container.children) {
+      this.toast('这个容器还没展开，换个位置试试');
+      return;
+    }
+    const before = this.themeToggleIds().length;
+    this.insertFragment('theme-toggle', container.id, undefined, container.children.length);
+    if (this.themeToggleIds().length > before) {
+      this.toast(header ? '切换按钮已放进 header 末尾' : '页面没有 header，按钮已插到顶部');
+    }
+  }
+
   /** 只重绘画布与页面标签，保留检查器 DOM（导航编辑时避免输入框失焦） */
   private renderCanvas(): void {
     this.applyBaseCss();
+    this.applyCanvasScheme();
     this.applyViewportBreakpoint();
     const page = this.page();
     const overrides = new Map<string, string[]>();
@@ -1979,7 +2073,61 @@ export class EditorApp {
       </details>`;
     }).join('');
 
+    const active = matchPreset(theme);
+    const presets = THEME_PRESETS.map((preset) => {
+      const dots = [
+        preset.patch.colors?.primary ?? theme.colors.primary,
+        preset.patch.colors?.accent ?? theme.colors.accent,
+        preset.patch.dark?.background ?? preset.patch.body?.background ?? theme.body.background,
+        preset.patch.body?.color ?? theme.body.color
+      ]
+        .map((color) => `<i style="background:${escapeAttr(color)}"></i>`)
+        .join('');
+      const schemeLabel = preset.scheme === 'dark' ? '深色' : preset.scheme === 'auto' ? '跟随' : '浅色';
+      return `<button class="wp-preset ${active?.id === preset.id ? 'is-active' : ''}" type="button"
+        data-theme-preset="${preset.id}" aria-pressed="${active?.id === preset.id}" title="${escapeAttr(preset.note)}">
+        <span class="wp-preset-dots">${dots}</span>
+        <span class="wp-preset-meta">
+          <span class="wp-preset-name">${escapeHtml(preset.name)}</span>
+          <span class="wp-preset-note">${schemeLabel} · ${escapeHtml(preset.note)}</span>
+        </span>
+      </button>`;
+    }).join('');
+
+    const scheme = theme.scheme;
+    const toggleCount = this.themeToggleIds().length;
+    const schemeSeg = SCHEME_OPTIONS.map(
+      ([value, label, hint]) => `<button class="wp-scheme-opt ${scheme === value ? 'is-active' : ''}" type="button"
+        data-theme-scheme="${value}" aria-checked="${scheme === value}" role="radio" title="${escapeAttr(hint)}">${label}</button>`
+    ).join('');
+
     return `
+      <details class="wp-section" open>
+        <summary>配色方案<span class="wp-chip">${THEME_PRESETS.length} 套</span></summary>
+        <div class="wp-section-body">
+          <div class="wp-preset-grid">${presets}</div>
+          <span class="wp-empty-hint">套用只换配色，字号、字体、圆角与标题排版保持你当前设置；之后可以逐项微调。</span>
+        </div>
+      </details>
+      <details class="wp-section" open>
+        <summary>色彩模式<span class="wp-chip">${SCHEME_LABEL[scheme]}</span></summary>
+        <div class="wp-section-body">
+          <div class="wp-scheme-seg" role="radiogroup" aria-label="色彩模式">${schemeSeg}</div>
+          <span class="wp-empty-hint">${
+            scheme === 'auto'
+              ? '导出后由浏览器的 <code>prefers-color-scheme</code> 决定；画布按当前系统偏好预览。'
+              : scheme === 'dark'
+                ? '站点固定深色；下方「深色模式」的三项决定底色、文字与边框。'
+                : scheme === 'switch'
+                  ? '页面上放一个切换按钮（<code>.wp-theme-toggle</code>），访问者自己点；首次跟随系统，选过就记住。<code>dark:</code> 工具类跟着 <code>&lt;html class="dark"&gt;</code> 一起翻。'
+                  : '站点固定浅色；深色值仍会保留，切到深色模式即可用。'
+          }</span>
+          ${scheme === 'switch' ? `<div class="wp-theme-actions">
+            <button class="wp-btn wp-btn--ghost" type="button" id="wp-place-toggle">${toggleCount ? '重新放置切换按钮' : '在页面上放切换按钮'}</button>
+            <span class="wp-empty-hint">${toggleCount ? `已放置 ${toggleCount} 个` : '会插进页面的 header 末尾，没有 header 就插到页面顶部'}</span>
+          </div>` : ''}
+        </div>
+      </details>
       <details class="wp-section" open>
         <summary>色彩<span class="wp-chip">6 色</span></summary>
         <div class="wp-section-body"><div class="wp-theme-grid">${swatches}</div>
@@ -1994,6 +2142,15 @@ export class EditorApp {
           ${this.themeRowHtml('body.fontSize', '字号', 'length')}
           ${this.themeRowHtml('body.lineHeight', '行高', 'raw', { hint: '1.6' })}
           ${this.themeRowHtml('body.fontFamily', '字体', 'font', { hint: 'system-ui, sans-serif' })}
+        </div>
+      </details>
+      <details class="wp-section">
+        <summary>深色模式 <span class="wp-chip">底色 · 文字 · 边框</span></summary>
+        <div class="wp-section-body">
+          ${this.themeRowHtml('dark.background', '深色底色', 'color')}
+          ${this.themeRowHtml('dark.color', '深色文字', 'color')}
+          ${this.themeRowHtml('dark.border', '深色边框', 'color')}
+          <span class="wp-empty-hint">深色模式只换这三项，主色与强调色沿用「色彩」里的值——所以选方案时要注意它在深浅两种底上都够亮 / 够暗。</span>
         </div>
       </details>
       <details class="wp-section">
@@ -2036,6 +2193,40 @@ export class EditorApp {
   }
 
   private bindThemePanel(): void {
+    // 套用方案：整份主题入一次撤销
+    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-preset]')) {
+      button.addEventListener('click', () => {
+        const id = button.dataset.themePreset ?? '';
+        const preset = getPreset(id);
+        if (!preset) return;
+        this.commitTheme((theme) => applyPreset(theme, preset));
+        this.renderInspector();
+        this.toast(`已套用「${preset.name}」`);
+      });
+    }
+
+    // 色彩模式：浅色 / 深色 / 跟随系统 / 页内切换
+    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-scheme]')) {
+      button.addEventListener('click', () => {
+        const scheme = button.dataset.themeScheme ?? '';
+        if (scheme === this.theme().scheme) return;
+        if (!SCHEMES.includes(scheme as ThemeScheme)) return;
+        this.commitTheme((theme) => ({ ...theme, scheme: scheme as ThemeScheme }));
+        // 选「页内切换」就顺手把按钮放上去，用户不用再找一次；已放过的只重渲染面板
+        if (scheme === 'switch') this.previewDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        this.renderInspector();
+        if (scheme === 'switch' && this.themeToggleIds().length === 0) this.placeThemeToggle();
+      });
+    }
+
+    this.inspector.querySelector<HTMLElement>('#wp-place-toggle')?.addEventListener('click', () => {
+      if (this.themeToggleIds().length > 0) {
+        this.toast('页面上已有切换按钮，直接在画布上点它就能预览');
+        return;
+      }
+      this.placeThemeToggle();
+    });
+
     for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-theme]')) {
       const path = control.dataset.theme ?? '';
       const kind = (control.dataset.themeKind ?? 'raw') as ThemeFieldKind;
@@ -3108,6 +3299,15 @@ const WEIGHT_OPTIONS: Array<[string, string]> = [
   ['700', '700 加粗'],
   ['800', '800 特粗']
 ];
+
+const SCHEME_OPTIONS: Array<[string, string, string]> = [
+  ['light', '浅色', '站点固定浅色'],
+  ['dark', '深色', '站点固定深色'],
+  ['auto', '跟随系统', '按浏览器 prefers-color-scheme 切换'],
+  ['switch', '页内切换', '页面上放按钮，访问者自己点']
+];
+
+const SCHEME_LABEL: Record<string, string> = { light: '浅色', dark: '深色', auto: '跟随系统', switch: '页内切换' };
 
 /** 变量 → 主题里的实际色值：取色器只认 #rrggbb，遇到 `var(--wp-…)` 要先解开 */
 const THEME_COLOR_VARS: Record<string, (theme: SiteTheme) => string> = {

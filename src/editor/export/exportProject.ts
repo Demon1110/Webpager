@@ -2,7 +2,8 @@
  * 导出（§5.9 / §6.2）：内存文件表 → zip。
  * 只有一种产物形态：独立静态站点。
  */
-import type { AssetMeta, Breakpoint, Project } from '../model/types';
+import { THEME_TOGGLE_CLASS, themeNeedsRuntime, themeRuntimeScript } from '../model/themeSwitch';
+import type { AssetMeta, Breakpoint, Node, Project } from '../model/types';
 import { withMotionScript } from '../motion/motion';
 import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
 import { hasBlocker, validate, type ValidationRecord } from '../validate/validators';
@@ -50,6 +51,17 @@ export interface ExportResult {
 const encoder = new TextEncoder();
 const bytesOf = (text: string): Uint8Array => encoder.encode(text);
 
+/** 页面上有没有明暗切换按钮（展开后的普通节点，看 classList 即可） */
+function hasThemeToggle(project: Project): boolean {
+  const walk = (node: Node): boolean => {
+    if (node.kind !== 'element') return false;
+    if (node.classList.includes(THEME_TOGGLE_CLASS)) return true;
+    if (node.children?.some(walk)) return true;
+    return Object.values(node.slots ?? {}).some((list) => list.some(walk));
+  };
+  return project.pages.some((page) => walk(page.root));
+}
+
 export function exportProject(
   project: Project,
   knownFragmentIds: Set<string>,
@@ -62,9 +74,20 @@ export function exportProject(
   const htmlByPage = new Map<string, string>();
   const renderErrors: { page: string; path: string; message: string }[] = [];
 
+  const toggle = hasThemeToggle(project);
+  const themeRuntime = project.theme && themeNeedsRuntime(project.theme.scheme, toggle) ? themeRuntimeScript() : '';
+
   for (const page of project.pages) {
     try {
-      const ctx: RenderContext = { mode: 'export', nav: project.nav, assets: project.assets, overrides, hiddens };
+      const ctx: RenderContext = {
+        mode: 'export',
+        nav: project.nav,
+        assets: project.assets,
+        overrides,
+        hiddens,
+        theme: project.theme,
+        scripts: themeRuntime ? ['js/theme.js'] : []
+      };
       const html = renderDocument(page, ctx);
       htmlByPage.set(page.id, html);
       const path = page.path === '/' ? 'index.html' : page.path.replace(/^\//, '').replace(/\.html$/, '') + '.html';
@@ -90,6 +113,7 @@ export function exportProject(
   const fragmentScripts = options.fragmentScripts ?? {};
   const jsFiles: ZipEntry[] = [];
   if (motionJs) jsFiles.push({ path: 'js/motion.js', data: bytesOf(motionJs) });
+  if (themeRuntime) jsFiles.push({ path: 'js/theme.js', data: bytesOf(themeRuntime) });
   for (const [fragmentId, code] of Object.entries(fragmentScripts)) {
     jsFiles.push({ path: `js/${fragmentId}.js`, data: bytesOf(code) });
   }

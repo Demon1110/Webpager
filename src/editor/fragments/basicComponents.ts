@@ -136,6 +136,20 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     styleCss: '',
     templateHtml: `<div class="px-6 py-4"><a href="{{param.href}}" class="wp-t-btn wp-t-btn--ghost pointer-events-none px-5 py-2.5 text-sm">{{param.label}}</a></div>`
   },
+  {
+    id: 'theme-toggle',
+    name: '明暗切换',
+    group: 'form',
+    category: '按钮',
+    scopeClass: scope('theme-toggle'),
+    version: '1.0.0',
+    params: [text('label', '按钮文字', '明暗')],
+    slots: [],
+    styleCss: '',
+    // 太阳 / 月亮靠 `.dark` 类互相顶掉（见 base.css 的 .wp-theme-toggle 规则），
+    // 点击由 js/theme.js 处理：改根元素 `.dark`、记住选择，样式一行都不用改
+    templateHtml: `<button type="button" class="wp-theme-toggle"><span class="wp-theme-toggle-sun" aria-hidden="true">☀</span><span class="wp-theme-toggle-moon" aria-hidden="true">☾</span><span class="text-sm">{{param.label}}</span></button>`
+  },
 
   // ---------- 链接 ----------
   {

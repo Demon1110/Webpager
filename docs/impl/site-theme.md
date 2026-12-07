@@ -17,8 +17,10 @@
 `src/editor/model/theme.ts` 定义 `SiteTheme`，挂在 `Project.theme?: SiteTheme` 上（可选字段，老工程不用迁移）。
 
 ```
+scheme   light / dark / auto（跟随系统）
 colors   primary / secondary / accent / success / warning / error
 body     background / color / fontSize / lineHeight / fontFamily
+dark     background / color / border（深色模式的三项，语义色深浅共用）
 headings h1–h6 各 { color?, fontSize, lineHeight, fontWeight }
 button   background / color / radius / fontWeight
 link     color / decoration(none|underline)
@@ -43,6 +45,8 @@ border   color / radius
 | `--wp-border-color` `--wp-border-radius` | border |
 
 “按钮背景默认 `var(--wp-color-primary)`”“链接颜色默认 `var(--wp-color-primary)`”是刻意的：改主色等于整站换肤，不需要用户再单独改按钮和链接。
+
+深色模式只覆盖三个变量：`--wp-color-bg` → `dark.background`、`--wp-color-text` → `dark.color`、`--wp-border-color` → `dark.border`。主色、强调、标题字号这些一律沿用浅色那一套——所以选深色方案时要选本身够亮的语义色，而不是让引擎去反推对比度。
 
 ## 4. 层序与特异性
 
@@ -84,13 +88,62 @@ border   color / radius
 
 在主题页签时选中别的节点，页签不会被弹回“元素设置”——自动切页签只在当前是 `page` / `element` 时发生。
 
-## 7. 撤销
+## 7. 色彩模式与配色方案
+
+### 7.1 三种色彩模式
+
+`scheme` 只有三个值，语义明确写死在 `SCHEMES` 里：
+
+- `light`：站点固定浅色，导出后与用户系统设置无关。
+- `dark`：站点固定深色，`--wp-color-bg / text / border` 直接取 `dark` 三项。
+- `auto`：跟随系统，导出后由 `prefers-color-scheme` 决定。
+
+CSS 产出顺序（`themeToCss`，顺序即优先级）：
+
+```
+:root { 浅色（scheme=dark 时换成深色值） }
+@media (prefers-color-scheme: dark) { :root { 深色 } }   ← 仅 scheme=auto 时生成
+[data-wp-scheme='light'] { 浅色 }
+[data-wp-scheme='dark'] { 深色 }
+```
+
+显式属性块永远最后写：同一元素上 `[data-wp-scheme]` 与 `:root` 的特异性同为 0-1-0，后写取胜，所以“手动切换”能压过“系统偏好”。这也让画布可以用同一条规则强制预览：`applyCanvasScheme()` 在 `light` / `dark` 时给 `#wp-canvas` 打 `data-wp-scheme`，`auto` 时删掉属性、交给真实媒体查询。
+
+`themeVariables(theme, mode)` 第二参只切换那三个变量，用于面板色卡预览与导出核对。
+
+### 7.2 内置 16 套方案
+
+`THEME_PRESETS: ThemePreset[]`，每项 `{ id, name, note, scheme, patch }`：
+
+| 类型 | 方案 |
+| --- | --- |
+| 浅色 | 青瓷 teal（即默认）· 深海 ocean · 靛蓝 indigo · 森林 forest · 落日 sunset · 玫瑰 rose · 咖啡 coffee · 极简黑白 mono · 暖砂 sand · 北欧灰 nord · 紫罗兰 violet |
+| 深色 | 石墨黑 graphite · 午夜紫 midnight · 科技青 cyber · 翡翠深色 emerald |
+| 跟随系统 | 昼夜双色 daynight |
+
+两条纪律：
+
+- **只换色，不换排版**：`applyThemePatch(base, patch)` 只覆盖 `patch` 里出现的字段，字号 / 行高 / 字体 / 圆角 / 标题排版保留用户当前值。这样用户在调过字号之后换方案不会被打回默认。
+- **方案自带 mode**：`scheme` 挂在 preset 上而不是 `patch` 里，`applyPreset(base, preset)` 一次把配色与模式都写进去，避免出现“套了深色方案但仍是浅色模式”的半截状态。
+
+`matchPreset(theme)` 用「配色字段 + scheme 全等」判定当前落在哪套方案上（点亮卡片）；用户微调过任意配色就会变回未匹配（不高亮），这是有意的：卡片代表“整套方案”，不是“大致同系”。
+
+### 7.3 面板
+
+检查器「站点主题」页签最上面两个分组：
+
+- **配色方案 16 套**：两列网格，每张卡 = 4 个色点（主色 / 强调 / 底色 / 文字）+ 名称 + `浅色·深色·跟随 + 说明`。点击 = 一次 `commitTheme`，可撤销。
+- **色彩模式**：三档分段控件（`.wp-scheme-seg`），带随模式变化的说明文案。切模式只改 `scheme`，不动配色。
+
+下面才是原先的 色彩 / 正文 / 深色模式 / 标题 / 按钮 / 链接 / 边框 / 恢复默认。新增的「深色模式」分组就是 `dark` 三项的可视化编辑入口。
+
+## 8. 撤销
 
 `HistoryEntry` 增加 `{ kind: 'theme', before, after }`，整份主题快照入栈。`commitTheme()` 里前后用 `JSON.stringify` 比较，值没变就不入栈（取色器拖动结束回到原色时不产生空记录）。
 
 撤销 / 重做走 `applyHistory` → `render()` → `renderCanvas()` → `applyBaseCss()`，画布与变量同步回滚。
 
-## 8. 安全
+## 9. 安全
 
 主题值会进 CSS，来源包括面板输入和导入的工程 JSON，所以逐个字段过滤：
 
@@ -102,24 +155,26 @@ border   color / radius
 
 非法值回落到该字段的默认值，不会把 `}` 或 `<script>` 带进 CSS。
 
-## 9. 已知限制
+## 10. 已知限制
 
 - **已有节点不跟随**：主题只影响“没有类名覆盖的元素”。之前插入的片段已展开成带 Tailwind 类的普通节点，改主题它们不会变——这是“类名优先”的必然结果，也是不破坏既有设计稿的代价。
 - **内置片段不跟随**：hero、feature-cards 等自带品牌色与字号，改主题不生效。
-- **深色背景要自己配正文色**：背景改深色后，正文颜色仍是原来的深灰，需要同时把“正文 · 文字颜色”改成浅色。不做自动对比度推导。
+- **深色模式下自带浅底色的片段会“半截”**：`bg-teal-50` / `text-teal-900` 这类硬编码类名不会随 `scheme=dark` 反转，画布上会出现深底 + 浅色卡片并存。要彻底一致，得把片段配色改成主题变量（尚未做，见待办）。
+- **深色只覆盖三项**：`dark` 只有底色 / 文字 / 边框，主色与强调色深浅共用。需要“深色下按钮更亮”就要给 `dark` 加 `primary` 覆盖字段（尚未做）。
+- **方案只换色不换排版**：字体、字号比例、圆角、间距都不在 `patch` 里。
 - **标题颜色为空才继承**：一旦给 H2 设了颜色，它就不再跟正文色走。
 - **表单控件的浏览器原生部分**（checkbox / radio 的勾选样式）不受主题控制。
 
-## 10. 验证记录
+## 11. 验证记录
 
-- `npx tsc --noEmit` 通过；`npx vitest run` **17 文件 / 187 例全绿**（新增 `tests/theme.test.ts` 10 例）。
-- `npx vite build`：CSS 24.92KB / gzip 5.01KB，JS 200.62KB / gzip 64.28KB。
+- `npx tsc --noEmit` 通过；`npx vitest run` **17 文件 / 194 例全绿**（`tests/theme.test.ts` 由 10 例扩到 17 例，新增深色变量、三种模式 CSS、非法模式回落、16 套方案合法性、方案不动排版、`matchPreset`、深色方案落进 base.css 七组断言）。
+- `npx vite build`：CSS 26.27KB / gzip 5.21KB，JS 210.26KB / gzip 67.66KB。
 - 浏览器实测（`127.0.0.1:4317`）：
-  - 检查器出现四个页签：页面设置 / 站点主题 / 元素设置 / 结构（插件）。
-  - 主题面板 6 个色卡、43 个 `[data-theme]` 控件全部渲染。
-  - 主色改 `#2563eb` → `--wp-color-primary` 与 `--wp-btn-bg` 同步变蓝；插入主按钮，计算样式 `background: rgb(37, 99, 235)`、`border-radius: 8px`、`font-weight: 600`，全部来自主题。
-  - 插入裸 `<h2>`：32px / 38.4px / 700 / 正文色 `#111827`，与 `--wp-h2-*` 一致；插入自带 `text-3xl` 的标题片段仍是 30px，验证“类名优先”。
-  - 背景改 `#0f172a` → 画布与画布容器背景同步变深，编辑器自身 `body` 仍是 `#f0fdfa`（浅色），验证不污染 UI。
-  - 连续撤销 6 次：主色回 `#0d9488`、背景回 `#ffffff`、H1 字号回 40px；重做一次回到蓝，再撤销又回青。
-  - 「恢复默认主题」一键回默认；撤销栈与画布同步。
-  - 刷新页面后主题仍在（存进 `.wp.json` 同一份工程，`Project.theme` 跟着 `localStorage` 走）。
+  - 主题页签渲染 16 张方案卡、3 个模式按钮，默认高亮「青瓷」，模式高亮「浅色」。
+  - 点「石墨黑」→ 卡片高亮、模式高亮「深色」、画布 `data-wp-scheme=dark`、画布背景 `rgb(11,15,22)`（`#0b0f16`）、正文色 `rgb(230,237,243)`（`#e6edf3`）、`--wp-color-primary` 变 `#22d3ee`。
+  - 点「深海」→ 模式回「浅色」、`data-wp-scheme=light`、背景 `rgb(248,250,252)`、主色 `#2563eb`。
+  - 点「昼夜双色」→ `data-wp-scheme` 被移除、背景为当前系统浅色 `#fff`，媒体查询接管。
+  - 手动把模式切到「浅色」后方案卡全部取消高亮（配色仍是昼夜双色的值、但 mode 不符，`matchPreset` 判为未匹配）。
+  - 撤销一次：回到上一套方案，画布背景与 `data-wp-scheme` 同步回滚。
+  - 重新加载页面（等满 600ms 存档节流）：仍是「午夜紫」+ 深色，画布背景 `rgb(18,14,31)`、主色 `#a78bfa`，模式段高亮「深色」——`scheme` 与 `dark` 三项随工程一起持久化。
+  - 既有能力回归：主色联动按钮、裸 `h2` 取主题字号、画布背景变化不污染编辑器自身 `body`，均与上一轮一致。

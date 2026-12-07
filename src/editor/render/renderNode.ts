@@ -4,6 +4,8 @@
  */
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
+import type { SiteTheme } from '../model/theme';
+import { themeBootScript } from '../model/themeSwitch';
 import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project } from '../model/types';
 import { BREAKPOINTS } from '../model/types';
 import { animAttrs, withAnim } from '../motion/motion';
@@ -29,6 +31,10 @@ export interface RenderContext {
    * 仅“节点树另存为片段”时开启：模板里要留占位，不能把当时的导航项固化进去。
    */
   keepNavPlaceholder?: boolean;
+  /** 站点主题：决定 `<html class="dark">` 与首屏防闪脚本；不传就是纯浅色文档 */
+  theme?: SiteTheme;
+  /** 需要额外 `defer` 加载的脚本（相对产物根），如 `js/theme.js` */
+  scripts?: string[];
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
@@ -195,8 +201,15 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   const description = page.meta.description
     ? `\n  <meta name="description" content="${escapeHtml(page.meta.description)}">`
     : '';
+  const theme = ctx.theme;
+  // 固定深色：直接把类写进 HTML，连脚本都不用跑；其余模式交给首屏脚本决定
+  const rootClass = theme && theme.scheme === 'dark' ? ' class="dark"' : '';
+  const boot = theme ? `\n  <script>${themeBootScript(theme)}</script>` : '';
+  const scripts = (ctx.scripts ?? [])
+    .map((src) => `\n  <script defer src="${escapeHtml(src)}"></script>`)
+    .join('');
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN"${rootClass}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -204,7 +217,7 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/fragments.css">
   <link rel="stylesheet" href="css/utilities.css">
-  <link rel="stylesheet" href="css/site.css">
+  <link rel="stylesheet" href="css/site.css">${boot}${scripts}
 </head>
 <body>
 ${body}

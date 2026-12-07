@@ -597,7 +597,6 @@ const RESPONSIVE: Record<string, string> = {
   'max-lg': '(max-width: 1023px)',
   'max-xl': '(max-width: 1279px)',
   'max-2xl': '(max-width: 1535px)',
-  dark: '(prefers-color-scheme: dark)',
   'motion-safe': '(prefers-reduced-motion: no-preference)',
   'motion-reduce': '(prefers-reduced-motion: reduce)',
   print: 'print'
@@ -635,6 +634,13 @@ const GROUP_VARIANTS: Record<string, string> = {
   'peer-focus': '.peer:focus',
   'peer-checked': '.peer:checked'
 };
+
+/**
+ * `dark:` 走 Tailwind 的 class 策略（`darkMode: 'class'`），不是 `prefers-color-scheme`。
+ * 这样站点的明暗切换按钮只改根元素上的 `.dark`，工具类与主题变量一起翻，
+ * 不必为“跟随系统 / 手动切换”维护两套 CSS。
+ */
+const DARK_VARIANT = ':is(.dark *)';
 
 const GRADIENT_DIR: Record<string, string> = {
   r: 'to right',
@@ -981,6 +987,10 @@ function selectorFor(token: UtilityToken): string | null {
       selector = `${group} ${selector}`;
       continue;
     }
+    if (variant === 'dark') {
+      selector += DARK_VARIANT;
+      continue;
+    }
     if (RESPONSIVE[variant]) continue;
     return null;
   }
@@ -1083,7 +1093,6 @@ function canvasWindows(variants: string[]): Array<string | null> {
 const MIN_WIDTH: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
 const MAX_WIDTH: Record<string, number> = { 'max-sm': 639, 'max-md': 767, 'max-lg': 1023, 'max-xl': 1279, 'max-2xl': 1535 };
 const ENV_QUERIES: Record<string, string> = {
-  dark: '(prefers-color-scheme: dark)',
   print: 'print',
   'motion-safe': '(prefers-reduced-motion: no-preference)',
   'motion-reduce': '(prefers-reduced-motion: reduce)'

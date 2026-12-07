@@ -1,5 +1,6 @@
 /** 产物 base.css：主题变量 + preflight + 粒子（§5.9，不另设 tokens.css） */
 import { DEFAULT_THEME, type SiteTheme, themeToCss } from '../model/theme';
+import { THEME_TOGGLE_CSS } from '../model/themeSwitch';
 import { MOTION_CSS } from '../motion/motion';
 
 /** 默认主题下的 base.css（不含用户主题时的基线，测试与兜底用） */
@@ -24,6 +25,7 @@ a { color: inherit; text-decoration: inherit; }
 img, svg, video { display: block; max-width: 100%; height: auto; }
 button { background: transparent; cursor: pointer; }
 .wp-page { width: 100%; }
+${THEME_TOGGLE_CSS}
 ${themeToCss(theme)}
 ${MOTION_CSS}`;
 }

@@ -187,10 +187,20 @@ describe('Tailwind 运行时覆盖', () => {
     expect(md).toContain('.wp-canvas:not([data-wp-bp])');
   });
 
-  it('canvas 模式保留 dark/print 的媒体查询', () => {
+  it('dark: 走 class 策略（:is(.dark *)），print 仍是媒体查询', () => {
     const dark = ruleForClass('dark:bg-slate-900', 'canvas')!;
-    expect(dark).toContain('@media (prefers-color-scheme: dark)');
-    expect(dark).toContain('.wp-canvas:not([data-wp-bp])');
+    // Tailwind darkMode:'class'：只要祖先链上有 .dark 就生效，导出与画布的规则完全一致
+    expect(dark).toContain(':is(.dark *)');
+    expect(dark).not.toContain('prefers-color-scheme');
+    // dark 不是宽度档，规则不再套画布断档前缀：靠祖先 .dark 自己门控，画布与站点同一条
+    expect(dark).not.toContain('.wp-canvas');
+
+    const exported = ruleForClass('dark:bg-slate-900', 'export')!;
+    expect(exported).toContain(':is(.dark *)');
+    expect(exported).not.toContain('@media');
+
+    const print = ruleForClass('print:hidden', 'canvas')!;
+    expect(print).toContain('@media print');
   });
 
   it('栅格列跨度不重复拼接', () => {
