@@ -22,7 +22,7 @@
 ### 1.2 三条判定口径
 
 1. **面板控件同构**：受控片段与粘贴 HTML 两条入口，选中节点后可见的属性控件集合必须相同（文本、链接、图片、类名、间距、配色〔背景色 + 文本色〕、圆角、对齐、显隐、动效）。落地方式允许不同：Tailwind 节点改写 utility 类，非 Tailwind 节点与片段节点写覆盖类。控件缺一项才算设计缺陷。
-2. **编辑与导出同源**：画布与导出包调用同一个 `renderNode()`，只有 `mode: 'editor' | 'export'` 一个开关；节点级样式在两侧都落成 `.wp-n-<id>` 覆盖类，使用同一份 CSS 文本。几何一致性按 §6.2 的指纹口径验收。
+2. **编辑与导出同源**：画布与导出包调用同一个 `renderNode()`，只有 `mode: 'editor' | 'export'` 一个开关；样式落地按 §5.4 的分工表——间距/gap/对齐/圆角在 Tailwind 节点上改写 utility 类，其余（含全部颜色、背景、片段节点、非 Tailwind 元素）落 `.wp-page .wp-n-<id>` 覆盖类，两侧用同一份 CSS 文本。几何一致性按 §6.2 的指纹口径验收。
 3. **成品无 Tailwind 运行时**：导出页面不加载任何 Tailwind 脚本或 CDN；CSS 在导出时静态化（§6.2）。动效运行时 ≤3KB，交互脚本按片段拆包（§5.9）。
 
 ## 2. 范围与非目标
@@ -34,7 +34,7 @@
 | 页面 | 1–3 页；每页一个根容器 | 站点级路由 / 多语言 |
 | 入口 | 片段库拖入、Tailwind HTML 粘贴、工程 JSON 导入 | URL 抓取、设计稿导入 |
 | 节点编辑 | 文本、链接、图片、类名 token、间距、配色、圆角、对齐、显隐、复制、删除、拖动 | 富文本加粗斜体、表格合并、SVG 路径编辑 |
-| 动效 | 5 个入场所设 × 3 种触发 × 延迟/时长/缓动 | 时间轴、滚动进度绑定 |
+| 动效 | 5 个入场预设 × 3 种触发 × 延迟/时长/缓动 | 时间轴、滚动进度绑定 |
 | 交互片段 | 轮播、移动端抽屉 | 标签页、下拉菜单 |
 | 资源 | 本地图片、URL 图片、导出单档 webp | 多档 srcset、视频、字体子集化 |
 | 导出 | 静态站点 zip（1–3 页）+ 自检报告；单页形态即独立 SPA 交付物 | 直连发布、CDN 上传、嵌入既有站点（v2） |
@@ -88,8 +88,8 @@
 | 维度 | 受控片段路径 | 粘贴路径 |
 | --- | --- | --- |
 | 来源 | `fragments/<id>/` 目录（§5.7） | 剪贴板 `text/html`（§5.11） |
-| 节点字段 | `fragment: {id, version}` + `props` + `slots` | `fragment: null`，属性与子节点从 DOM 反推 |
-| 样式来源 | 片段自带样式，作用域 class（§5.10） | Tailwind utility class + 内联样式（内联声明并入覆盖类，不写元素 `style`） |
+| 节点字段 | `fragment: {id}` + `props` + `slots` | `fragment: null`，属性与子节点从 DOM 反推 |
+| 样式来源 | 片段自带样式，作用域 class（§5.10） | Tailwind utility class + 内联样式（内联声明并入覆盖类，不写元素 `style`）；意图落地按 §5.4 分工，颜色与背景一律落覆盖类 |
 | 面板控件 | manifest `params` 生成 | 元素类型反推 |
 | 产物同构性 | 意图落成覆盖类 | 间距/圆角/对齐/配色改写 utility 类；背景落覆盖类 |
 
@@ -106,7 +106,7 @@
 | 导出可控性 | 完全可控，产物无运行时 | 快照机制能解决 CSS，但 GrapesJS 的组件树无法直接导出"与平台无关的节点树 + 原始 class/属性"，仍需自建序列化层 | 完全可控（构建期完成） |
 | 片段生态复用 | 高：粘贴即用 | 中：需转成平台组件 | 低：需人工搬进模板 |
 | 长期维护 | 自有代码约 6–8k 行 | 跟随上游大版本 | 极低 |
-| 结论 | 采用 | 第 3 天验证失败时降级；降级前必须先做 1 天"数据模型可导出性"验证（能否拿到原始 class 与嵌套） | 保留为轻量出口 |
+| 结论 | 采用 | 切备选 A 的先决条件是第 2 天先花 1 天做"数据模型可导出性"验证（能否拿到原始 class 与嵌套），第 3 天最小切片失败即切 | 保留为轻量出口 |
 
 备选 C（最小可行退路，记录但不采用）：**块级拼装**——以片段为最小移动与编辑单位，只做块间排序、块级间距/配色/背景与块级图片替换，块内部不展开编辑。它能砍掉 §5.6 的节点级落点、`TextNode` 与混合编辑、类名 token 编辑器，代价是成功判据 5 要放宽成块级口径、往返保真面缩小到块级。若第 1 周节点级交互做不到 500 节点流畅，就退到 C（这条退路比换 GrapesJS 改动小）。
 
@@ -123,7 +123,7 @@
 死线压到 2 周时的功能裁剪顺序（自上而下砍，砍到哪一行就交付到哪一行为止）：
 
 1. 先砍：导航三处联动之外的高级项（多页 >2 页）、动效参数化的 5 预设 × 3 触发（留 2 预设 × load/scroll）；
-2. 再砍：工程 JSON 导入（只保留自动存档恢复）、临界档探索记录（已在 §6.2 删）；
+2. 再砍：工程 JSON 导入（只保留自动存档恢复）；
 3. 再砍：多页站点（只留单页）、图片外链本地化（一律保留外链 + `no-referrer`）；
 4. 仍不够则退备选 C（块级拼装，§4.3）。
 
@@ -162,7 +162,7 @@ interface PageMeta {
 }
 // <html lang> 固定写 "zh-CN"：v1 站点语言固定中文，多语言属后置能力，页面设置面板不提供语言项。
 
-// 录入入口：页面下拉菜单 →「页面设置」面板（标题、描述、语言三项）；描述留空时导出不写 <meta name="description">。
+// 录入入口：页面下拉菜单 →「页面设置」面板（标题、描述两项）；描述留空时导出不写 <meta name="description">。
 interface AssetMeta {
   id: AssetId;
   fileName: string;               // 导出文件名，"hero.webp"
@@ -179,7 +179,7 @@ interface AssetMeta {
 }
 ```
 
-固定常量（不进工程数据，写进 `assets/../css/base.css`）：容器最大宽度 1200px，字体栈 `-apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`，正文基准字号 16px。
+固定常量（不进工程数据，构建期写入产物 `css/base.css`）：容器最大宽度 1200px，字体栈 `-apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`，正文基准字号 16px。
 
 ### 5.2 节点
 
@@ -416,7 +416,8 @@ function parseUtilityClass(token: string): UtilityToken | null;
 | --- | --- | --- | --- |
 | id | string | 是 | `^[a-z][a-z0-9-]{2,30}$`，目录名必须一致 |
 | name | string | 是 | ≤12 字 |
-| version | string | 是 | `^\d+\.\d+\.\d+$`；工程加载时只比较 major（§9.2） |
+| version | string | 是 | `X.Y.Z`；仅供人读与变更追溯，v1 不做版本比对（片段与工具同仓同版本） |
+；仅供人读，v1 不做版本比对（§9.2） |
 | group | string | 是 | 供 slot 的 `allowedGroups` 匹配，允许空串表示不分组 |
 | scopeClass | string | 是 | `wp-f-<id>-<hash8>`，由构建脚本按目录内容生成，手填不算 |
 | params[].type | enum | 是 | `text`（string）/ `richText`（`{html}`，经 `sanitizeRichText`）/ `image`（`{assetId}`）/ `number` / `boolean`；v1 不提供 `link` 类型，链接编辑走元素 `href` |
@@ -433,7 +434,7 @@ interface NavItem { id: string; label: string; href: string; children: NavItem[]
 // 同一父项下 id 唯一（E-DUPID）。
 ```
 
-`href` 三型：站内路径（`/`、`/about.html`、`/index.html`）、页内锚点（`#pricing`）、绝对 URL（`https://…`）。
+`href` 四型：站内路径（`/`、`/about.html`）、页内锚点（`#pricing`）、**组合型**（`/about.html#pricing`，先按 `#` 拆成路径与锚点，路径归一化后校验、锚点在拆分出的目标页上取）、绝对 URL（`https://…`）。
 
 路径口径（三条硬约定）：
 
@@ -441,7 +442,7 @@ interface NavItem { id: string; label: string; href: string; children: NavItem[]
 2. `normalizePath(p, currentPagePath)`：把 `/`、`/index.html`、`index.html`、`./about.html`、`about.html`、`/about.html` 归一为同一种站根相对形式，其中 `/` 与 `/index.html` 归一为同一值 `/`，所以 E-DUP-PATH 按归一化值判重（两页分别写 `/` 与 `/index.html` 视为重复）；
 3. 导出文件名映射：`/` → `index.html`，其余去掉前导 `/` 后原样落地（`/about.html` → `about.html`），根目录平铺，不做子目录。
 
-E-NAV-LINK 只校验带 `href` 的 `a` 元素与 `NavItem`，触发条件是归一化后既不在 `pages[].path` 中、也不在目标页 anchor 集合中。anchor 集合来源：对该页节点树做一次 `renderDocument` 后，取所有带 `id` 属性元素的 id 值（含片段渲染结果），不去重前先去空白。
+E-NAV-LINK 只校验带 `href` 的 `a` 元素与 `NavItem`，触发条件是归一化后既不在 `pages[].path` 中、也不在**目标页** anchor 集合中。anchor 集合来源：对目标页（页内锚点取当前页，组合型取路径指向的页）的节点树各做一次 `renderDocument`，取所有带 `id` 属性元素的 id 值（含片段渲染结果），去首尾空白后成集合，缓存到导出结束。
 
 导航装配：`Project.nav` 是唯一真源，导航类片段**不从 props 收数据**，渲染时直接读 `RenderContext.nav`（§5.3）——site-header 与 site-footer 各渲染同一份 nav 的不同形态；mobile-drawer 是独立片段实例，同样读同一份 nav，不是 header 的 slot 子节点。导航改动一次即三处同时生效，这是"导航由菜单树生成"的实现方式。
 
@@ -455,6 +456,12 @@ interface ExportOptions {
 }
 function exportProject(p: Project, opts: ExportOptions): Promise<Blob>;  // 直接触发下载
 function buildPreview(p: Project): Promise<PreviewHandle>;               // 见 §6.2，几何采集用
+
+interface PreviewHandle {
+  url: string;                              // "/__wp-preview/index.html" 这类预览入口
+  files: { path: string; blob: Blob }[];    // 解压后的内存文件表（path 与 zip 内路径一致）
+  dispose(): Promise<void>;                 // 注销 Service Worker 路由、释放所有 blob、移除 iframe
+}
 ```
 
 ```
@@ -469,7 +476,7 @@ site.zip
 │  └─ site.css        # 节点覆盖类 .wp-page .wp-n-<id>
 ├─ js/
 │  ├─ motion.js       # 动效运行时 ≤3KB
-│  └─ <fragmentId>.js # 交互片段脚本，文件名即片段 id（id 唯一，不存在重名），单片段 ≤2KB，合计 ≤6KB
+│  └─ <fragmentId>.js # 交互片段脚本，文件名即片段 id（id 唯一，不存在重名），单片段 ≤2KB；**所有片段脚本合计 ≤6KB，不含 motion.js**
 └─ report.json        # 自检报告，默认产出
 ```
 
@@ -500,7 +507,7 @@ interface ValidationRecord {
   pageId?: string;
   nodeId?: NodeId;
   assetId?: AssetId;
-  detail?: Record<string, string | number | string[]>; // 重复值列表、两个版本号、topDiff 等，键名由校验码约定
+  detail?: Record<string, string | number | string[]>; // 重复值列表、偏差最大的节点名单等，键名由校验码约定
 }
 
 interface FingerprintEntry {
@@ -532,7 +539,7 @@ v1 内置片段共 8 个，即简报 A2 的首版口径；若人力不足按 A2 
 | carousel | 轮播 | 是（`carousel.js`） | 手动拖入 |
 | text-block | 富文本块 | 否 | 手动拖入 |
 
-样式作用域：`scopeClass` 是构建期由脚本按片段目录内容哈希生成的**常量**，写死在 `manifest.json` 的 `scopeClass` 字段里（运行时不计算、不重新哈希）；加载片段 CSS 时逐条选择器加前缀（含 `@media` 内层），片段 CSS 中出现 `@apply`、`@tailwind`、`!important` 即报 `F-FRAG-CSS` 并拒载。
+样式作用域：`scopeClass` 是构建期由脚本按片段目录内容哈希生成的**常量**，写死在片段清单 `fragment.json` 的 `scopeClass` 字段里（运行时不计算、不重新哈希）；加载片段 CSS 时逐条选择器加前缀（含 `@media` 内层），片段 CSS 中出现 `@apply`、`@tailwind`、`!important` 即报 `F-FRAG-CSS` 并拒载。
 
 ### 5.11 粘贴与解析规则
 
@@ -556,8 +563,13 @@ interface Patch {
   path: NodePath;                 // 目标节点路径（见 §5.3）
   slot?: string;                  // 仅片段实例的子节点：父节点 path 之外再给 slot 名
   index?: number;                 // insert / move 的目标下标
-  before?: unknown;
-  after?: unknown;
+  before?: PatchSnapshot;
+  after?: PatchSnapshot;
+}
+
+// 快照按 op 约定：replace 与 insert 带 after（被写入节点的完整副本），remove 带 before（被删节点的完整副本），
+// move 的 before/after 都是 { parentId, index } 位置对。正向套 after、撤销套 before；已是完整副本，不需要逆 patch。
+type PatchSnapshot = Node | { parentId: NodeId; index: number };
 }
 
 interface Command {
@@ -586,7 +598,6 @@ function applyCommand(p: Project, c: Command, dir: "do" | "undo"): Project;
 | E-DUPID | 最终 HTML 中存在重复 `id` | Blocker | 重复值列表 |
 | E-DUP-PATH | 两个 `Page.path` 归一化后相同 | Blocker | 两个 page id |
 | E-NAV-LINK | 带 `href` 的 `a` 或 `NavItem` 归一化后未命中任何页 path 或目标页 anchor | Blocker | 节点 id / 导航项 id |
-| E-FRAG-MISSING | `fragment.id` 在注册表中不存在 | Blocker | 节点 id |
 | E-FRAG-MISSING | `fragment.id` 在注册表中不存在 | Blocker | 节点 id + 片段 id |
 | E-FRAG-PARAM | 片段参数越界：`required` 缺值、`image` 的 assetId 不存在 | Blocker | 节点 id + 参数 key |
 | W-FRAG-PARAM | `text` 超 `maxLength` 或 `number` 越 `min/max`（导入与工程加载时按边界裁剪并记此码；面板输入层直接约束，不产生校验码） | Warning | 节点 id + 参数 key + 原值 |
@@ -604,6 +615,7 @@ function applyCommand(p: Project, c: Command, dir: "do" | "undo"): Project;
 | W-IMG-NOSIZE | 图片 `width`/`height` 为 0，导出不写尺寸属性 | Warning | 资产 id |
 | W-EXT-SRC | 外链图片未能本地化 | Warning | 资产 id + URL |
 | W-CSS-BYTES | 导出 CSS 体积落在 60–80KB | Warning | 字节数 |
+| E-CSS-BYTES | 导出 CSS 体积 >80KB | Blocker | 字节数 + 体积前 5 的规则来源 |
 | W-SCRIPT | 粘贴时剥离过脚本或去掉了按钮交互 | Info | 次数 |
 | W-INLINE-DROP | 粘贴 `inlineStyle` 中的颜色声明未通过 `CSS.supports("color")` | Warning | 节点 id + 被丢弃的声明 |
 | W-NAV-LABEL | 导航项 label 去空白后为空 | Warning | 导航项 id |
@@ -719,7 +731,7 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 
 ### 9.4 回滚
 
-- 工程级：撤销栈（100 步）+ 单份自动存档；`report.json` 只作溯源（记录 `projectUpdatedAt`、`schemaVersion`、`runtimeMode`），不提供"按产物回滚到某个工程版本"的入口，产物归档由使用方负责。
+- 工程级：撤销栈（100 步）+ 单份自动存档；`report.json` 只作溯源（记录 `projectUpdatedAt`、`runtimeMode`），不提供"按产物回滚到某个工程版本"的入口，产物归档由使用方负责。
 - 版本级：不做 schema 降级。
 
 ## 10. 测试计划
@@ -772,7 +784,7 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 | 动效只做 5 个预设 + 参数 | 时间轴约多 1/4 工作量 | 复杂动效后续扩展 | A2 |
 | 拖拽用 Pointer Events 自研 | HTML5 DnD 无法控制拖拽图像与逐帧命中测试 | 自动滚动、阈值、取消逻辑自己写 | 工程判断 |
 | 砍掉 `cssStrategy:"source"`、主题扩展、历史快照、批量本地化 | v1 无消费方，且各连带多处配套逻辑 | 受限模式下的出口变少（只剩阻断 + 提示） | voided-round-01 F8-01–F8-10 |
-| 片段版本只比 major，不做兜底 | v1 片段与工具同仓同版本 | 跨工程复用片段时需同步升级 | voided-round-01 F8-07 |
+| 片段只校验存在性，不做版本比对 | v1 片段与工具同仓同版本，没有跨工程分发的错配场景 | 将来片段外发时需补版本校验 | round-03 F5-02 |
 
 ## 13. 附录：假设与成功判据（自包含）
 
@@ -796,3 +808,4 @@ v1 锁定 v3.4 语义，不做 v3→v4 映射。升级 v4 时以 `parseUtilityCl
 4. 导出包 `npx serve` 后：几何指纹最大偏差 ≤1px（**目标值**；§6.2 的阻断线是 4px，1–4px 只记 `warn`）；HTML 无 `data-wp-*` 与 `contenteditable`；不加载 Tailwind 运行时；CSS ≤60KB。
 5. 选中任意节点后到达"改图片"或"改间距"控件 ≤3 次点击。
 6. 粘贴含脚本的片段时脚本被剥离并给出可读报告。
+
