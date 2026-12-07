@@ -2,32 +2,32 @@
  * 编辑器外壳（三栏工作台）：片段库 / 画布 / 检查器。
  * 所有写操作都过 `applyCommand()`；画布是节点树的投影，不反向读 DOM。
  */
-import type { AssetMeta, ElementNode, NavItem, Node, Page, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
-import {
-  createElementNode,
-  createEmptyProject,
-  createPageNode,
-  findNode,
-  newNavItemId,
-  newPageId,
-  newNodeId,
-  pathOf,
-  resolvePath
-} from './model/project';
-import { applyCommand, undoCommand, type Command, type Patch } from './commands/patch';
-import { renderNode, collectClassNames, type RenderContext } from './render/renderNode';
-import { allFragments, BUILTIN_FRAGMENTS, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
-import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
-import { createFragmentFromHtml } from './fragments/createFromHtml';
-import { mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
-import { baseCss } from './styles/base';
-import { exportProject, zipExport } from './export/exportProject';
-import { validate } from './validate/validators';
-import { ProjectStorage } from './storage/projectStorage';
-import { downloadProject, importProject, projectFileName } from './storage/projectIO';
-import { DragController, type DragPayload } from './dnd/dragController';
-import { collectFingerprint } from './geometry/fingerprint';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
+import { applyCommand, undoCommand, type Command, type Patch } from './commands/patch';
+import { DragController, type DragPayload } from './dnd/dragController';
+import { exportProject, zipExport } from './export/exportProject';
+import { createFragmentFromHtml } from './fragments/createFromHtml';
+import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
+import { allFragments, BUILTIN_FRAGMENTS, fragmentIds, fragmentsCss, getCustomFragments, getFragment, setCustomFragments } from './fragments/registry';
+import { collectFingerprint } from './geometry/fingerprint';
+import {
+    createElementNode,
+    createEmptyProject,
+    createPageNode,
+    findNode,
+    newNavItemId,
+    newNodeId,
+    newPageId,
+    pathOf,
+    resolvePath
+} from './model/project';
+import type { AssetMeta, ElementNode, NavItem, Node, Page, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import { collectClassNames, renderNode, type RenderContext } from './render/renderNode';
+import { downloadProject, importProject, projectFileName } from './storage/projectIO';
+import { ProjectStorage } from './storage/projectStorage';
+import { baseCss } from './styles/base';
+import { mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { validate } from './validate/validators';
 
 const SPACING_OPTIONS: { value: SpacingToken; label: string }[] = [
   { value: 'none', label: '无' },
@@ -99,6 +99,7 @@ export class EditorApp {
     });
 
     this.bindChrome();
+    this.renderRail();
     this.render();
     void this.restore();
   }
@@ -187,25 +188,39 @@ export class EditorApp {
 
     // 片段：点击插入到根末尾；指针拖动作为补充
     this.must<HTMLElement>('#wp-frag-list').addEventListener('pointerdown', (event) => {
-      const card = (event.target as HTMLElement).closest<HTMLElement>('[data-fragment]');
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-frag-del]')) return;
+      const card = target.closest<HTMLElement>('[data-fragment]');
       if (!card) return;
       const fragmentId = card.dataset.fragment!;
       event.preventDefault();
       this.drag.start(event, { kind: 'fragment', fragmentId });
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('click', (event) => {
-      const card = (event.target as HTMLElement).closest<HTMLElement>('[data-fragment]');
+      const target = event.target as HTMLElement;
+      const del = target.closest<HTMLElement>('[data-frag-del]');
+      if (del) {
+        event.stopPropagation();
+        this.deleteCustomFragment(del.dataset.fragDel!);
+        return;
+      }
+      const card = target.closest<HTMLElement>('[data-fragment]');
       if (!card) return;
       this.insertFragment(card.dataset.fragment!, this.page().root.id, undefined);
     });
+    this.must<HTMLElement>('#wp-frag-list').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const card = (event.target as HTMLElement).closest<HTMLElement>('[data-fragment]');
+      if (!card) return;
+      event.preventDefault();
+      this.insertFragment(card.dataset.fragment!, this.page().root.id, undefined);
+    });
+
+    this.must<HTMLButtonElement>('#wp-paste').addEventListener('click', () => this.openPasteDialog());
+    this.must<HTMLButtonElement>('#wp-rail-paste').addEventListener('click', () => this.openPasteDialog());
 
     this.must<HTMLInputElement>('#wp-search').addEventListener('input', (event) => {
-      const keyword = (event.target as HTMLInputElement).value.trim().toLowerCase();
-      for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment]')) {
-        const fragment = getFragment(card.dataset.fragment!);
-        const hit = !keyword || `${fragment?.name ?? ''} ${fragment?.group ?? ''} ${fragment?.id ?? ''}`.toLowerCase().includes(keyword);
-        card.style.display = hit ? '' : 'none';
-      }
+      this.applyFragFilter((event.target as HTMLInputElement).value);
     });
 
     this.root.querySelectorAll<HTMLElement>('[data-viewport]').forEach((button) => {
@@ -539,6 +554,155 @@ export class EditorApp {
     this.renderPages();
   }
 
+  // ---------- 片段库（内置 + 自建） ----------
+
+  private renderRail(): void {
+    const host = this.must<HTMLElement>('#wp-frag-list');
+    const custom = getCustomFragments();
+    const card = (fragment: { id: string; name: string; group: string; params: unknown[]; slots: unknown[] }, removable: boolean) => `
+      <div class="wp-frag" data-fragment="${fragment.id}" role="button" tabindex="0" title="拖到画布，或点击插入">
+        <span class="wp-frag-thumb">${iconOf(fragment.group)}</span>
+        <span class="wp-frag-body">
+          <span class="wp-frag-name">${escapeHtml(fragment.name)}</span>
+          <span class="wp-frag-meta">${escapeHtml(fragment.group)} · ${fragment.params.length} 参数${
+            fragment.slots.length ? ` · ${fragment.slots.length} 插槽` : ''
+          }</span>
+        </span>
+        ${removable ? `<button class="wp-frag-del" type="button" data-frag-del="${fragment.id}" aria-label="删除片段 ${escapeAttr(fragment.name)}">×</button>` : ''}
+      </div>`;
+
+    host.innerHTML = `
+      <div class="wp-frag-group">内置片段</div>
+      ${BUILTIN_FRAGMENTS.map((fragment) => card(fragment, false)).join('')}
+      <div class="wp-frag-group">自建片段 <span class="wp-chip">${custom.length}</span></div>
+      ${
+        custom.length
+          ? custom.map((fragment) => card(fragment, true)).join('')
+          : '<p class="wp-frag-empty">把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。</p>'
+      }`;
+
+    this.must<HTMLElement>('#wp-frag-count').textContent = `${allFragments().length} 个`;
+    const search = this.root.querySelector<HTMLInputElement>('#wp-search');
+    if (search?.value) this.applyFragFilter(search.value);
+  }
+
+  private applyFragFilter(raw: string): void {
+    const keyword = raw.trim().toLowerCase();
+    for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment]')) {
+      const fragment = getFragment(card.dataset.fragment!);
+      const hit = !keyword || `${fragment?.name ?? ''} ${fragment?.group ?? ''} ${fragment?.id ?? ''}`.toLowerCase().includes(keyword);
+      card.style.display = hit ? '' : 'none';
+    }
+  }
+
+  private countFragmentUsage(fragmentId: string): number {
+    let total = 0;
+    const visit = (node: Node) => {
+      if (node.kind === 'text') return;
+      if (node.fragment?.id === fragmentId) total += 1;
+      for (const child of node.children ?? []) visit(child);
+      for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
+    };
+    for (const page of this.project.pages) visit(page.root);
+    return total;
+  }
+
+  private deleteCustomFragment(fragmentId: string): void {
+    const used = this.countFragmentUsage(fragmentId);
+    if (used > 0) {
+      this.toast(`还有 ${used} 个实例在用这个片段，先把实例删掉`);
+      return;
+    }
+    const list = removeCustomFragment(fragmentId);
+    setCustomFragments(list);
+    this.renderRail();
+    this.toast('已从片段库移除');
+  }
+
+  private openPasteDialog(): void {
+    document.querySelector('.wp-modal-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.className = 'wp-modal-overlay';
+    overlay.innerHTML = `
+      <div class="wp-modal" role="dialog" aria-modal="true" aria-labelledby="wp-paste-title">
+        <header class="wp-modal-head">
+          <div>
+            <h2 id="wp-paste-title">粘贴 HTML 建片段</h2>
+            <p class="wp-modal-hint">从 tailblocks.cc 这类站点复制整段 HTML：脚本 / style / iframe 会被剥离，必须是<strong>单一根元素</strong>；写 <code>{{param.xxx}}</code> 会变成可编辑参数。</p>
+          </div>
+          <button class="wp-icon-btn" type="button" data-close aria-label="关闭">×</button>
+        </header>
+        <div class="wp-modal-body">
+          <div class="wp-row">
+            <label class="wp-field"><span>片段名称</span>
+              <input class="wp-input" id="wp-paste-name" placeholder="例如：定价区" maxlength="24"></label>
+            <label class="wp-field"><span>分组</span>
+              <select class="wp-select" id="wp-paste-group">
+                <option value="content">content</option>
+                <option value="nav">nav</option>
+                <option value="media">media</option>
+                <option value="custom">custom</option>
+              </select></label>
+          </div>
+          <label class="wp-field"><span>HTML</span>
+            <textarea class="wp-textarea wp-paste-area" id="wp-paste-html" placeholder="&lt;section class=&quot;bg-teal-50 px-6 py-20&quot;&gt;…&lt;/section&gt;"></textarea></label>
+          <div class="wp-paste-msg" id="wp-paste-msg"></div>
+        </div>
+        <footer class="wp-modal-actions">
+          <button class="wp-btn" type="button" data-close>取消</button>
+          <button class="wp-btn" type="button" id="wp-paste-save">仅存入片段库</button>
+          <button class="wp-btn wp-btn--primary" type="button" id="wp-paste-insert">存入并插入画布</button>
+        </footer>
+      </div>`;
+
+    const close = () => overlay.remove();
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+    overlay.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', close));
+    document.body.append(overlay);
+
+    const nameInput = overlay.querySelector<HTMLInputElement>('#wp-paste-name')!;
+    const groupSelect = overlay.querySelector<HTMLSelectElement>('#wp-paste-group')!;
+    const htmlInput = overlay.querySelector<HTMLTextAreaElement>('#wp-paste-html')!;
+    const msg = overlay.querySelector<HTMLElement>('#wp-paste-msg')!;
+    nameInput.focus();
+
+    const submit = (insert: boolean) => {
+      const result = createFragmentFromHtml({
+        name: nameInput.value || '未命名片段',
+        group: groupSelect.value,
+        html: htmlInput.value
+      });
+      if (!result.ok) {
+        const stats = result.sanitize
+          ? `剥离脚本 ${result.sanitize.removedScripts} · 标签 ${result.sanitize.removedTags} · 属性 ${result.sanitize.removedAttrs}`
+          : '';
+        msg.innerHTML = `<span class="wp-chip wp-chip--error">${escapeHtml(result.code)}</span> ${escapeHtml(result.message)} ${
+          stats ? `<span class="wp-paste-stats">${escapeHtml(stats)}</span>` : ''
+        }`;
+        return;
+      }
+      const list = addCustomFragment(result.record);
+      setCustomFragments(list);
+      this.renderRail();
+      close();
+      if (insert) this.insertFragment(result.fragment.id, this.page().root.id, undefined);
+      const stats = result.sanitize;
+      this.toast(
+        `已存为片段：剥离脚本 ${stats.removedScripts} · 标签 ${stats.removedTags} · 按钮转换 ${stats.convertedButtons}`
+      );
+      this.render();
+    };
+
+    overlay.querySelector('#wp-paste-save')?.addEventListener('click', () => submit(false));
+    overlay.querySelector('#wp-paste-insert')?.addEventListener('click', () => submit(true));
+    overlay.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submit(true);
+    });
+  }
+
   // ---------- 页面与导航 ----------
 
   private renderPages(): void {
@@ -869,13 +1033,24 @@ export class EditorApp {
 
   private bindInspector(node: ElementNode, fragment: ReturnType<typeof getFragment>): void {
     for (const input of this.inspector.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-prop]')) {
+      const key = input.dataset.prop!;
+      const spec = fragment?.params.find((param) => param.key === key);
+      const readValue = (): PropValue => {
+        if (spec?.type === 'number') return Number(input.value);
+        if (spec?.type === 'boolean') return (input as HTMLInputElement).checked;
+        if (spec?.type === 'richText') return { html: input.value };
+        return input.value;
+      };
+      // 键入即预览：直接改当前节点并重绘画布，不逐键入撤销栈
+      input.addEventListener('input', () => {
+        const live = this.nodeOf(node.id);
+        if (!live || live.kind !== 'element') return;
+        live.props = { ...(live.props ?? {}), [key]: readValue() };
+        this.renderCanvas();
+        this.persist();
+      });
       input.addEventListener('change', () => {
-        const key = input.dataset.prop!;
-        const spec = fragment?.params.find((param) => param.key === key);
-        let value: PropValue = input.value;
-        if (spec?.type === 'number') value = Number(input.value);
-        else if (spec?.type === 'boolean') value = (input as HTMLInputElement).checked;
-        else if (spec?.type === 'richText') value = { html: input.value };
+        const value = readValue();
         this.updateNode(node.id, (clone) => {
           clone.props = { ...(clone.props ?? {}), [key]: value };
         });
@@ -1015,7 +1190,7 @@ export class EditorApp {
       if (fragment?.scriptJs) fragmentScripts[id] = fragment.scriptJs;
     }
 
-    return exportProject(this.project, new Set(BUILTIN_FRAGMENTS.map((fragment) => fragment.id)), {
+    return exportProject(this.project, fragmentIds(), {
       utilitiesCss,
       baseCss,
       fragmentsCss: fragmentsCss(),
@@ -1131,7 +1306,8 @@ const ICON = {
   upload: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>`,
   download: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>`,
   target: `<svg class="wp-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>`,
-  package: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>`
+  package: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>`,
+  paste: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M9 4h6v3H9z"/><path d="M10 12h4M10 16h4"/></svg>`
 };
 
 function iconOf(group: string): string {
@@ -1197,4 +1373,4 @@ export function mountEditor(root: HTMLElement, project: Project = createEmptyPro
   return new EditorApp(root, project);
 }
 
-export { validate, newNodeId, resolvePath };
+export { newNodeId, resolvePath, validate };
