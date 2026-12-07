@@ -45,6 +45,8 @@ describe('基础组件', () => {
   it('模板类名都能被运行时生成（不产生 W-TW-UNDEFINED）', () => {
     for (const component of BASIC_COMPONENTS) {
       for (const raw of classesInTemplate(component.templateHtml)) {
+        // `wp-*` 是编辑器与主题自己的命名空间（如 .wp-t-btn），由 base.css 提供，不是工具类
+        if (raw.startsWith('wp-')) continue;
         expect(ruleForClass(raw), `${component.id} 的类 ${raw} 无对应 CSS`).not.toBeNull();
       }
     }

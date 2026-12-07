@@ -987,8 +987,14 @@ function selectorFor(token: UtilityToken): string | null {
   return selector;
 }
 
-/** 单条 class → 一条 CSS 规则（含 variants 包裹）；无法生成返回 null */
-export function ruleForClass(raw: string): string | null {
+/** 单条 class → 一条 CSS 规则（含 variants 包裹）；无法生成返回 null
+ *
+ * mode:
+ * - `export`：落真媒体查询，给导出的 utilities.css / 指纹 iframe 用
+ * - `canvas`（默认）：媒体查询改成画布断档属性选择器。画布宽度由 frame 的 maxWidth
+ *   决定，`@media (min-width:…)` 跟浏览器窗口走，档位预览会失真。
+ */
+export function ruleForClass(raw: string, mode: 'canvas' | 'export' = 'export'): string | null {
   const token = parseUtilityClass(raw);
   if (!token) return null;
 
@@ -1002,7 +1008,12 @@ export function ruleForClass(raw: string): string | null {
       [1280, 1280],
       [1536, 1536]
     ];
-    return [base, ...steps.map(([bp, width]) => `@media (min-width: ${bp}px) { .container { max-width: ${width}px; } }`)].join('\n');
+    if (mode === 'export') {
+      return [base, ...steps.map(([bp, width]) => `@media (min-width: ${bp}px) { .container { max-width: ${width}px; } }`)].join('\n');
+    }
+    // 画布：按预览档直接锁宽，宽度取该档窗口的上界
+    const gated = BP_ORDER.map((bp) => `.wp-canvas[data-wp-bp="${bp}"] .container { max-width: ${PREVIEW_MAX[bp]}px; }`);
+    return [base, ...gated, `.wp-canvas:not([data-wp-bp]) .container { max-width: ${PREVIEW_MAX.xl}px; }`].join('\n');
   }
 
   const resolved = resolveToken(token);
@@ -1021,24 +1032,69 @@ export function ruleForClass(raw: string): string | null {
     decls = decls.replace(/([^;]+);/g, (match) => `${match.trim().replace(/;$/, '')} !important;`);
   }
 
-  let css = `${selector}${resolved.suffix ?? ''} { ${decls} }`;
+  const target = `${selector}${resolved.suffix ?? ''} { ${decls} }`;
+  const queries = token.variants.map((v) => RESPONSIVE[v]).filter((q): q is string => Boolean(q));
+  if (queries.length === 0) return target;
 
-  const media: string[] = [];
-  for (const variant of token.variants) {
-    const query = RESPONSIVE[variant];
-    if (query) media.unshift(query);
+  const envQueries = token.variants.map((v) => ENV_QUERIES[v]).filter((q): q is string => Boolean(q));
+  const widthVariants = token.variants.filter((v) => MIN_WIDTH[v] !== undefined || MAX_WIDTH[v] !== undefined);
+
+  if (mode === 'export') {
+    let css = target;
+    for (const query of queries) css = `@media ${query} { ${css} }`;
+    return css;
   }
-  for (const query of media) css = `@media ${query} { ${css} }`;
 
-  return css;
+  // 画布：宽度档翻成“当前预览档”的属性门槛，环境类查询（dark/print/motion）保持媒体查询
+  const windows = widthVariants.length > 0 ? canvasWindows(widthVariants) : [...BP_ORDER, null];
+  const rules = windows.map((bp) => `${bp ? `.wp-canvas[data-wp-bp="${bp}"] ` : '.wp-canvas:not([data-wp-bp]) '}${target}`);
+  let out = rules.join('\n');
+  for (const query of envQueries) out = `@media ${query} { ${out} }`;
+  return out;
 }
 
+/** 预览档映射：自适应按桌面处理 */
+const PREVIEW_MAX: Record<string, number> = { sm: 639, md: 1023, lg: 1279, xl: 99999 };
+const BP_ORDER = ['sm', 'md', 'lg', 'xl'] as const;
+
+/** 哪些预览档应当应用这条规则；null 表示“自适应”（无档 = 桌面） */
+function canvasWindows(variants: string[]): Array<string | null> {
+  let minApplies: Array<string | null> = [...BP_ORDER, null];
+  let maxApplies: Array<string | null> = [...BP_ORDER, null];
+
+  for (const variant of variants) {
+    const min = MIN_WIDTH[variant];
+    if (min !== undefined) {
+      const allowed = (['sm', 'md', 'lg', 'xl'] as const).filter((bp) => PREVIEW_MAX[bp] >= min);
+      minApplies = minApplies.filter((bp) => (bp === null ? true : allowed.includes(bp as (typeof allowed)[number])));
+      continue;
+    }
+    const max = MAX_WIDTH[variant];
+    if (max !== undefined) {
+      const allowed = (['sm', 'md', 'lg', 'xl'] as const).filter((bp) => PREVIEW_MAX[bp] <= max);
+      maxApplies = maxApplies.filter((bp) => (bp === null ? false : allowed.includes(bp as (typeof allowed)[number])));
+    }
+  }
+
+  const merged = new Set<string | null>(minApplies.filter((bp) => maxApplies.includes(bp)));
+  return [...merged];
+}
+
+const MIN_WIDTH: Record<string, number> = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1536 };
+const MAX_WIDTH: Record<string, number> = { 'max-sm': 639, 'max-md': 767, 'max-lg': 1023, 'max-xl': 1279, 'max-2xl': 1535 };
+const ENV_QUERIES: Record<string, string> = {
+  dark: '(prefers-color-scheme: dark)',
+  print: 'print',
+  'motion-safe': '(prefers-reduced-motion: no-preference)',
+  'motion-reduce': '(prefers-reduced-motion: reduce)'
+};
+
 /** 批量生成 utility CSS：按类名排序，保证两次生成字节一致 */
-export function generateUtilityCss(classNames: Iterable<string>): string {
+export function generateUtilityCss(classNames: Iterable<string>, mode: 'canvas' | 'export' = 'export'): string {
   const unique = [...new Set(classNames)].sort();
   const rules: string[] = [];
   for (const raw of unique) {
-    const rule = ruleForClass(raw);
+    const rule = ruleForClass(raw, mode);
     if (rule) rules.push(rule);
   }
   return rules.join('\n');
@@ -1054,16 +1110,15 @@ export interface TailwindRuntimeHandle {
   ensure(classes: Iterable<string>): void;
   /** 用当前页面的类名整体替换（删节点后画布与统计要跟着收敛） */
   replace(classes: Iterable<string>): void;
-  ensure(classes: Iterable<string>): void;
   snapshot(): string;
   dispose(): void;
 }
 
 /**
  * 在给定 document 上挂一个 `<style data-tw>`，按需增量生成工具类。
- * 画布与导出共用同一份生成器，保证类覆盖一致。
+ * 画布用 canvas 模式（媒体查询按预览档翻译），导出与指纹用 export 模式（真媒体查询）。
  */
-export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
+export function mountTailwindRuntime(doc: Document, mode: 'canvas' | 'export' = 'canvas'): TailwindRuntimeHandle {
   const style = doc.createElement('style');
   style.setAttribute('data-tw', '');
   doc.head.append(style);
@@ -1073,7 +1128,7 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
 
   const countResolved = (): number => {
     let n = 0;
-    for (const raw of twSeen()) if (ruleForClass(raw)) n += 1;
+    for (const raw of twSeen()) if (ruleForClass(raw, mode)) n += 1;
     return n;
   };
 
@@ -1085,7 +1140,7 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
       return countResolved();
     },
     unresolved() {
-      return twSeen().filter((raw) => !ruleForClass(raw)).sort();
+      return twSeen().filter((raw) => !ruleForClass(raw, mode)).sort();
     },
     ensure(classes: Iterable<string>) {
       let added = false;
@@ -1094,7 +1149,7 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
         seen.add(raw);
         added = true;
       }
-      if (added) style.textContent = generateUtilityCss(seen);
+      if (added) style.textContent = generateUtilityCss(seen, mode);
     },
     replace(classes: Iterable<string>) {
       const next = new Set<string>();
@@ -1111,7 +1166,7 @@ export function mountTailwindRuntime(doc: Document): TailwindRuntimeHandle {
       }
       seen.clear();
       for (const raw of next) seen.add(raw);
-      style.textContent = generateUtilityCss(seen);
+      style.textContent = generateUtilityCss(seen, mode);
     },
     snapshot() {
       return style.textContent ?? '';

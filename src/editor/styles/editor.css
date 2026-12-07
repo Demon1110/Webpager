@@ -880,7 +880,7 @@ textarea {
 .wp-canvas-frame {
   width: 100%;
   max-width: 100%;
-  background: #fff;
+  background: var(--wp-color-bg, #fff);
   border: 1px solid var(--wp-border);
   border-radius: var(--wp-radius-lg);
   overflow: hidden;
@@ -889,12 +889,13 @@ textarea {
 
 .wp-canvas {
   min-height: 70vh;
-  background: #fff;
+  /* 跟随站点主题：改主题时画布立刻变，所见即所得 */
+  background: var(--wp-color-bg, #fff);
   /* 与产物 body 保持同一条字体链，避免几何指纹出现字体度量偏差 */
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: #111827;
-  font-size: 16px;
-  line-height: 1.5;
+  font-family: var(--wp-font-body, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  color: var(--wp-color-text, #111827);
+  font-size: var(--wp-body-size, 16px);
+  line-height: var(--wp-body-leading, 1.5);
 }
 
 .wp-canvas [data-wp-id]:hover {
@@ -969,7 +970,7 @@ textarea {
 }
 
 .wp-insp-tab {
-  padding: 6px 10px;
+  padding: 6px 6px;
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -978,6 +979,11 @@ textarea {
   border: 1px solid transparent;
   border-radius: var(--wp-radius-sm, 6px);
   cursor: pointer;
+  /* 四个页签共享 320px：宁可缩字距也不让「页面设置」换成两行 */
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -1604,4 +1610,99 @@ textarea {
 .wp-el:hover {
   border-color: var(--wp-primary);
   color: var(--wp-primary);
+}
+
+/* ---------- 站点主题面板（Global Styles） ---------- */
+.wp-insp-theme {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wp-space-3);
+  padding: var(--wp-space-3) 0 var(--wp-space-6);
+}
+
+.wp-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wp-space-2);
+}
+
+.wp-theme-swatch {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--wp-border-soft);
+  border-radius: var(--wp-radius-sm);
+  background: #fff;
+  transition: border-color 0.15s ease;
+}
+
+.wp-theme-swatch:hover {
+  border-color: var(--wp-border);
+}
+
+.wp-theme-chip {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+.wp-theme-swatch-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.wp-theme-swatch-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--wp-fg);
+}
+
+/* 色卡里的行退化成「输入框 + 取色器」，不再占 label 那一列 */
+.wp-theme-swatch .wp-css-row {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+}
+
+.wp-theme-swatch .wp-css-row:hover {
+  background: transparent;
+}
+
+.wp-theme-swatch .wp-css-label,
+.wp-theme-swatch .wp-css-reset {
+  display: none;
+}
+
+.wp-theme-swatch .wp-css-controls {
+  gap: 3px;
+}
+
+.wp-theme-swatch .wp-css-input {
+  min-height: 24px;
+  padding: 1px 6px;
+  font-family: var(--wp-mono);
+  font-size: 11px;
+}
+
+.wp-theme-swatch .wp-css-color {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.wp-theme-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 var(--wp-space-4) var(--wp-space-4);
+}
+
+.wp-theme-actions .wp-btn {
+  align-self: flex-start;
 }

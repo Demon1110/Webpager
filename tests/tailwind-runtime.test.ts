@@ -172,6 +172,27 @@ describe('Tailwind 运行时覆盖', () => {
     expect((css.match(/@media/g) ?? []).length).toBe(5);
   });
 
+  it('canvas 模式把断点翻成预览档门槛', () => {
+    const md = ruleForClass('md:grid-cols-3', 'canvas')!;
+    expect(md).toContain('.wp-canvas[data-wp-bp="md"] .md\\:grid-cols-3');
+    expect(md).toContain('.wp-canvas[data-wp-bp="xl"]');
+    expect(md).not.toContain('.wp-canvas[data-wp-bp="sm"]');
+    expect(md).not.toContain('@media');
+
+    const max = ruleForClass('max-md:flex-col', 'canvas')!;
+    expect(max).toContain('.wp-canvas[data-wp-bp="sm"]');
+    expect(max).not.toContain('.wp-canvas[data-wp-bp="md"]');
+
+    // 自适应（无档）按桌面处理：min-width 规则照常生效
+    expect(md).toContain('.wp-canvas:not([data-wp-bp])');
+  });
+
+  it('canvas 模式保留 dark/print 的媒体查询', () => {
+    const dark = ruleForClass('dark:bg-slate-900', 'canvas')!;
+    expect(dark).toContain('@media (prefers-color-scheme: dark)');
+    expect(dark).toContain('.wp-canvas:not([data-wp-bp])');
+  });
+
   it('栅格列跨度不重复拼接', () => {
     expect(ruleForClass('col-span-2')).toContain('grid-column: span 2 / span 2;');
     expect(ruleForClass('row-span-3')).toContain('grid-row: span 3 / span 3;');

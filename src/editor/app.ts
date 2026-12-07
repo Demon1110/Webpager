@@ -31,6 +31,15 @@ import {
     pathOf,
     resolvePath
 } from './model/project';
+import {
+    DEFAULT_THEME,
+    getThemeValue,
+    normalizeTheme,
+    sanitizeThemeField,
+    setThemeValue,
+    type SiteTheme,
+    type ThemeFieldKind
+} from './model/theme';
 import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, NavItem, Node, Page, PageNode, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
 import { BREAKPOINTS } from './model/types';
 import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
@@ -39,7 +48,7 @@ import { downloadProject, importProject, projectFileName } from './storage/proje
 import { ProjectStorage } from './storage/projectStorage';
 import { attrFieldsFor, BOOLEAN_ATTRS, isValidAttrName, urlAttrsOf, type AttrField } from './style/attrsSchema';
 import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, type CssField } from './style/cssProps';
-import { baseCss } from './styles/base';
+import { baseCss, buildBaseCss } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { validate } from './validate/validators';
 
@@ -81,7 +90,8 @@ const VIEWPORT_PRESETS = [
 type HistoryEntry =
   | { kind: 'node'; pageId: string; command: Command; inverse: Command }
   | { kind: 'nav'; before: NavItem[]; after: NavItem[] }
-  | { kind: 'pages'; before: Page[]; after: Page[] };
+  | { kind: 'pages'; before: Page[]; after: Page[] }
+  | { kind: 'theme'; before: SiteTheme; after: SiteTheme };
 
 /** 编辑器对外事件表：插件与宿主都靠它挂钩，不依赖内部私有方法 */
 export interface EditorEventMap extends Record<string, unknown[]> {
@@ -134,6 +144,8 @@ export class EditorApp {
   private history: HistoryEntry[] = [];
   private future: HistoryEntry[] = [];
   private readonly runtime: TailwindRuntimeHandle;
+  /** 上一次写进 `<style data-wp-base>` 的文本，用来跳过无变化的重复写入 */
+  private baseText = '';
   private readonly storage = new ProjectStorage();
   private readonly assetBytes = new Map<string, Uint8Array>();
   private readonly drag: DragController;
@@ -166,7 +178,8 @@ export class EditorApp {
     this.undoBtn = this.must<HTMLButtonElement>('#wp-undo');
     this.redoBtn = this.must<HTMLButtonElement>('#wp-redo');
 
-    injectBaseCss(document);
+    this.baseText = buildBaseCss(this.project.theme);
+    injectBaseCss(document, this.baseText);
     this.runtime = mountTailwindRuntime(document);
     this.drag = new DragController({
       canvas: this.canvas,
@@ -866,8 +879,18 @@ export class EditorApp {
     return count;
   }
 
-  private persist(): void {
-    this.project.updatedAt = new Date().toISOString();
+  /**
+   * 把当前主题写进 `<style data-wp-base>`。
+   * 画布与编辑器共用这份 CSS（层序见 styles/base.ts），所以只改文本、不碰 DOM。
+   */
+  private applyBaseCss(): void {
+    const css = buildBaseCss(this.project.theme);
+    if (css === this.baseText) return;
+    this.baseText = css;
+    injectBaseCss(document, css);
+  }
+
+  private persist(): void {    this.project.updatedAt = new Date().toISOString();
     this.storage.schedule(this.project);
     this.setStatus('编辑中', 'dirty');
     window.setTimeout(() => {
@@ -922,6 +945,25 @@ export class EditorApp {
     this.changes.push({ label: `保存${kind === 'nav' ? '导航' : '页面'}`, pageId: this.selectedPageId, patches: 0 });
   }
 
+  /**
+   * 主题改动：只换 `<style data-wp-base>` 的文本。
+   * 节点树一个字节没动 → 画布 DOM 不用重建，检查器的输入框也不会失焦；
+   * 变量更新后画布、覆盖类、片段样式立即跟着变，是真正的所见即所得。
+   */
+  private commitTheme(mutate: (theme: SiteTheme) => SiteTheme): void {
+    const before = normalizeTheme(this.project.theme);
+    this.project.theme = mutate(structuredClone(before));
+    const after = this.project.theme;
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.history.push({ kind: 'theme', before, after: structuredClone(after) });
+    this.future = [];
+    this.applyBaseCss();
+    this.persist();
+    this.undoBtn.disabled = false;
+    this.redoBtn.disabled = true;
+    this.changes.push({ label: '修改站点主题', pageId: this.selectedPageId, patches: 0 });
+  }
+
   private undo(): void {
     const entry = this.history.pop();
     if (!entry) return;
@@ -953,6 +995,10 @@ export class EditorApp {
     }
     if (entry.kind === 'nav') {
       this.project.nav = structuredClone(direction === 'undo' ? entry.before : entry.after);
+      return;
+    }
+    if (entry.kind === 'theme') {
+      this.project.theme = structuredClone(direction === 'undo' ? entry.before : entry.after);
       return;
     }
     this.project.pages = structuredClone(direction === 'undo' ? entry.before : entry.after);
@@ -1150,6 +1196,7 @@ export class EditorApp {
 
   /** 只重绘画布与页面标签，保留检查器 DOM（导航编辑时避免输入框失焦） */
   private renderCanvas(): void {
+    this.applyBaseCss();
     this.applyViewportBreakpoint();
     const page = this.page();
     const overrides = new Map<string, string[]>();
@@ -1854,9 +1901,195 @@ export class EditorApp {
     </div></details>`;
   }
 
+  // ---------- 站点主题（全局样式） ----------
+
+  /** 主题读取一律走 normalizeTheme：老工程没有 theme 字段时自动补默认值 */
+  private theme(): SiteTheme {
+    return normalizeTheme(this.project.theme);
+  }
+
+  /**
+   * 主题里的一行控件。`data-theme` 是扁平路径（`colors.primary` / `headings.h2.fontSize`），
+   * 事件绑定时按路径写回，不用为每个字段写一段绑定。
+   */
+  private themeRowHtml(
+    path: string,
+    label: string,
+    kind: ThemeFieldKind,
+    extra: { hint?: string; options?: Array<[string, string]> } = {}
+  ): string {
+    const theme = this.theme();
+    const value = getThemeValue(theme, path);
+    const fallback = getThemeValue(DEFAULT_THEME, path) || (kind === 'color' ? '#000000' : '');
+    const data = `data-theme="${path}" data-theme-kind="${kind}" data-theme-fallback="${escapeAttr(fallback)}"`;
+    const control = extra.options
+      ? `<select class="wp-select wp-css-input" ${data}>${extra.options
+          .map(([optionValue, optionLabel]) => `<option value="${optionValue}" ${value === optionValue ? 'selected' : ''}>${escapeHtml(optionLabel)}</option>`)
+          .join('')}</select>`
+      : `<input class="wp-input wp-css-input" ${data} value="${escapeAttr(value)}" placeholder="${escapeAttr(extra.hint ?? '')}">`;
+    const picker =
+      kind === 'color'
+        ? `<input class="wp-css-color" type="color" data-theme-pick="${path}" value="${hexColorOf(resolveColorPreview(theme, value))}" aria-label="${escapeAttr(
+            label
+          )} 取色">`
+        : '';
+    return `<div class="wp-css-row ${value ? 'is-set' : ''}">
+      <label class="wp-css-label" title="${escapeAttr(path)}">${escapeHtml(label)}</label>
+      <span class="wp-css-controls">${control}${picker}
+        <button class="wp-css-reset" type="button" data-theme-reset="${path}" title="恢复默认值">↺</button>
+      </span>
+    </div>`;
+  }
+
+  /** 站点主题面板：色彩 / 正文 / 标题 / 按钮 / 链接 / 边框，字段对齐 GrapesJS Studio 的 Global Styles */
+  private themePanelHtml(): string {
+    const theme = this.theme();
+    const colorKeys: Array<[string, string]> = [
+      ['colors.primary', '主色'],
+      ['colors.secondary', '辅色'],
+      ['colors.accent', '强调'],
+      ['colors.success', '成功'],
+      ['colors.warning', '警告'],
+      ['colors.error', '错误']
+    ];
+
+    const swatches = colorKeys
+      .map(([path, label]) => {
+        const value = getThemeValue(theme, path);
+        return `<div class="wp-theme-swatch" data-theme-swatch="${path}">
+          <span class="wp-theme-chip" style="background:${escapeAttr(resolveColorPreview(theme, value))}"></span>
+          <div class="wp-theme-swatch-body">
+            <span class="wp-theme-swatch-label">${label}</span>
+            ${this.themeRowHtml(path, '数值', 'color', { hint: '#0d9488 或 var(--…)' })}
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    const headingBlocks = HEADING_LABELS.map(([key, label]) => {
+      const fontSize = getThemeValue(theme, `headings.${key}.fontSize`);
+      return `<details class="wp-css-group">
+        <summary>${label}<span class="wp-chip">${escapeHtml(fontSize)}</span></summary>
+        <div class="wp-css-body">
+          ${this.themeRowHtml(`headings.${key}.color`, '颜色', 'color', { hint: '留空则继承正文颜色' })}
+          ${this.themeRowHtml(`headings.${key}.fontSize`, '字号', 'length')}
+          ${this.themeRowHtml(`headings.${key}.lineHeight`, '行高', 'raw')}
+          ${this.themeRowHtml(`headings.${key}.fontWeight`, '字重', 'weight', { options: WEIGHT_OPTIONS })}
+        </div>
+      </details>`;
+    }).join('');
+
+    return `
+      <details class="wp-section" open>
+        <summary>色彩<span class="wp-chip">6 色</span></summary>
+        <div class="wp-section-body"><div class="wp-theme-grid">${swatches}</div>
+          <span class="wp-empty-hint">主色会串起按钮、链接、表单焦点；所有色值同时落成 <code>--wp-color-*</code> 变量，自己写的样式也能直接引用。</span>
+        </div>
+      </details>
+      <details class="wp-section" open>
+        <summary>正文</summary>
+        <div class="wp-section-body">
+          ${this.themeRowHtml('body.background', '页面背景', 'color')}
+          ${this.themeRowHtml('body.color', '文字颜色', 'color')}
+          ${this.themeRowHtml('body.fontSize', '字号', 'length')}
+          ${this.themeRowHtml('body.lineHeight', '行高', 'raw', { hint: '1.6' })}
+          ${this.themeRowHtml('body.fontFamily', '字体', 'font', { hint: 'system-ui, sans-serif' })}
+        </div>
+      </details>
+      <details class="wp-section">
+        <summary>标题 <span class="wp-chip">H1–H6</span></summary>
+        <div class="wp-section-body wp-css-panel">${headingBlocks}</div>
+      </details>
+      <details class="wp-section">
+        <summary>按钮</summary>
+        <div class="wp-section-body">
+          ${this.themeRowHtml('button.background', '背景', 'color', { hint: '默认跟随主色' })}
+          ${this.themeRowHtml('button.color', '文字', 'color')}
+          ${this.themeRowHtml('button.radius', '圆角', 'length')}
+          ${this.themeRowHtml('button.fontWeight', '字重', 'weight', { options: WEIGHT_OPTIONS })}
+          <span class="wp-empty-hint">作用在基础组件里的 <code>.wp-t-btn</code>；自带类名的按钮不受影响。</span>
+        </div>
+      </details>
+      <details class="wp-section">
+        <summary>链接</summary>
+        <div class="wp-section-body">
+          ${this.themeRowHtml('link.color', '颜色', 'color', { hint: '默认跟随主色' })}
+          ${this.themeRowHtml('link.decoration', '下划线', 'decoration', {
+            options: [
+              ['none', '无'],
+              ['underline', '下划线']
+            ]
+          })}
+        </div>
+      </details>
+      <details class="wp-section">
+        <summary>边框</summary>
+        <div class="wp-section-body">
+          ${this.themeRowHtml('border.color', '颜色', 'color')}
+          ${this.themeRowHtml('border.radius', '圆角', 'length')}
+        </div>
+      </details>
+      <div class="wp-theme-actions">
+        <button class="wp-btn" type="button" id="wp-theme-reset-all">恢复默认主题</button>
+        <span class="wp-empty-hint">主题只写“元素默认值”，节点上的类名与样式面板永远优先。</span>
+      </div>`;
+  }
+
+  private bindThemePanel(): void {
+    for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-theme]')) {
+      const path = control.dataset.theme ?? '';
+      const kind = (control.dataset.themeKind ?? 'raw') as ThemeFieldKind;
+      const fallback = control.dataset.themeFallback ?? '';
+      control.addEventListener('change', () => {
+        const raw = control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control.value : '';
+        const next = sanitizeThemeField(kind, raw, fallback);
+        this.commitTheme((theme) => setThemeValue(theme, path, next));
+        this.syncThemeRow(path, next);
+      });
+    }
+
+    // 取色器要实时跟手：`input` 每次拖动都触发，change 只在松手时触发
+    for (const picker of this.inspector.querySelectorAll<HTMLInputElement>('[data-theme-pick]')) {
+      const path = picker.dataset.themePick ?? '';
+      picker.addEventListener('input', () => {
+        this.commitTheme((theme) => setThemeValue(theme, path, picker.value));
+        this.syncThemeRow(path, picker.value);
+      });
+    }
+
+    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-reset]')) {
+      button.addEventListener('click', () => {
+        const path = button.dataset.themeReset ?? '';
+        const fallback = getThemeValue(DEFAULT_THEME, path);
+        this.commitTheme((theme) => setThemeValue(theme, path, fallback));
+        this.syncThemeRow(path, fallback);
+      });
+    }
+
+    this.inspector.querySelector<HTMLElement>('#wp-theme-reset-all')?.addEventListener('click', () => {
+      this.commitTheme(() => structuredClone(DEFAULT_THEME));
+      this.renderInspector();
+      this.toast('已恢复默认主题');
+    });
+  }
+
+  /** 不重绘面板，只把同行控件与色卡对齐到新值——否则每改一项都会丢焦点 */
+  private syncThemeRow(path: string, value: string): void {
+    const preview = resolveColorPreview(this.theme(), value);
+    for (const el of this.inspector.querySelectorAll<HTMLElement>(`[data-theme="${path}"], [data-theme-pick="${path}"]`)) {
+      if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) {
+        el.value = el.hasAttribute('data-theme-pick') ? hexColorOf(preview) : value;
+      }
+    }
+    const swatch = this.inspector.querySelector<HTMLElement>(`[data-theme-swatch="${path}"] .wp-theme-chip`);
+    if (swatch) swatch.style.background = preview;
+    for (const row of this.inspector.querySelectorAll<HTMLElement>(`[data-theme="${path}"]`)) {
+      row.closest('.wp-css-row')?.classList.toggle('is-set', value !== '');
+    }
+  }
+
   /** 读画布上该节点的计算值，用于"继承自父级 / 默认值"提示 */
-  private computedStyleOf(nodeId: string, prop: string): string {
-    const el = this.canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
+  private computedStyleOf(nodeId: string, prop: string): string {    const el = this.canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
     if (!el) return '';
     const value = getComputedStyle(el).getPropertyValue(prop).trim();
     return value;
@@ -2022,6 +2255,7 @@ export class EditorApp {
       .join('');
     return `<div class="wp-insp-tabs" role="tablist" aria-label="检查器视图">
       ${tab('page', '页面设置', '页面标题、路径与站点导航')}
+      ${tab('theme', '站点主题', '全局配色、正文、标题、按钮与链接')}
       ${tab('element', '元素设置', '选中节点的样式、属性与内容', !hasElement)}
       ${pluginTabs}
     </div>`;
@@ -2033,7 +2267,7 @@ export class EditorApp {
         const next = button.dataset.inspTab ?? '';
         if (next === 'element' && !hasElement) return;
         const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === next);
-        if (next !== 'page' && next !== 'element' && !pluginTab) return;
+        if (next !== 'page' && next !== 'theme' && next !== 'element' && !pluginTab) return;
         if (pluginTab?.tab?.needsSelection && !hasElement) return;
         if (this.inspectorTab === next) return;
         this.inspectorTab = next;
@@ -2046,9 +2280,11 @@ export class EditorApp {
     this.unmountSlot('inspector-tab');
     const picked = this.selectedId ? this.nodeOf(this.selectedId) : null;
     const element = picked && picked.kind === 'element' ? picked : null;
-    // 选中对象变了才自动切页签；手动切到“页面设置”后，重绘不会把人弹回元素页
+    // 选中对象变了才自动切页签；手动切到“页面设置 / 站点主题”后，重绘不会把人弹回元素页
     if (this.selectedId !== this.lastInspectedId) {
-      this.inspectorTab = this.selectedId ? 'element' : 'page';
+      if (this.inspectorTab === 'page' || this.inspectorTab === 'element') {
+        this.inspectorTab = this.selectedId ? 'element' : 'page';
+      }
       this.lastInspectedId = this.selectedId;
     }
 
@@ -2073,6 +2309,19 @@ export class EditorApp {
         this.mountSlot('inspector-tab', this.inspector.querySelector<HTMLElement>('#wp-insp-plugin-body'));
         return;
       }
+    }
+
+    if (this.inspectorTab === 'theme') {
+      this.inspector.innerHTML = `
+        <div class="wp-inspector-head">
+          <h2 class="wp-inspector-title">站点主题</h2>
+          <p class="wp-inspector-sub">全局默认值 · 不影响已设类名的节点</p>
+        </div>
+        ${this.inspectorTabsHtml(Boolean(element))}
+        <div class="wp-insp-theme">${this.themePanelHtml()}</div>`;
+      this.bindInspectorTabs(Boolean(element));
+      this.bindThemePanel();
+      return;
     }
 
     if (!element || this.inspectorTab === 'page') {
@@ -2686,7 +2935,7 @@ export class EditorApp {
 
     return exportProject(this.project, fragmentIds(), {
       utilitiesCss,
-      baseCss,
+      baseCss: buildBaseCss(this.project.theme),
       fragmentsCss: fragmentsCss(),
       fragmentScripts,
       motionJs: usesMotion ? MOTION_JS : '',
@@ -2709,8 +2958,9 @@ export class EditorApp {
         const result = await collectFingerprint({
           project: this.project,
           canvas: this.canvas,
-          baseCss,
-          utilitiesCss: this.runtime.snapshot(),
+          baseCss: buildBaseCss(this.project.theme),
+          // 指纹在 iframe 里算几何，用导出模式的真媒体查询，不能用量按预览档翻译的画布版
+          utilitiesCss: generateUtilityCss(collectClassNames(page.root), 'export'),
           fragmentsCss: fragmentsCss(),
           pageId: page.id
         });
@@ -2840,12 +3090,59 @@ function iconOf(group: string): string {
   return `<svg class="wp-icon" viewBox="0 0 24 24">${paths[group] ?? paths.content}</svg>`;
 }
 
-function injectBaseCss(doc: Document): void {
-  if (doc.head.querySelector('style[data-wp-base]')) return;
-  const style = doc.createElement('style');
-  style.setAttribute('data-wp-base', '');
-  style.textContent = baseCss;
-  doc.head.prepend(style);
+/* ------------------------------------------------------------ 站点主题面板 */
+
+const HEADING_LABELS: Array<[string, string]> = [
+  ['h1', 'H1'],
+  ['h2', 'H2'],
+  ['h3', 'H3'],
+  ['h4', 'H4'],
+  ['h5', 'H5'],
+  ['h6', 'H6']
+];
+
+const WEIGHT_OPTIONS: Array<[string, string]> = [
+  ['400', '400 常规'],
+  ['500', '500 中等'],
+  ['600', '600 半粗'],
+  ['700', '700 加粗'],
+  ['800', '800 特粗']
+];
+
+/** 变量 → 主题里的实际色值：取色器只认 #rrggbb，遇到 `var(--wp-…)` 要先解开 */
+const THEME_COLOR_VARS: Record<string, (theme: SiteTheme) => string> = {
+  '--wp-color-primary': (theme) => theme.colors.primary,
+  '--wp-color-secondary': (theme) => theme.colors.secondary,
+  '--wp-color-accent': (theme) => theme.colors.accent,
+  '--wp-color-success': (theme) => theme.colors.success,
+  '--wp-color-warning': (theme) => theme.colors.warning,
+  '--wp-color-error': (theme) => theme.colors.error,
+  '--wp-color-bg': (theme) => theme.body.background,
+  '--wp-color-text': (theme) => theme.body.color,
+  '--wp-btn-bg': (theme) => theme.button.background,
+  '--wp-btn-color': (theme) => theme.button.color,
+  '--wp-link-color': (theme) => theme.link.color
+};
+
+function resolveColorPreview(theme: SiteTheme, value: string, depth = 0): string {
+  const text = value.trim();
+  const match = /^var\((--[\w-]+)\)$/.exec(text);
+  if (!match || depth > 2) return text;
+  const lookup = THEME_COLOR_VARS[match[1]];
+  if (!lookup) return text;
+  return resolveColorPreview(theme, lookup(theme), depth + 1);
+}
+
+function injectBaseCss(doc: Document, css: string = baseCss): HTMLStyleElement {
+  let style = doc.head.querySelector<HTMLStyleElement>('style[data-wp-base]');
+  if (!style) {
+    style = doc.createElement('style');
+    style.setAttribute('data-wp-base', '');
+    // 必须在所有编辑器样式之前：preflight + 主题是基线，editor.css 负责把编辑器自身的外观接过去
+    doc.head.prepend(style);
+  }
+  if (style.textContent !== css) style.textContent = css;
+  return style;
 }
 
 function escapeHtml(value: string): string {

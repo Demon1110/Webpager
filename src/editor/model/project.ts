@@ -1,3 +1,4 @@
+import { DEFAULT_THEME, cloneTheme } from './theme';
 import type { AssetMeta, ElementNode, NavItem, Node, Page, PageNode, Project } from './types';
 
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -102,7 +103,8 @@ export function createEmptyProject(name = '未命名站点'): Project {
     updatedAt: new Date().toISOString(),
     pages: [page],
     nav,
-    assets: {} as Record<string, AssetMeta>
+    assets: {} as Record<string, AssetMeta>,
+    theme: cloneTheme(DEFAULT_THEME)
   };
 }
 

@@ -2,6 +2,7 @@
  * 数据模型契约，对应设计草案 §5.1–§5.4。
  * 唯一真源是节点树 JSON；DOM 只是投影。
  */
+import type { SiteTheme } from './theme';
 
 export type NodeId = string;
 export type AssetId = string;
@@ -124,6 +125,11 @@ export interface Project {
   pages: Page[];
   nav: NavItem[];
   assets: Record<AssetId, AssetMeta>;
+  /**
+   * 站点主题（全局样式）。缺省 = 用默认主题，老工程无需迁移。
+   * 取值全部落成 `--wp-*` 变量，节点类名 / 覆盖类始终能压过它。
+   */
+  theme?: SiteTheme;
 }
 
 /** 入场动效（§5.2 AnimSpec） */

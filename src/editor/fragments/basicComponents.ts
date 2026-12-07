@@ -122,7 +122,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '按钮文字', '立即开始'), text('href', '链接地址', '#')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><a href="{{param.href}}" class="pointer-events-none inline-flex items-center rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700">{{param.label}}</a></div>`
+    templateHtml: `<div class="px-6 py-4"><a href="{{param.href}}" class="wp-t-btn pointer-events-none px-5 py-2.5 text-sm">{{param.label}}</a></div>`
   },
   {
     id: 'basic-button-secondary',
@@ -134,7 +134,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '按钮文字', '了解更多'), text('href', '链接地址', '#')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><a href="{{param.href}}" class="pointer-events-none inline-flex items-center rounded-lg border border-teal-600 bg-white px-5 py-2.5 text-sm font-semibold text-teal-700 transition hover:bg-teal-50">{{param.label}}</a></div>`
+    templateHtml: `<div class="px-6 py-4"><a href="{{param.href}}" class="wp-t-btn wp-t-btn--ghost pointer-events-none px-5 py-2.5 text-sm">{{param.label}}</a></div>`
   },
 
   // ---------- 链接 ----------
@@ -148,7 +148,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '链接文字', '查看详情'), text('href', '链接地址', '#')],
     slots: [],
     styleCss: '',
-    templateHtml: `<p class="px-6 py-3 text-base"><a href="{{param.href}}" class="pointer-events-none font-medium text-teal-700 hover:text-teal-800">{{param.label}}</a></p>`
+    templateHtml: `<p class="px-6 py-3 text-base"><a href="{{param.href}}" class="wp-t-link pointer-events-none">{{param.label}}</a></p>`
   },
 
   // ---------- 图片 ----------
@@ -199,7 +199,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     ],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><input type="{{param.type}}" name="{{param.name}}" placeholder="{{param.placeholder}}" class="pointer-events-none w-full rounded-lg border border-slate-300 px-3 py-2 text-base text-slate-900 transition focus:border-teal-500"></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><input type="{{param.type}}" name="{{param.name}}" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></label></div>`
   },
   {
     id: 'basic-textarea',
@@ -211,7 +211,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '字段名', '留言'), text('placeholder', '占位提示', '想说的话…'), text('name', '字段名 name', 'message')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><textarea name="{{param.name}}" rows="4" placeholder="{{param.placeholder}}" class="pointer-events-none w-full rounded-lg border border-slate-300 px-3 py-2 text-base text-slate-900 transition focus:border-teal-500"></textarea></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><textarea name="{{param.name}}" rows="4" placeholder="{{param.placeholder}}" class="wp-t-field pointer-events-none w-full px-3 py-2"></textarea></label></div>`
   },
   {
     id: 'basic-select',
@@ -223,7 +223,7 @@ export const BASIC_COMPONENTS: BasicComponent[] = [
     params: [text('label', '字段名', '选择方案'), text('name', '字段名 name', 'plan')],
     slots: [],
     styleCss: '',
-    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><select name="{{param.name}}" class="pointer-events-none w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 transition focus:border-teal-500"><option>选项一</option><option>选项二</option><option>选项三</option></select></label></div>`
+    templateHtml: `<div class="px-6 py-4"><label class="mx-auto block max-w-screen-sm"><span class="mb-1 block text-sm font-medium text-slate-700">{{param.label}}</span><select name="{{param.name}}" class="wp-t-field pointer-events-none w-full px-3 py-2"><option>选项一</option><option>选项二</option><option>选项三</option></select></label></div>`
   },
   {
     id: 'basic-checkbox',
