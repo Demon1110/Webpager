@@ -219,6 +219,50 @@ describe('C. 命令 / 片段 / 设备 / 状态 / 组件能力', () => {
     expect(host.querySelector('.wp-device-row')).toBeNull();
   });
 
+  it('顶栏动作组在舞台栏；自定义按钮支持 icon / order / danger / 显隐', () => {
+    const { app, host } = mount();
+    expect(host.querySelector('.wp-header .wp-actions')).toBeNull();
+    expect(host.querySelector('.wp-stage-bar .wp-actions')).not.toBeNull();
+    expect(host.querySelector('#wp-undo')?.closest('.wp-stage-bar')).not.toBeNull();
+
+    const offLabel = app.addHeaderButton({ id: 'label-only', label: '标签', order: 10, onClick: () => undefined });
+    const offIcon = app.addHeaderButton({
+      id: 'icon-only',
+      label: '图标按钮',
+      icon: '<svg data-test-icon="1"></svg>',
+      order: 1,
+      danger: true,
+      onClick: () => undefined
+    });
+    const slot = host.querySelector<HTMLElement>('#wp-header-slot')!;
+    const buttons = [...slot.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].querySelector('[data-test-icon="1"]')).not.toBeNull();
+    expect(buttons[0].textContent?.trim()).toBe('');
+    expect(buttons[0].getAttribute('title')).toBe('图标按钮');
+    expect(buttons[0].dataset.slotDanger).toBe('1');
+    expect(buttons[1].textContent?.trim()).toBe('标签');
+
+    expect(app.setHeaderButtonVisible('icon-only', false)).toBe(true);
+    expect(slot.querySelectorAll('button')).toHaveLength(1);
+    expect(app.setHeaderButtonVisible('icon-only', true)).toBe(true);
+    expect(slot.querySelectorAll('button')).toHaveLength(2);
+    expect(app.setHeaderButtonVisible('paste', false)).toBe(true);
+    expect(host.querySelector<HTMLElement>('#wp-paste')?.hidden).toBe(true);
+    expect(app.setHeaderButtonVisible('paste', true)).toBe(true);
+    expect(host.querySelector<HTMLElement>('#wp-paste')?.hidden).toBe(false);
+    expect(app.setHeaderButtonVisible('nope', true)).toBe(false);
+
+    offLabel();
+    offIcon();
+  });
+
+  it('addHeaderButton 拒绝空内容与内建 id', () => {
+    const { app } = mount();
+    expect(() => app.addHeaderButton({ id: 'empty', onClick: () => undefined })).toThrow(/icon 或 label/);
+    expect(() => app.addHeaderButton({ id: 'undo', label: '撤销', onClick: () => undefined })).toThrow(/冲突/);
+  });
+
   it('getState 与组件能力运行时改', () => {
     const { app } = mount();
     app.Nodes.add('div');

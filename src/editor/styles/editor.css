@@ -288,6 +288,22 @@ textarea {
   gap: var(--wp-space-2);
 }
 
+/* 动作组已从顶栏移到画布舞台上沿；空间不足时整组换行并靠右 */
+.wp-stage-bar .wp-actions {
+  margin-left: auto;
+}
+
+.wp-actions [data-slot-danger='1'] {
+  color: var(--wp-danger);
+  border-color: #fecaca;
+}
+
+.wp-actions [data-slot-danger='1']:hover {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
 /* ---------- 插件插槽 ---------- */
 
 /* 检查器插件页签的内容区（app 统一外壳，插件只管内容） */

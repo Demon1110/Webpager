@@ -21,7 +21,7 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 | `ui/canvas.ts` | 168 | 画布：HTML 落 DOM、样式注入、明暗预览、断点标记、选中态滚动、统计文案 | `CanvasHost`（12 成员 + 一次 `payload()`） |
 | `ui/inspector.ts` | 409 | 检查器外壳（四种模式）+ 页签条 + 元素面板整块模板 + 两个只服务检查器的常量表 | 纯函数（数据全由入参给） |
 
-`HeaderView` 的公开方法：`html()` / `mount(root)` / `updateHistory()` / `setStatus(text, tone?)` / `relabel()` / `remount()` / `syncName(name)`。
+`HeaderView` 的公开方法：`html()` / `actionsHtml()` / `mount(root)` / `updateHistory()` / `setStatus(text, tone?)` / `setActionVisible(id, visible)` / `relabel()` / `remount()` / `syncName(name)`。
 `PagesView` 的公开方法：`renderTabs(root)` / `navEditorHtml()` / `bindNav(inspector)`。
 `RailView` 的公开方法：`render()` / `filter(keyword)`。
 `CanvasView` 的公开方法：`render()` / `applyScheme()` / `applyBreakpoint()` / `applyFrameSize()`。

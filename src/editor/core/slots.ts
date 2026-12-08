@@ -36,6 +36,8 @@ export interface SlotItem<E> {
   slot: SlotName;
   /** 排序，小的在前；同值按注册顺序 */
   order?: number;
+  /** 是否渲染；运行时用 `setVisible` 改，缺省显示 */
+  visible?: boolean;
   render?(ctx: SlotContext<E>): string;
   tab?: {
     label: string;
@@ -45,7 +47,10 @@ export interface SlotItem<E> {
     body(ctx: SlotContext<E>): string;
   };
   button?: {
-    label: string;
+    /** 文字；与 `icon` 至少给一个。两个都有时视觉只显示 icon，label 进 aria / title */
+    label?: string;
+    /** 原始 SVG 图标 HTML；与 `label` 至少给一个 */
+    icon?: string;
     title?: string;
     danger?: boolean;
     /** 按钮额外 class（顶栏用 `wp-btn`，悬浮工具条留空用默认样式） */
@@ -95,6 +100,14 @@ export class SlotRegistry<E> {
       .map((entry) => entry.item);
   }
 
+  /** 运行时显示 / 隐藏某插槽项，返回是否找到；调用方负责重绘宿主 */
+  setVisible(slot: SlotName, id: string, visible: boolean): boolean {
+    const entry = this.entries.find((candidate) => candidate.key === `${slot}:${id}`);
+    if (!entry) return false;
+    entry.item = { ...entry.item, visible };
+    return true;
+  }
+
   has(slot: SlotName): boolean {
     return this.entries.some((entry) => entry.item.slot === slot);
   }
@@ -107,12 +120,23 @@ export class SlotRegistry<E> {
   /** 拼出某插槽的 HTML；每项包在 `display:contents` 的定位壳里，不影响父级布局 */
   html(slot: SlotName, ctx: SlotContext<E>): string {
     return this.list(slot)
+      .filter((item) => item.visible !== false)
       .map((item) => {
-        const inner = item.button
-          ? `<button type="button"${item.button.buttonClass ? ` class="${escapeAttr(item.button.buttonClass)}"` : ''}${
-              item.button.danger ? ' data-slot-danger="1"' : ''
-            } title="${escapeAttr(item.button.title ?? item.button.label)}">${escapeHtml(item.button.label)}</button>`
-          : item.render?.(ctx) ?? '';
+        let inner = '';
+        if (item.button) {
+          const label = item.button.label?.trim() ?? '';
+          const icon = item.button.icon?.trim() ?? '';
+          if (!label && !icon) return '';
+          const aria = label || item.button.title || '按钮';
+          const dangerClass = item.button.danger ? ' wp-btn--danger' : '';
+          inner = `<button type="button"${item.button.buttonClass ? ` class="${escapeAttr(
+            item.button.buttonClass
+          )}"` : ''}${dangerClass}${item.button.danger ? ' data-slot-danger="1"' : ''} aria-label="${escapeAttr(
+            aria
+          )}" title="${escapeAttr(item.button.title ?? label)}">${icon || escapeHtml(label)}</button>`;
+        } else {
+          inner = item.render?.(ctx) ?? '';
+        }
         if (!inner) return '';
         return `<span class="wp-slot-item" data-slot-item="${escapeAttr(item.id)}" style="display:contents">${inner}</span>`;
       })

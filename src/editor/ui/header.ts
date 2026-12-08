@@ -1,5 +1,6 @@
 /**
- * 顶栏视图：工程名、撤销 / 重做、粘贴、导入导出、几何指纹、状态文本、插件按钮槽。
+ * 顶栏视图：工程名、状态文本；动作组由 `actionsHtml()` 挂到舞台栏 `wp-stage-bar`。
+ * 撤销 / 重做、工程操作与插件按钮都在 `wp-actions` 里。
  *
  * 依赖的是一个窄端口 `HeaderHost`，不是 `EditorApp`：
  * - 视图不知道工程怎么存、撤销栈怎么维护，只知道「点了要发生什么」；
@@ -34,11 +35,38 @@ export interface HeaderHost {
   fingerprint(): void;
 }
 
+/** 内建顶栏动作 id；`editor.setHeaderButtonVisible` 用它隐藏 / 显示固定按钮 */
+export const HEADER_ACTION_IDS = [
+  'undo',
+  'redo',
+  'clearPage',
+  'paste',
+  'import',
+  'exportProject',
+  'fingerprint',
+  'exportSite'
+] as const;
+
+export type HeaderActionId = (typeof HEADER_ACTION_IDS)[number];
+
+const HEADER_ACTION_SELECTORS: Record<HeaderActionId, string> = {
+  undo: '#wp-undo',
+  redo: '#wp-redo',
+  clearPage: '#wp-clear-page',
+  paste: '#wp-paste',
+  import: '#wp-import',
+  exportProject: '#wp-save-json',
+  fingerprint: '#wp-fingerprint',
+  exportSite: '#wp-export'
+};
+
 type StatusTone = 'dirty' | 'error';
 
 export class HeaderView {
   private root: HTMLElement | null = null;
   private documentBound = false;
+  /** 被 API 隐藏的内建动作：remount 后继续生效 */
+  private readonly hiddenActions = new Set<HeaderActionId>();
   private refs: {
     name: HTMLInputElement;
     status: HTMLElement;
@@ -69,7 +97,13 @@ export class HeaderView {
       )}">
       <span id="wp-status" class="wp-status">${escapeHtml(t('header.saved'))}</span>
       <span class="wp-header-spacer"></span>
-      <div class="wp-actions">
+    </div>`;
+  }
+
+  /** 动作组：撤销 / 重做 / 清空、工程操作与插件按钮槽。挂在 `wp-stage-bar` 下。 */
+  actionsHtml(): string {
+    const { t } = this.host;
+    return `<div class="wp-actions" id="wp-header-actions">
         <button id="wp-undo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(t('header.undo'))}" title="${escapeAttr(
           t('header.undo')
         )} ⌘Z">${ICON.undo}</button>
@@ -99,8 +133,7 @@ export class HeaderView {
           t('header.exportSite')
         )}</button>
         <span id="wp-header-slot" class="wp-header-slot"></span>
-      </div>
-    </div>`;
+      </div>`;
   }
 
   /** 骨架插进 DOM 之后调用：查一次元素、绑一次事件，之后不再查 */
@@ -129,6 +162,7 @@ export class HeaderView {
     };
     this.refs = refs;
     this.root = root;
+    for (const id of this.hiddenActions) this.applyActionVisible(id, false);
 
     refs.name.addEventListener('change', () => {
       this.host.renameProject(refs.name.value.trim());
@@ -183,6 +217,25 @@ export class HeaderView {
     if (!this.refs || this.refs.confirm.hidden) return;
     this.refs.confirm.hidden = true;
     this.refs.clear.setAttribute('aria-expanded', 'false');
+  }
+
+  /** 显示 / 隐藏内建动作；内建按钮 id 契约不变，只切 `hidden` */
+  setActionVisible(id: HeaderActionId, visible: boolean): boolean {
+    if (visible) this.hiddenActions.delete(id);
+    else this.hiddenActions.add(id);
+    return this.applyActionVisible(id, visible);
+  }
+
+  isActionVisible(id: HeaderActionId): boolean {
+    return !this.hiddenActions.has(id);
+  }
+
+  private applyActionVisible(id: HeaderActionId, visible: boolean): boolean {
+    const button = this.root?.querySelector<HTMLElement>(HEADER_ACTION_SELECTORS[id]);
+    if (!button) return false;
+    button.hidden = !visible;
+    if (id === 'clearPage' && !visible) this.hideClearConfirm();
+    return true;
   }
 
   /** 撤销 / 重做按钮的可用态（每次提交、撤销、重做后调用） */

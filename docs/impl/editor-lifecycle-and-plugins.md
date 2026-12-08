@@ -97,7 +97,7 @@ mountEditor(host, project, {
 
 | 插槽 | 宿主 | 常见用法 |
 |---|---|---|
-| `header` | 顶栏右侧 `#wp-header-slot` | 插件按钮（`addHeaderButton` 是它的糖） |
+| `header` | 舞台栏 `wp-stage-bar` 的动作组 `#wp-header-slot` | 插件按钮（`addHeaderButton` 是它的糖） |
 | `inspector-tab` | 右侧检查器页签行 | 插件页签，app 画按钮，插件只给内容 |
 | `rail-group` | 左侧片段库（“任意元素”之前） | 自定义一段卡片/快捷按钮 |
 | `float-bar` | 画布选中节点的悬浮工具条 | 追加一个动作按钮 |
@@ -194,7 +194,8 @@ mountEditor(host, project, { change: { coalesceMs: 60, maxWaitMs: 400 } });
 | `editor.on / once / off / emit` | 类型化事件订阅，返回取消函数 |
 | `editor.addStyles(id, css)` | 注入插件自带样式（`<style data-wp-plugin-style="<id>">`），同 id 覆盖，`destroy()` 自动移除 |
 | `editor.refreshSlot(slot)` | 重绘某个插槽并触发 `update`；销毁后调用无副作用 |
-| `editor.addHeaderButton({id,label,title,onClick})` | `addSlot({slot:'header', button:{…}})` 的糖 |
+| `editor.addHeaderButton({id,label?,icon?,title?,order?,danger?,visible?,onClick})` | 追加顶栏按钮；`icon` 传原始 SVG，`label` 是缺图标时的文字，两者不能都为空 |
+| `editor.setHeaderButtonVisible(id, visible)` | 动态显隐内建或自定义顶栏按钮；内建 id：`undo/redo/clearPage/paste/import/exportProject/fingerprint/exportSite` |
 | `editor.onDestroy(cb)` | 倒序执行，异常被捕获 |
 | `editor.notify(text)` | 唯一的推荐反馈入口 |
 | `editor.getPluginHistory()` | 读持久化的激活快照 |

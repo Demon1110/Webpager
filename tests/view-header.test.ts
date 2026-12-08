@@ -31,7 +31,7 @@ function headerHost(overrides: Partial<HeaderHost> = {}): HeaderHost & { calls: 
 function mountHeader(host: HeaderHost): { view: HeaderView; root: HTMLElement } {
   const root = document.createElement('div');
   const view = new HeaderView(host);
-  root.innerHTML = view.html();
+  root.innerHTML = view.html() + view.actionsHtml();
   document.body.append(root);
   view.mount(root);
   return { view, root };
@@ -139,6 +139,20 @@ describe('HeaderView', () => {
     expect(status.dataset.tone).toBeUndefined();
     view.setStatus('未保存', 'dirty');
     expect(status.dataset.tone).toBe('dirty');
+  });
+
+  it('内建动作可以按 API 隐藏 / 恢复，且清空浮层会先收起', () => {
+    const { view, root } = mountHeader(headerHost());
+    const clear = root.querySelector('#wp-clear-page') as HTMLButtonElement;
+    clear.click();
+    expect(view.setActionVisible('clearPage', false)).toBe(true);
+    expect(clear.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('#wp-clear-confirm')?.hidden).toBe(true);
+
+    expect(view.setActionVisible('paste', false)).toBe(true);
+    expect(root.querySelector<HTMLElement>('#wp-paste')?.hidden).toBe(true);
+    expect(view.setActionVisible('paste', true)).toBe(true);
+    expect(root.querySelector<HTMLElement>('#wp-paste')?.hidden).toBe(false);
   });
 
   it('relabel 按当前语言重写按钮文案与提示，不动工程名', () => {

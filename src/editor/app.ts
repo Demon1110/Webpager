@@ -98,7 +98,7 @@ import { registerCssFields, registerCssGroup, type CssField } from './style/cssP
 import { baseCss, buildBaseCss } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
-import { HeaderView } from './ui/header';
+import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header';
 import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
@@ -1076,23 +1076,59 @@ export class EditorApp {
     delete this.slotDisposers[name];
   }
 
-  /** 顶栏扩展点：插件追加自己的按钮，返回移除函数 */
+  /**
+   * 顶栏扩展点：追加一个按钮，返回移除函数。
+   *
+   * - `icon` 传原始 SVG 字符串（可直接用 `ICON.xxx`），`label` 是图标缺失时的可见文字；
+   *   两者都有时视觉只显示图标，`label` / `title` 仍用于 aria 与悬停提示；两者不能都为空。
+   * - `order` 只调整自定义按钮之间的顺序（越小越靠前）；内建按钮位置固定在其前面。
+   * - `danger` 给按钮加危险态配色；`visible` 控制首次是否显示。
+   * - 内建动作 id（`undo` / `redo` / `clearPage` / `paste` / `import` / `exportProject` /
+     `fingerprint` / `exportSite`）保留，不允许自定义按钮占用。
+   */
   addHeaderButton(action: {
     id: string;
-    label: string;
+    label?: string;
+    icon?: string;
     title?: string;
+    order?: number;
+    danger?: boolean;
+    visible?: boolean;
     onClick: (editor: EditorApp) => void;
   }): () => void {
+    const label = action.label?.trim() ?? '';
+    const icon = action.icon?.trim() ?? '';
+    if (!label && !icon) throw new Error(`顶栏按钮 ${action.id} 必须提供 icon 或 label`);
+    if ((HEADER_ACTION_IDS as readonly string[]).includes(action.id)) {
+      throw new Error(`顶栏按钮 id ${action.id} 与内建动作冲突`);
+    }
     return this.addSlot({
       id: action.id,
       slot: 'header',
+      order: action.order,
+      visible: action.visible ?? true,
       button: {
-        label: action.label,
+        label,
+        icon,
         title: action.title,
+        danger: action.danger,
         buttonClass: 'wp-btn',
         onClick: (editor) => action.onClick(editor)
       }
     });
+  }
+
+  /**
+   * 动态显示 / 隐藏顶栏按钮。支持内建动作 id 与 `addHeaderButton` 注册的 id；
+   * 内建按钮只切 `hidden`，自定义按钮重绘 `header` 插槽。
+   */
+  setHeaderButtonVisible(id: string, visible: boolean): boolean {
+    if ((HEADER_ACTION_IDS as readonly string[]).includes(id)) {
+      return this.header.setActionVisible(id as HeaderActionId, visible);
+    }
+    const found = this.slots.setVisible('header', id, visible);
+    if (found) this.refreshSlot('header');
+    return found;
   }
 
   /** 注册销毁回调（插件清理监听/按钮用），返回取消注册函数 */
@@ -1442,6 +1478,7 @@ export class EditorApp {
         <span class="wp-stage-bar-spacer"></span>
         <span class="wp-chip" id="wp-canvas-meta">${this.t('节点数', { count: 0 })}</span>
         <span class="wp-chip" id="wp-class-meta">${this.t('类名数', { count: 0 })}</span>
+        ${this.header.actionsHtml()}
       </div>
       <div class="wp-stage-scroll">
         <div class="wp-canvas-frame" id="wp-canvas-frame">
