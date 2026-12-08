@@ -8,7 +8,7 @@
  * 边界：视图决定"什么时候调 commit / preview"，值是内联还是来自样式规则由宿主 `valueOf()` 决定。
  */
 import type { ElementNode } from '../../model/types';
-import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, type CssField } from '../../style/cssProps';
+import { CSS_FIELDS, CSS_GROUPS, cssField, isCssFieldVisible, isKnownCssProp, isValidCssValue, type CssConditionContext, type CssField } from '../../style/cssProps';
 import { escapeAttr, escapeHtml } from '../../util/escape';
 import type { Translate } from '../inspector';
 
@@ -42,6 +42,8 @@ export interface CssHost {
   valueOf(prop: string): string;
   /** 画布上的计算值，用于"继承自父级"提示 */
   computedOf(prop: string): string;
+  /** 父元素画布计算值：flex/grid 子项属性按父级 display 显隐 */
+  parentComputedOf?(prop: string): string;
   /** 控件本体 HTML + 控件 id（外层 label 与重置按钮由这里出） */
   controlBody(field: CssField, ask: CssControlAsk): { id: string; html: string };
   /** 控件接管整行交互时返回 true；返回 false 表示走通用 `data-css` 绑定 */
@@ -50,6 +52,15 @@ export interface CssHost {
   preview(prop: string, value: string | null): void;
   rerender(): void;
   toast(message: string): void;
+}
+
+function visibilityContext(host: CssHost): CssConditionContext {
+  return {
+    valueOf: (prop) => host.valueOf(prop),
+    computedOf: (prop) => host.computedOf(prop),
+    parentComputedOf: (prop) => host.parentComputedOf?.(prop) ?? '',
+    tag: host.node.tag
+  };
 }
 
 /** 一行样式的占位文案：给了 hint 用 hint，可继承属性没设值时显示计算值 */
@@ -65,10 +76,11 @@ export function cssRowHtml(host: CssHost, field: CssField, hooks: CssRowHooks): 
   const { t } = host;
   const raw = host.valueOf(field.prop);
   const set = raw.trim() !== '';
+  const visible = isCssFieldVisible(field, visibilityContext(host));
   const control = host.controlBody(field, { value: raw, set, placeholder: placeholderOf(host, field), hooks });
   return `<div class="wp-css-row ${set ? 'is-set' : ''}" data-css-prop="${escapeAttr(field.prop)}" data-css-control="${escapeAttr(
     control.id
-  )}">
+  )}" ${visible ? '' : 'hidden'}>
       <label class="wp-css-label" title="${escapeAttr(field.prop)}">${escapeHtml(t(field.label))}${
         field.inherited ? `<span class="wp-css-inherit" title="${escapeAttr(t('CSS 可继承属性'))}">↧</span>` : ''
       }</label>
@@ -87,7 +99,8 @@ export function cssPanelHtml(host: CssHost, declaredProps: string[]): string {
   const noopHooks: CssRowHooks = { commit: () => undefined, preview: () => undefined, rerender: () => undefined };
   const groups = CSS_GROUPS.map((group, index) => {
     const fields = CSS_FIELDS.filter((field) => field.group === group.id);
-    const hasValue = fields.some((field) => host.valueOf(field.prop).trim() !== '');
+    const visibleFields = fields.filter((field) => isCssFieldVisible(field, visibilityContext(host)));
+    const hasValue = visibleFields.some((field) => host.valueOf(field.prop).trim() !== '');
     return `<details class="wp-css-group" ${hasValue || (index === 0 && setCount === 0) ? 'open' : ''}>
         <summary>${t(group.label)}${hasValue ? `<span class="wp-css-dot" title="${escapeAttr(t('本组有设置'))}"></span>` : ''}</summary>
         <div class="wp-css-body">${fields.map((field) => cssRowHtml(host, field, noopHooks)).join('')}</div>
@@ -123,6 +136,15 @@ export function cssPanelHtml(host: CssHost, declaredProps: string[]): string {
     </details>`;
 }
 
+/** 依赖属性变化后原地同步显隐，不重绘面板，保住焦点与滚动位置 */
+function syncCssVisibility(container: HTMLElement, host: CssHost): void {
+  for (const row of container.querySelectorAll<HTMLElement>('.wp-css-row[data-css-prop]')) {
+    const field = cssField(row.dataset.cssProp!);
+    if (!field) continue;
+    row.hidden = !isCssFieldVisible(field, visibilityContext(host));
+  }
+}
+
 /** 面板渲染后绑定交互：自定义控件优先接管，其余走通用 `data-css` 三件套 */
 export function bindCssPanel(container: HTMLElement, host: CssHost): void {
   const markRow = (control: HTMLElement, set: boolean): void => {
@@ -136,10 +158,12 @@ export function bindCssPanel(container: HTMLElement, host: CssHost): void {
     commit: (value, options) => {
       host.commit(prop, value, options);
       markRow(row, value !== null && String(value).trim() !== '');
+      syncCssVisibility(container, host);
     },
     preview: (value) => {
       host.preview(prop, value);
       markRow(row, value !== null && String(value).trim() !== '');
+      syncCssVisibility(container, host);
     },
     rerender: () => host.rerender()
   });
@@ -174,6 +198,7 @@ export function bindCssPanel(container: HTMLElement, host: CssHost): void {
       const next = value === '' ? null : value;
       if (commit) host.commit(prop, next);
       else host.preview(prop, next);
+      syncCssVisibility(container, host);
       return true;
     };
     control.addEventListener('input', () => apply(false));

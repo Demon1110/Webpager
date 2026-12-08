@@ -306,6 +306,88 @@ describe('CSS 段', () => {
     };
   }
 
+  it('display 决定 flex / grid 关联字段显隐：flex 出方向，grid 出模板列', () => {
+    const values: Record<string, string> = { display: 'flex' };
+    const host = cssHost(values);
+    document.body.innerHTML = cssPanelHtml(host, ['display']);
+
+    expect(document.querySelector<HTMLElement>('[data-css-prop="flex-direction"]')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="grid-template-columns"]')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="justify-content"]')!.hidden).toBe(false);
+
+    values.display = 'grid';
+    const display = document.querySelector<HTMLInputElement>('[data-css="display"]')!;
+    bindCssPanel(document.body, host);
+    display.value = 'grid';
+    display.dispatchEvent(new Event('change'));
+
+    expect(document.querySelector<HTMLElement>('[data-css-prop="flex-direction"]')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="grid-template-columns"]')!.hidden).toBe(false);
+  });
+
+  it('flex 不换行时隐藏多行对齐，换行后才出现', () => {
+    const values: Record<string, string> = { display: 'flex', 'flex-wrap': 'nowrap' };
+    const host = cssHost(values);
+    document.body.innerHTML = cssPanelHtml(host, ['display', 'flex-wrap']);
+    bindCssPanel(document.body, host);
+
+    expect(document.querySelector<HTMLElement>('[data-css-prop="align-content"]')!.hidden).toBe(true);
+    values['flex-wrap'] = 'wrap';
+    const control = document.querySelector<HTMLInputElement>('[data-css="flex-wrap"]')!;
+    control.value = 'wrap';
+    control.dispatchEvent(new Event('change'));
+    expect(document.querySelector<HTMLElement>('[data-css-prop="align-content"]')!.hidden).toBe(false);
+  });
+
+  it('静态定位隐藏 inset，背景图出现后才出背景尺寸', () => {
+    const values: Record<string, string> = {};
+    const host = cssHost(values);
+    host.computedOf = (prop) => (prop === 'background-image' ? 'none' : `computed-${prop}`);
+    document.body.innerHTML = cssPanelHtml(host, []);
+    bindCssPanel(document.body, host);
+
+    expect(document.querySelector<HTMLElement>('[data-css-prop="top"]')!.hidden).toBe(true);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="background-size"]')!.hidden).toBe(true);
+
+    values.position = 'absolute';
+    values['background-image'] = 'url(hero.webp)';
+    const position = document.querySelector<HTMLInputElement>('[data-css="position"]')!;
+    position.value = 'absolute';
+    position.dispatchEvent(new Event('change'));
+    const image = document.querySelector<HTMLInputElement>('[data-css="background-image"]')!;
+    image.value = 'url(hero.webp)';
+    image.dispatchEvent(new Event('change'));
+
+    expect(document.querySelector<HTMLElement>('[data-css-prop="top"]')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="background-size"]')!.hidden).toBe(false);
+  });
+
+  it('flex / grid 子项属性按父级 display 显隐', () => {
+    const flexHost = cssHost();
+    flexHost.parentComputedOf = (prop) => (prop === 'display' ? 'flex' : '');
+    document.body.innerHTML = cssPanelHtml(flexHost, []);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="flex-grow"]')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="grid-column"]')!.hidden).toBe(true);
+
+    const gridHost = cssHost();
+    gridHost.parentComputedOf = (prop) => (prop === 'display' ? 'grid' : '');
+    document.body.innerHTML = cssPanelHtml(gridHost, []);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="grid-column"]')!.hidden).toBe(false);
+    expect(document.querySelector<HTMLElement>('[data-css-prop="flex-grow"]')!.hidden).toBe(true);
+  });
+
+  it('object-fit 只在替换元素上出现', () => {
+    const imageHost = cssHost();
+    imageHost.node = node({ tag: 'img' });
+    const html = cssPanelHtml(imageHost, []);
+    expect(html).toContain('data-css-prop="object-fit"');
+    const section = cssPanelHtml(cssHost(), []);
+    expect(section).toContain('data-css-prop="object-fit"');
+    // 非替换元素：行保留在 schema 里但带 hidden
+    document.body.innerHTML = section;
+    expect(document.querySelector<HTMLElement>('[data-css-prop="object-fit"]')!.hidden).toBe(true);
+  });
+
   it('有值的组默认展开，自定义属性单列一组并计入 chip', () => {
     const html = cssPanelHtml(cssHost({ 'font-size': '14px', '--brand': 'red' }), ['font-size', '--brand']);
     expect(html).toContain('section.cssCount:2');

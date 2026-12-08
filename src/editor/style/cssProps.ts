@@ -15,6 +15,35 @@ export type CssGroupId = 'layout' | 'size' | 'spacing' | 'typography' | 'backgro
  */
 export type CssFieldType = 'text' | 'number' | 'color' | 'select' | (string & {});
 
+/** 字段之间的动态依赖：display=flex 才出 flex 方向，position 非 static 才出 inset */
+export interface CssFieldCondition {
+  /** 依赖的属性名 */
+  prop?: string;
+  /** 取值命中任意一项即可 */
+  equals?: string[];
+  /** 取值不等于任意一项即可 */
+  notEquals?: string[];
+  /** 是否有值 */
+  presence?: 'empty' | 'value';
+  /** 本级为空时是否退回画布计算值（类名/全局样式生效的场景），默认 true */
+  computed?: boolean;
+  /** 依赖属性是否取父元素（flex/grid 子项属性用） */
+  parent?: boolean;
+  allOf?: CssFieldCondition[];
+  anyOf?: CssFieldCondition[];
+}
+
+export interface CssConditionContext {
+  /** 本级声明值 */
+  valueOf(prop: string): string;
+  /** 画布计算值，用于类名或继承生效的场景 */
+  computedOf(prop: string): string;
+  /** 父元素画布计算值；不提供时按空值处理 */
+  parentComputedOf?(prop: string): string;
+  /** 当前节点标签，配合 `tags` 过滤 */
+  tag?: string;
+}
+
 export interface CssField {
   /** CSS 属性名，同时是 `inlineStyle` 的键 */
   prop: string;
@@ -30,6 +59,10 @@ export interface CssField {
   from?: string;
   /** 面板隐藏但保留在 schema 里（例如靠复合控件管理的那几条） */
   hidden?: boolean;
+  /** 只在这些标签上出现 */
+  tags?: string[];
+  /** 动态依赖：不满足时整行隐藏，但已写入的值保留 */
+  when?: CssFieldCondition;
   /** 附加参数，交给控件自己解释（单位集合、预设列表、步长…） */
   meta?: Record<string, unknown>;
 }
@@ -58,43 +91,59 @@ const f = (
   extra: Partial<CssField> = {}
 ): CssField => ({ prop, label, group, type, ...extra });
 
+const FLEX_DISPLAY: CssFieldCondition = { prop: 'display', equals: ['flex', 'inline-flex'] };
+const GRID_DISPLAY: CssFieldCondition = { prop: 'display', equals: ['grid', 'inline-grid'] };
+const BOX_LAYOUT: CssFieldCondition = { prop: 'display', equals: ['flex', 'inline-flex', 'grid', 'inline-grid'] };
+const POSITIONED: CssFieldCondition = { prop: 'position', equals: ['relative', 'absolute', 'fixed', 'sticky'] };
+const FLEX_PARENT: CssFieldCondition = { parent: true, prop: 'display', equals: ['flex', 'inline-flex'] };
+const BOX_PARENT: CssFieldCondition = { parent: true, prop: 'display', equals: ['flex', 'inline-flex', 'grid', 'inline-grid'] };
+const GRID_PARENT: CssFieldCondition = { parent: true, prop: 'display', equals: ['grid', 'inline-grid'] };
+
 export const CSS_FIELDS: CssField[] = [
   // ---------- 布局 ----------
   f('display', 'display', 'layout', 'select', {
     options: ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'none']
   }),
   f('flex-direction', 'flex 方向', 'layout', 'select', {
-    options: ['row', 'row-reverse', 'column', 'column-reverse']
+    options: ['row', 'row-reverse', 'column', 'column-reverse'],
+    when: FLEX_DISPLAY
   }),
-  f('flex-wrap', 'flex 换行', 'layout', 'select', { options: ['nowrap', 'wrap', 'wrap-reverse'] }),
+  f('flex-wrap', 'flex 换行', 'layout', 'select', { options: ['nowrap', 'wrap', 'wrap-reverse'], when: FLEX_DISPLAY }),
   f('justify-content', '主轴对齐', 'layout', 'select', {
-    options: ['flex-start', 'center', 'flex-end', 'space-between', 'space-around', 'space-evenly']
+    options: ['flex-start', 'center', 'flex-end', 'space-between', 'space-around', 'space-evenly'],
+    when: BOX_LAYOUT
   }),
   f('align-items', '交叉轴对齐', 'layout', 'select', {
-    options: ['stretch', 'flex-start', 'center', 'flex-end', 'baseline']
+    options: ['stretch', 'flex-start', 'center', 'flex-end', 'baseline'],
+    when: BOX_LAYOUT
   }),
   f('align-content', '多行对齐', 'layout', 'select', {
-    options: ['stretch', 'flex-start', 'center', 'flex-end', 'space-between', 'space-around']
+    options: ['stretch', 'flex-start', 'center', 'flex-end', 'space-between', 'space-around'],
+    when: {
+      anyOf: [{ allOf: [FLEX_DISPLAY, { prop: 'flex-wrap', notEquals: ['nowrap'] }] }, GRID_DISPLAY]
+    }
   }),
-  f('justify-items', '网格单元对齐', 'layout', 'select', { options: ['start', 'center', 'end', 'stretch'] }),
-  f('place-items', 'place-items', 'layout', 'text', { hint: 'center / start end' }),
+  f('justify-items', '网格单元对齐', 'layout', 'select', { options: ['start', 'center', 'end', 'stretch'], when: GRID_DISPLAY }),
+  f('place-items', 'place-items', 'layout', 'text', { hint: 'center / start end', when: GRID_DISPLAY }),
   f('align-self', '自身对齐', 'layout', 'select', {
-    options: ['auto', 'stretch', 'flex-start', 'center', 'flex-end', 'baseline']
+    options: ['auto', 'stretch', 'flex-start', 'center', 'flex-end', 'baseline'],
+    when: BOX_PARENT
   }),
-  f('flex-grow', 'flex-grow', 'layout', 'number'),
-  f('flex-shrink', 'flex-shrink', 'layout', 'number'),
-  f('flex-basis', 'flex-basis', 'layout', 'text', { hint: 'auto / 0 / 200px' }),
-  f('order', 'order', 'layout', 'number'),
-  f('gap', 'gap', 'layout', 'text', { hint: '16px / 1rem' }),
-  f('row-gap', '行间距', 'layout', 'text'),
-  f('column-gap', '列间距', 'layout', 'text'),
-  f('grid-template-columns', 'grid 列', 'layout', 'text', { hint: 'repeat(3, 1fr)' }),
-  f('grid-template-rows', 'grid 行', 'layout', 'text'),
+  f('flex-grow', 'flex-grow', 'layout', 'number', { when: FLEX_PARENT }),
+  f('flex-shrink', 'flex-shrink', 'layout', 'number', { when: FLEX_PARENT }),
+  f('flex-basis', 'flex-basis', 'layout', 'text', { hint: 'auto / 0 / 200px', when: FLEX_PARENT }),
+  f('order', 'order', 'layout', 'number', { when: BOX_PARENT }),
+  f('gap', 'gap', 'layout', 'text', { hint: '16px / 1rem', when: BOX_LAYOUT }),
+  f('row-gap', '行间距', 'layout', 'text', { when: BOX_LAYOUT }),
+  f('column-gap', '列间距', 'layout', 'text', { when: BOX_LAYOUT }),
+  f('grid-template-columns', 'grid 列', 'layout', 'text', { hint: 'repeat(3, 1fr)', when: GRID_DISPLAY }),
+  f('grid-template-rows', 'grid 行', 'layout', 'text', { when: GRID_DISPLAY }),
   f('grid-auto-flow', 'grid 流向', 'layout', 'select', {
-    options: ['row', 'column', 'dense', 'row dense', 'column dense']
+    options: ['row', 'column', 'dense', 'row dense', 'column dense'],
+    when: GRID_DISPLAY
   }),
-  f('grid-column', 'grid-column', 'layout', 'text', { hint: '1 / 3' }),
-  f('grid-row', 'grid-row', 'layout', 'text', { hint: 'auto / span 2' }),
+  f('grid-column', 'grid-column', 'layout', 'text', { hint: '1 / 3', when: GRID_PARENT }),
+  f('grid-row', 'grid-row', 'layout', 'text', { hint: 'auto / span 2', when: GRID_PARENT }),
 
   // ---------- 尺寸 ----------
   f('width', 'width', 'size', 'text', { hint: 'auto / 100% / 320px' }),
@@ -107,8 +156,15 @@ export const CSS_FIELDS: CssField[] = [
   f('overflow', 'overflow', 'size', 'select', { options: ['visible', 'hidden', 'clip', 'scroll', 'auto'] }),
   f('overflow-x', 'overflow-x', 'size', 'select', { options: ['visible', 'hidden', 'scroll', 'auto'] }),
   f('overflow-y', 'overflow-y', 'size', 'select', { options: ['visible', 'hidden', 'scroll', 'auto'] }),
-  f('object-fit', 'object-fit', 'size', 'select', { options: ['fill', 'contain', 'cover', 'none', 'scale-down'] }),
-  f('object-position', 'object-position', 'size', 'text', { hint: 'center / top' }),
+  f('object-fit', 'object-fit', 'size', 'select', {
+    options: ['fill', 'contain', 'cover', 'none', 'scale-down'],
+    tags: ['img', 'video', 'iframe', 'object']
+  }),
+  f('object-position', 'object-position', 'size', 'text', {
+    hint: 'center / top',
+    tags: ['img', 'video', 'iframe', 'object'],
+    when: { prop: 'object-fit', equals: ['contain', 'cover', 'none', 'scale-down'] }
+  }),
 
   // ---------- 间距 ----------
   f('padding', 'padding', 'spacing', 'text', { hint: '16px 24px' }),
@@ -146,15 +202,22 @@ export const CSS_FIELDS: CssField[] = [
   f('color', '文字颜色', 'typography', 'color', { inherited: true }),
   f('white-space', '空白处理', 'typography', 'select', { options: ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line'] }),
   f('word-break', '断行', 'typography', 'select', { options: ['normal', 'break-all', 'keep-all', 'break-word'] }),
-  f('list-style-type', '列表符号', 'typography', 'text', { hint: 'disc / none', inherited: true }),
+  f('list-style-type', '列表符号', 'typography', 'text', { hint: 'disc / none', inherited: true, tags: ['ul', 'ol', 'li'] }),
 
   // ---------- 背景 ----------
   f('background-color', '背景色', 'background', 'color'),
   f('background-image', '背景图', 'background', 'text', { hint: 'url(assets/x.webp) / linear-gradient(...)' }),
-  f('background-size', '背景尺寸', 'background', 'text', { hint: 'cover / contain' }),
-  f('background-position', '背景位置', 'background', 'text', { hint: 'center' }),
+  f('background-size', '背景尺寸', 'background', 'text', {
+    hint: 'cover / contain',
+    when: { prop: 'background-image', presence: 'value', notEquals: ['none'] }
+  }),
+  f('background-position', '背景位置', 'background', 'text', {
+    hint: 'center',
+    when: { prop: 'background-image', presence: 'value', notEquals: ['none'] }
+  }),
   f('background-repeat', '背景重复', 'background', 'select', {
-    options: ['no-repeat', 'repeat', 'repeat-x', 'repeat-y']
+    options: ['no-repeat', 'repeat', 'repeat-x', 'repeat-y'],
+    when: { prop: 'background-image', presence: 'value', notEquals: ['none'] }
   }),
 
   // ---------- 边框 ----------
@@ -177,14 +240,20 @@ export const CSS_FIELDS: CssField[] = [
   f('position', 'position', 'position', 'select', {
     options: ['static', 'relative', 'absolute', 'fixed', 'sticky']
   }),
-  f('top', 'top', 'position', 'text'),
-  f('right', 'right', 'position', 'text'),
-  f('bottom', 'bottom', 'position', 'text'),
-  f('left', 'left', 'position', 'text'),
-  f('inset', 'inset', 'position', 'text', { hint: '0' }),
+  f('top', 'top', 'position', 'text', { when: POSITIONED }),
+  f('right', 'right', 'position', 'text', { when: POSITIONED }),
+  f('bottom', 'bottom', 'position', 'text', { when: POSITIONED }),
+  f('left', 'left', 'position', 'text', { when: POSITIONED }),
+  f('inset', 'inset', 'position', 'text', { hint: '0', when: POSITIONED }),
   f('z-index', 'z-index', 'position', 'number'),
-  f('float', 'float', 'position', 'select', { options: ['none', 'left', 'right'] }),
-  f('clear', 'clear', 'position', 'select', { options: ['none', 'left', 'right', 'both'] })
+  f('float', 'float', 'position', 'select', {
+    options: ['none', 'left', 'right'],
+    when: { parent: true, prop: 'display', notEquals: ['flex', 'inline-flex', 'grid', 'inline-grid'] }
+  }),
+  f('clear', 'clear', 'position', 'select', {
+    options: ['none', 'left', 'right', 'both'],
+    when: { parent: true, prop: 'display', notEquals: ['flex', 'inline-flex', 'grid', 'inline-grid'] }
+  })
 ];
 
 const BY_PROP = new Map<string, CssField>();
@@ -238,6 +307,29 @@ export function cssField(prop: string): CssField | undefined {
 
 export function fieldsOfGroup(group: CssGroupId): CssField[] {
   return CSS_FIELDS.filter((field) => field.group === group).map((field) => BY_PROP.get(field.prop) ?? field);
+}
+
+function conditionMatches(condition: CssFieldCondition, context: CssConditionContext): boolean {
+  if (condition.allOf && !condition.allOf.every((child) => conditionMatches(child, context))) return false;
+  if (condition.anyOf && !condition.anyOf.some((child) => conditionMatches(child, context))) return false;
+  if (!condition.prop) return true;
+  const declared = condition.parent ? '' : context.valueOf(condition.prop).trim();
+  const computed = condition.parent
+    ? (context.parentComputedOf?.(condition.prop) ?? '')
+    : context.computedOf(condition.prop);
+  const raw = declared || (condition.computed === false ? '' : computed.trim());
+  const value = raw.toLowerCase();
+  if (condition.presence === 'empty' && value !== '') return false;
+  if (condition.presence === 'value' && value === '') return false;
+  if (condition.equals && !condition.equals.some((item) => item.toLowerCase() === value)) return false;
+  if (condition.notEquals && condition.notEquals.some((item) => item.toLowerCase() === value)) return false;
+  return true;
+}
+
+/** 字段是否应在当前元素上出现：标签过滤 + 依赖条件；插件字段同样适用 */
+export function isCssFieldVisible(field: CssField, context: CssConditionContext): boolean {
+  if (field.tags && (!context.tag || !field.tags.includes(context.tag))) return false;
+  return !field.when || conditionMatches(field.when, context);
 }
 
 /** 面板要渲染的全部字段（已解析继承、去掉 hidden） */

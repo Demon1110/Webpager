@@ -263,6 +263,14 @@ describe('C. 命令 / 片段 / 设备 / 状态 / 组件能力', () => {
     expect(() => app.addHeaderButton({ id: 'undo', label: '撤销', onClick: () => undefined })).toThrow(/冲突/);
   });
 
+  it('顶栏图标按钮启动后仍带提示文案（不被受限闸门清空）', () => {
+    const { host } = mount();
+    const paste = host.querySelector<HTMLButtonElement>('#wp-paste')!;
+    expect(paste.disabled).toBe(false);
+    expect(paste.title).not.toBe('');
+    expect(paste.title).toBe(paste.getAttribute('aria-label'));
+  });
+
   it('getState 与组件能力运行时改', () => {
     const { app } = mount();
     app.Nodes.add('div');

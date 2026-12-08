@@ -319,6 +319,13 @@ export class EditorApp {
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
+  /**
+   * 本实例的浮层容器：弹窗 / 抽屉 / 悬浮工具条 / 拖拽残影都挂这里，不直接 `document.body`。
+   *
+   * 之前全部挂 body 且用 `document.querySelector('.wp-modal-overlay')` 查找，
+   * 同页第二个编辑器会把第一个的弹窗删掉——对外发 lib 之后这是必然踩到的坑。
+   */
+  private readonly portal: HTMLElement;
   /** 顶栏视图：工程名 / 撤销重做 / 导入导出 / 状态文本 */
   private readonly header: HeaderView;
   /** 页面视图：页面页签 + 导航编辑器 */
@@ -2647,10 +2654,11 @@ export class EditorApp {
     const restricted = this.runtimeMode === 'restricted';
     for (const id of ['#wp-paste', '#wp-rail-paste']) {
       const button = this.root.querySelector<HTMLButtonElement>(id);
-      if (button) {
-        button.disabled = restricted;
-        button.title = restricted ? this.t('受限模式下不可用：Tailwind 运行时未生效') : '';
-      }
+      if (!button) continue;
+      // 先记下模板里写好的提示，退出受限模式时还原；不能直接赋空串，否则 title 被抹掉
+      button.dataset.gateTitle ??= button.title;
+      button.disabled = restricted;
+      button.title = restricted ? this.t('受限模式下不可用：Tailwind 运行时未生效') : button.dataset.gateTitle;
     }
   }
 
@@ -4199,6 +4207,10 @@ export class EditorApp {
       node,
       valueOf: (prop) => this.cssValueOf(node, prop),
       computedOf: (prop) => this.computedStyleOf(node.id, prop),
+      parentComputedOf: (prop) => {
+        const parent = this.parentOf(node.id);
+        return parent ? this.computedStyleOf(parent.id, prop) : '';
+      },
       controlBody: (field, ask) => {
         const control = this.styleControls.forField(field);
         return {

@@ -54,6 +54,20 @@ interface StyleRule {
 - 底部新增表单：选择器 + 作用域（本页 / 全局）+ 声明文本 + 「添加规则」，同选择器覆盖。
 - 元素面板「样式 · CSS」读的是「规则 + 内联」合并值，写入默认进本页样式集；删属性时同步清老工程的内联声明。
 
+## 关联属性显隐
+
+`CSS_FIELDS` 的字段可带 `when` / `tags`，面板按当前元素动态显示相关属性，已写入的值在行隐藏时保留：
+
+- `display`：`flex / inline-flex` 出 flex 方向、换行、主轴/交叉轴对齐、gap；`grid / inline-grid` 出 grid 模板列/行、流向、单元对齐、place-items；flex 只有换行后才出多行对齐。
+- 子项属性看父级 `display`：父级 flex 出 flex-grow/shrink/basis，父级 flex/grid 出 align-self、order、grid-column/row；父级是 flex/grid 时隐藏 float/clear。
+- `position` 非 static 才出 top/right/bottom/left/inset。
+- `background-image` 有实际图片（计算值不是 `none`）才出背景尺寸/位置/重复。
+- `object-fit` 只在 `img/video/iframe/object` 上出现，`object-position` 还要 object-fit 非 fill。
+- `list-style-type` 只在 `ul/ol/li` 上出现。
+
+改 `display` / `flex-wrap` / `position` / `background-image` 等控制属性时，面板原地同步显隐，不整块重绘，输入焦点与滚动位置保持不变。
+
+
 ## 已知边界
 
 - 不支持 `@media` / `@supports` / 嵌套规则；需要响应式请继续用断点隐藏与 Tailwind 前缀。

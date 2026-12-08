@@ -125,7 +125,7 @@ export class HeaderView {
             </div>
           </div>
         </span>
-        <button id="wp-paste" class="wp-btn" type="button" aria-label="${escapeHtml(t('header.pasteFragment'))}">${ICON.paste}</button>
+        <button id="wp-paste" class="wp-btn" type="button" title="${escapeHtml(t('header.pasteFragment'))}" aria-label="${escapeHtml(t('header.pasteFragment'))}">${ICON.paste}</button>
         <button id="wp-import" class="wp-btn" type="button" title="${escapeHtml(t('header.importProject'))}" aria-label="${escapeHtml(t('header.importProject'))}">${ICON.upload}</button>
         <button id="wp-save-json" class="wp-btn" type="button" title="${escapeHtml(t('header.exportProject'))}" aria-label="${escapeHtml(t('header.exportProject'))}">${ICON.download}</button>
         <button id="wp-fingerprint" class="wp-btn" type="button" title="${escapeHtml(t('几何指纹'))}" aria-label="${escapeHtml(t('几何指纹'))}">${ICON.target}</button>
@@ -252,23 +252,31 @@ export class HeaderView {
     else delete this.refs.status.dataset.tone;
   }
 
-  /** 切语言：按钮文案与提示重新取一遍，不重建骨架（工程名与状态保持原样） */
+  /** 切语言：按钮的 title / aria-label 与状态文案重新取一遍，不重建骨架（工程名与状态保持原样） */
   relabel(): void {
     const refs = this.refs;
     if (!refs) return;
     const { t } = this.host;
-    refs.paste.innerHTML = `${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}`;
-    refs.import.innerHTML = `${ICON.upload} ${escapeHtml(t('header.importProject'))}`;
-    refs.saveJson.innerHTML = `${ICON.download} ${escapeHtml(t('header.exportProject'))}`;
-    refs.export.innerHTML = `${ICON.package} ${escapeHtml(t('header.exportSite'))}`;
-    refs.fingerprint.innerHTML = `${ICON.target} ${escapeHtml(t('几何指纹'))}`;
-    for (const [button, key] of [
+    // 动作按钮只放图标，文案全在 title / aria-label 上，切语言不能再往按钮里塞文字
+    const labeled: Array<[HTMLButtonElement, string]> = [
       [refs.undo, 'header.undo'],
       [refs.redo, 'header.redo'],
-      [refs.clear, 'header.clearPage']
-    ] as const) {
-      button.setAttribute('aria-label', t(key));
-      button.title = t(key);
+      [refs.clear, 'header.clearPage'],
+      [refs.paste, 'header.pasteFragment'],
+      [refs.import, 'header.importProject'],
+      [refs.saveJson, 'header.exportProject'],
+      [refs.export, 'header.exportSite'],
+      [refs.fingerprint, '几何指纹']
+    ];
+    for (const [button, key] of labeled) {
+      const label = t(key);
+      button.setAttribute('aria-label', label);
+      if (button.dataset.gateTitle === undefined) button.title = label;
+      else {
+        // 受限闸门把这颗按钮的提示接管了：只更新底稿，等闸门开关时再刷
+        button.dataset.gateTitle = label;
+        if (!button.disabled) button.title = label;
+      }
     }
     refs.name.setAttribute('aria-label', t('工程名称'));
     refs.confirmText.textContent = t('header.clearConfirmTitle');

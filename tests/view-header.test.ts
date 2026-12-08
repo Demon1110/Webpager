@@ -62,6 +62,20 @@ describe('HeaderView', () => {
     expect((root.querySelector('#wp-project-name') as HTMLInputElement).value).toBe('我的站点');
   });
 
+  it('图标按钮的 title / aria-label 取自文案，不是空串', () => {
+    const { root } = mountHeader(headerHost());
+    for (const [id, key] of [
+      ['wp-paste', 'header.pasteFragment'],
+      ['wp-import', 'header.importProject'],
+      ['wp-save-json', 'header.exportProject'],
+      ['wp-export', 'header.exportSite']
+    ] as const) {
+      const button = root.querySelector<HTMLButtonElement>(`#${id}`)!;
+      expect(button.title, id).toBe(key);
+      expect(button.getAttribute('aria-label'), id).toBe(key);
+    }
+  });
+
   it('mount 后按 host 的撤销状态置灰，之后可再刷新', () => {
     let canUndo = false;
     const { view, root } = mountHeader(headerHost({ canUndo: () => canUndo }));
@@ -166,7 +180,10 @@ describe('HeaderView', () => {
     lang = 'en';
     view.relabel();
 
-    expect(root.querySelector('#wp-export')?.textContent).toContain('en:header.exportSite');
+    expect(root.querySelector('#wp-export')?.getAttribute('title')).toBe('en:header.exportSite');
+    expect(root.querySelector('#wp-export')?.getAttribute('aria-label')).toBe('en:header.exportSite');
+    // 按钮只放图标，relabel 不能把文字塞回 innerHTML
+    expect(root.querySelector('#wp-export')?.textContent?.trim()).toBe('');
     expect(root.querySelector('#wp-undo')?.getAttribute('aria-label')).toBe('en:header.undo');
     expect(name.value).toBe('改过的名字');
     // relabel 不应重建骨架：同一个 input 节点还在，事件绑定也没丢

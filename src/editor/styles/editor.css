@@ -3134,7 +3134,8 @@ body.wp-is-dragging * {
   bottom: 0;
   left: 0;
   display: flex;
-  width: 330px;
+  /* 默认与左侧栏（panel 配置的 rail 宽度）等宽，拖动分栏时一起变；没有变量时退回 330px */
+  width: var(--wp-rail-w, 330px);
   max-width: 92vw;
   flex-direction: column;
   border-right: 1px solid #e2e8f0;

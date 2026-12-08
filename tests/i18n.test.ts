@@ -79,22 +79,25 @@ describe('配置与界面', () => {
     expect(resolved.messages['en-US']).toMatchObject({ header: { undo: 'Back' } });
   });
 
-  it('EditorApp 跟随 locale 渲染，setLocale 后页签与按钮变英文', () => {
+  it('EditorApp 跟随 locale 渲染，setLocale 后页签与图标按钮提示变英文', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const app = new EditorApp(host, createEmptyProject(), { locale: 'en-US' });
     const tabText = () =>
       [...host.querySelectorAll<HTMLElement>('[data-insp-tab="element"]')].map((el) => el.textContent?.trim())[0];
-    const exportBtn = () => host.querySelector<HTMLElement>('#wp-export')?.textContent?.trim();
+    // 顶栏图标按钮只放图标，文案走 title / aria-label（`relabel()` 只刷新 aria-label 与 tip）
+    const exportBtn = () => host.querySelector<HTMLElement>('#wp-export');
 
     expect(tabText()).toBe('Element');
-    expect(exportBtn()).toContain('Export site');
+    expect(exportBtn()?.getAttribute('aria-label')).toBe('Export site');
+    expect(exportBtn()?.getAttribute('title')).toBe('Export site');
     expect(document.documentElement.lang).toBe('en-US');
 
     app.setLocale('zh-CN');
     expect(document.documentElement.lang).toBe('zh-CN');
     expect(tabText()).toBe('元素设置');
-    expect(exportBtn()).toContain('导出站点');
+    expect(exportBtn()?.getAttribute('aria-label')).toBe('导出站点');
+    expect(exportBtn()?.getAttribute('title')).toBe('导出站点');
     app.destroy();
   });
 });
