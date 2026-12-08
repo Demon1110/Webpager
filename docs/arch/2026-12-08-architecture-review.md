@@ -246,7 +246,7 @@ export interface EditorPort {
 | **P2（已完成）** | 批 1–2 视图搬出：`ui/icons.ts`（图标常量）、`ui/header.ts`（`HeaderView` + `HeaderHost`）、`ui/pages.ts`（`PagesView` + `PagesHost` + `countNav`）；`app.ts` 只留组装与一行委托 | 新增 `tests/view-header.test.ts` 11 例，共 373 例全绿；`tsc` 与 `vite build` 干净；见 `docs/impl/view-split.md` |
 | **P3（已完成）** | 批 1：`ui/rail.ts`；批 2：`ui/canvas.ts`；批 3：`ui/inspector.ts`（外壳 + 页签 + 元素面板模板）；批 3b：`ui/inspector-sections/`（类名 / 属性 / 文字三段连同绑定）。CSS 属性面板留给 P5，因为它依赖吃 `EditorApp` 的样式控件注册表 | `app.ts` 5335 → 4840（含 P4 加的 50 行）；`view-rail` 9 + `view-canvas` 12 + `view-inspector` 12 + `inspector-sections` 14 例，共 429 例全绿 |
 | **P4（已完成）** | `editor.batch(fn)` 合并渲染（不合并历史）；画布「结构没变就不重写 DOM」——选中态/统计变化不再重建子树。原计划的节点级 diff **刻意不做**，理由见下 | 新增 `tests/batch.test.ts` 5 例 + `view-canvas` 四例；`app.ts` 4929 → 4980（batch 基础设施约 50 行，预算随实测上调一次，3b 后降回 4840） |
-| P5 | 注册表实例化（去 4 个单例）；CSS / i18n / runtime 拆分 | 多实例测试（同页两个编辑器互不干扰） |
+| **P5（进行中）** | 批 1：设备表 / 面板表改成编辑器实例，`RenderContext` 可注入设备表，新增 `tests/multi-instance.test.ts`；批 2 待做：`componentTypes` / `blockManager` 实例化，拆 CSS / i18n / tailwind runtime | 批 1：同页两编辑器互不干扰（5 例），共 434 例全绿；见 `docs/impl/p5-registries.md` |
 
 P4 的 `editor.batch()` 是顺手的高性价比项：现在插件循环插入 10 个节点会触发 10 次全量 `render()`，合并成一次即可，接口只需 `editor.batch(() => {...})`。
 

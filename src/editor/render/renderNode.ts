@@ -5,7 +5,7 @@
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
 import { componentTypes } from '../model/components';
-import { devices } from '../model/devices';
+import { devices, type DeviceBreakpoint } from '../model/devices';
 import type { SiteTheme } from '../model/theme';
 import { themeBootScript } from '../model/themeSwitch';
 import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project } from '../model/types';
@@ -49,6 +49,11 @@ export interface RenderContext {
    * 里选择器为 `.wp-n-<id>` 的规则。与意图 / 内联声明同一层，排在两者中间。
    */
   ruleDecls?: Map<string, string[]>;
+  /**
+   * 设备表：断点隐藏要按它的顺序与媒体条件生成。
+   * 编辑器会显式传入自己的实例；纯函数调用方（片段快照 / 单测）不传就用内置四档。
+   */
+  devices?: DeviceBreakpoint[];
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
@@ -199,14 +204,18 @@ function classesInHtml(html: string): string[] {
 }
 
 /** 断点档 → 媒体查询区间（查设备表，插件新增的档位自动带上；无配额不加规则） */
-export function buildOverrideCss(overrides: Map<string, string[]>, hiddens?: Map<string, Breakpoint[]>): string {
+export function buildOverrideCss(
+  overrides: Map<string, string[]>,
+  hiddens?: Map<string, Breakpoint[]>,
+  table: DeviceBreakpoint[] = devices()
+): string {
   const blocks: string[] = [];
   for (const id of [...overrides.keys()].sort()) {
     const decls = overrides.get(id)!;
     if (decls.length === 0) continue;
     blocks.push(`.wp-page .${overrideClassOf(id)} { ${decls.join(' ')} }`);
   }
-  for (const device of devices()) {
+  for (const device of table) {
     const media = device.media;
     if (!media) continue;
     const ids = [...(hiddens?.entries() ?? [])]

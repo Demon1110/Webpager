@@ -43,7 +43,7 @@ import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprin
 import { DEFAULT_MESSAGES } from './i18n/messages';
 import { AssetManager } from './model/assets';
 import { componentTypes, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
-import { deviceManager, deviceOf, devices, registerDevice, type DeviceBreakpoint } from './model/devices';
+import { DeviceManager, type DeviceBreakpoint } from './model/devices';
 import { PageManager } from './model/pages';
 import {
     bumpSanitizeStats,
@@ -110,22 +110,14 @@ import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/at
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { PagesView } from './ui/pages';
-import { panelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
+import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { validate } from './validate/validators';
 
-/** 断点档的展示名（查设备表：`label` 带预览宽度，`range` 是媒体区间） */
-function bpLabel(bp: string): string {
-  const device = deviceOf(bp);
-  return device ? `${device.label} ${device.width}` : bp;
-}
-
 /** 类名 token 里已经设置了该档隐藏（`sm:hidden` 之类），面板要提示冲突 */
-function classHiddenBps(node: ElementNode): Breakpoint[] {
-  return devices()
-    .map((device) => device.id)
-    .filter((bp) => node.classList.includes(`${bp}:hidden`));
+function classHiddenBps(node: ElementNode, table: DeviceBreakpoint[]): Breakpoint[] {
+  return table.map((device) => device.id).filter((bp) => node.classList.includes(`${bp}:hidden`));
 }
 
 /** 工程里是否有 Tailwind / 自定义类名（受限模式据此拒绝导入） */
@@ -151,10 +143,10 @@ interface ViewportPreset {
   height?: number;
 }
 
-function viewportPresets(): ViewportPreset[] {
+function viewportPresets(table: DeviceBreakpoint[]): ViewportPreset[] {
   return [
     { id: 'auto', label: '自适应', width: 0 },
-    ...deviceManager.getAll().map((device) => ({
+    ...table.map((device) => ({
       id: device.id,
       label: device.label,
       width: device.width,
@@ -325,6 +317,17 @@ export class EditorApp {
   private floatBar: HTMLElement | null = null;
   private floatMenu: HTMLElement | null = null;
 
+  /**
+   * 本编辑器自己的设备表。
+   *
+   * 以前读的是 `model/devices.ts` 的模块级单例——同页两个编辑器会共享同一张表，
+   * 一个注册自定义断点，另一个的顶栏也会冒出这一档。现在每个实例一份。
+   */
+  private readonly deviceTable = new DeviceManager();
+
+  /** 本编辑器自己的左栏面板表（图标条 + 面板内容 + 面板按钮），同样不再共用单例 */
+  private readonly panelTable = new PanelManager();
+
   constructor(private readonly root: HTMLElement, project: Project, config: EditorConfig<EditorApp> = {}) {
     this.config = resolveEditorConfig<EditorApp>(config);
     // 内置文案包打底，宿主 / 插件的 messages 覆盖同名键
@@ -467,9 +470,9 @@ export class EditorApp {
       clone: (node) => cloneSubtree(node)
     });
     this.Devices = new DeviceFacade({
-      getAll: () => deviceManager.getAll(),
+      getAll: () => this.deviceTable.getAll(),
       add: (device) => {
-        const dispose = registerDevice(device);
+        const dispose = this.deviceTable.add(device);
         this.persistCustomDevices();
         return () => {
           dispose();
@@ -477,17 +480,17 @@ export class EditorApp {
         };
       },
       update: (id, patch) => {
-        const ok = deviceManager.update(id, patch);
+        const ok = this.deviceTable.update(id, patch);
         if (ok) this.persistCustomDevices();
         return ok;
       },
       remove: (id) => {
-        const ok = deviceManager.remove(id);
+        const ok = this.deviceTable.remove(id);
         if (ok) this.persistCustomDevices();
         return ok;
       },
-      breakpoints: () => deviceManager.breakpoints(),
-      onChange: (listener) => deviceManager.onChange(listener),
+      breakpoints: () => this.deviceTable.breakpoints(),
+      onChange: (listener) => this.deviceTable.onChange(listener),
       getSelected: () => this.viewportId,
       setSelected: (id) => this.setApiViewport(id)
     });
@@ -510,7 +513,7 @@ export class EditorApp {
     });
     setCustomFragments(loadCustomFragments());
     // 宿主配置里的自定义设备先注册，顶栏分段控件才能带上它们（必须在 shell 之前）
-    for (const device of this.config.devices) registerDevice(device);
+    for (const device of this.config.devices) this.deviceTable.add(device);
     // 视图只拿到窄端口（读状态 / 发意图），不认识 EditorApp 的私有状态
     this.header = new HeaderView({
       t: (path, params) => this.t(path, params),
@@ -551,8 +554,8 @@ export class EditorApp {
       categories: () => blockManager.getCategories(),
       itemsOf: (categoryId) => libraryItemsByCategory(categoryId),
       fragmentCount: () => allFragments().length,
-      panels: () => panelManager.getPanels(),
-      activePanel: () => panelManager.getActivePanel(),
+      panels: () => this.panelTable.getPanels(),
+      activePanel: () => this.panelTable.getActivePanel(),
       customPaneHtml: (panel, pending) => this.customPanelHtml(panel, pending),
       slotHtml: () => this.slots.html('rail-group', this.slotContext('rail-group')),
       mountSlots: (container) => this.mountSlot('rail-group', container),
@@ -579,12 +582,12 @@ export class EditorApp {
       scheme: () => this.theme().scheme,
       previewDark: () => this.previewDark,
       frame: () => {
-        const preset = viewportPresets().find((item) => item.id === this.viewportId);
+        const preset = viewportPresets(this.deviceTable.getAll()).find((item) => item.id === this.viewportId);
         return {
           id: this.viewportId,
           width: preset?.width ?? this.viewport,
           height: preset?.height ?? 0,
-          media: deviceManager.get(this.viewportId)?.media ?? ''
+          media: this.deviceTable.get(this.viewportId)?.media ?? ''
         };
       },
       afterRender: () => {
@@ -623,9 +626,9 @@ export class EditorApp {
 
     this.bindChrome();
     // 设备表是全局单例：注册 / 删除 / 改宽高后，顶栏尺寸控件与检查器一起刷新
-    this.offDevices = deviceManager.onChange(() => this.refreshViewportPresets());
+    this.offDevices = this.deviceTable.onChange(() => this.refreshViewportPresets());
     // 面板是运行时注册：插件 addPanel / addButton 后左栏自动重绘
-    this.offPanels = panelManager.onChange(() => this.renderRail());
+    this.offPanels = this.panelTable.onChange(() => this.renderRail());
     registerBuiltinControls(this.styleControls);
     this.registerBuiltinSpots();
     this.registerBuiltinCommands();
@@ -633,7 +636,7 @@ export class EditorApp {
     this.commands.onEvent((event) => this.events.emit('command:state', event));
     // 命令状态变化时刷新面板按钮高亮（只在真有命令按钮时重绘）
     this.events.on('command:state', () => {
-      if (panelManager.getPanels().some((panel) => panel.buttons.some((button) => button.command))) this.renderRail();
+      if (this.panelTable.getPanels().some((panel) => panel.buttons.some((button) => button.command))) this.renderRail();
     });
     this.applyFeatureFlags();
     this.lifecycle.advance('init');
@@ -768,7 +771,7 @@ export class EditorApp {
 
   /** 注册设备（插件 / 宿主用）：顶栏尺寸档、隐藏档勾选、导出媒体查询自动带上；可带自定义宽高 */
   registerDevice(device: DeviceBreakpoint): () => void {
-    const dispose = registerDevice(device);
+    const dispose = this.deviceTable.add(device);
     this.refreshViewportPresets();
     return () => {
       dispose();
@@ -776,9 +779,15 @@ export class EditorApp {
     };
   }
 
+  /** 断点档的展示名（查本编辑器的设备表：`label` 带预览宽度） */
+  private breakpointLabel(bp: string): string {
+    const device = this.deviceTable.get(bp);
+    return device ? `${device.label} ${device.width}` : bp;
+  }
+
   /** 当前设备表（含内置种子档与自定义档），宽高与媒体条件都在里面 */
   getDevices(): DeviceBreakpoint[] {
-    return devices();
+    return this.deviceTable.getAll();
   }
 
   /** 注册一个片段库条目（插件用）；`category` 可给分类 id 或 `{ id, label, open }`，不存在会自动建分类 */
@@ -822,32 +831,32 @@ export class EditorApp {
    * 传 `render` 就自带 HTML；只传 `buttons` 就渲染成按钮列。内置 `library` / `elements` 不可删除。
    */
   addPanel(input: RailPanelInput): RailPanel {
-    return panelManager.addPanel(input);
+    return this.panelTable.addPanel(input);
   }
 
   removePanel(id: string): boolean {
-    return panelManager.removePanel(id);
+    return this.panelTable.removePanel(id);
   }
 
   getPanels(): RailPanel[] {
-    return panelManager.getPanels();
+    return this.panelTable.getPanels();
   }
 
   getPanel(id: string): RailPanel | null {
-    return panelManager.getPanel(id);
+    return this.panelTable.getPanel(id);
   }
 
   setPanelVisible(id: string, visible: boolean): boolean {
-    return panelManager.setPanelVisible(id, visible);
+    return this.panelTable.setPanelVisible(id, visible);
   }
 
   /** 左侧图标条切换：同一时刻只显示一块面板内容（片段 / 素材 / 插件面板各自独立） */
   setActivePanel(id: string): boolean {
-    return panelManager.setActivePanel(id);
+    return this.panelTable.setActivePanel(id);
   }
 
   getActivePanel(): RailPanel | null {
-    return panelManager.getActivePanel();
+    return this.panelTable.getActivePanel();
   }
 
   /**
@@ -855,33 +864,33 @@ export class EditorApp {
    * 传 `icon` / `render` / `buttons` 即可，创建后默认只加图标，不抢当前面板。
    */
   addPanelCategory(input: RailPanelInput): RailPanel {
-    return panelManager.addPanel(input);
+    return this.panelTable.addPanel(input);
   }
 
   removePanelCategory(id: string): boolean {
-    return panelManager.removePanel(id);
+    return this.panelTable.removePanel(id);
   }
 
   getPanelCategories(): RailPanel[] {
-    return panelManager.getPanels();
+    return this.panelTable.getPanels();
   }
 
   /** 面板加按钮（GrapesJS `panel.get('buttons').add({...})`）：命令优先，其次 `onClick` */
   addPanelButton(panelId: string, button: PanelButton): PanelButton | null {
-    return panelManager.addButton(panelId, button);
+    return this.panelTable.addButton(panelId, button);
   }
 
   removePanelButton(panelId: string, buttonId: string): boolean {
-    return panelManager.removeButton(panelId, buttonId);
+    return this.panelTable.removeButton(panelId, buttonId);
   }
 
   getPanelButton(panelId: string, buttonId: string): PanelButton | null {
-    return panelManager.getButton(panelId, buttonId);
+    return this.panelTable.getButton(panelId, buttonId);
   }
 
   /** 手动切按钮高亮；有 `command` 的按钮渲染时以命令 `isActive()` 为准 */
   setPanelButtonActive(panelId: string, buttonId: string, active: boolean): boolean {
-    return panelManager.setButtonActive(panelId, buttonId, active);
+    return this.panelTable.setButtonActive(panelId, buttonId, active);
   }
 
   /** GrapesJS 风格入口：`editor.Keymaps.add / get / getAll / update / remove`，与 `editor.keymaps` 同一实例 */
@@ -1286,7 +1295,7 @@ export class EditorApp {
 
   /** 自定义设备落盘（内置档不写） */
   private persistCustomDevices(): void {
-    this.project.customDevices = deviceManager
+    this.project.customDevices = this.deviceTable
       .getAll()
       .filter((device) => !device.builtin)
       .map((device) => ({ ...device }));
@@ -1294,7 +1303,7 @@ export class EditorApp {
   }
 
   private setApiViewport(id: string): boolean {
-    if (id !== 'auto' && !deviceManager.get(id)) return false;
+    if (id !== 'auto' && !this.deviceTable.get(id)) return false;
     this.selectViewport(id);
     return true;
   }
@@ -1350,7 +1359,7 @@ export class EditorApp {
   /** 整体换工程（导入 / 插件 loadProjectData 共用），返回被展开的旧实例数 */
   private applyProject(next: Project): number {
     this.project = next;
-    for (const device of next.customDevices ?? []) registerDevice(device);
+    for (const device of next.customDevices ?? []) this.deviceTable.add(device);
     for (const page of this.project.pages) componentTypes.recognize(page.root);
     for (const [categoryId, open] of Object.entries(this.project.libraryOpen ?? {})) {
       blockManager.setCategoryOpen(categoryId, open, { silent: true });
@@ -1512,7 +1521,7 @@ export class EditorApp {
     this.must<HTMLElement>('#wp-rail-tabs').addEventListener('click', (event) => {
       const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-panel-tab]');
       if (!tab) return;
-      panelManager.setActivePanel(tab.dataset.panelTab!);
+      this.panelTable.setActivePanel(tab.dataset.panelTab!);
     });
 
     this.must<HTMLInputElement>('#wp-search').addEventListener('input', (event) => {
@@ -1656,7 +1665,7 @@ export class EditorApp {
       // 组件类型识别：老工程 / 外部导入的节点按标记补 componentType 与默认属性
       for (const page of this.project.pages) componentTypes.recognize(page.root);
       // 工程里存的自定义设备先注册，顶栏尺寸档与检查器才能跟上
-      for (const device of saved.customDevices ?? []) registerDevice(device);
+      for (const device of saved.customDevices ?? []) this.deviceTable.add(device);
       // 片段库分类折叠状态：静默灌入，等 render() 统一重绘
       for (const [categoryId, open] of Object.entries(saved.libraryOpen ?? {})) {
         blockManager.setCategoryOpen(categoryId, open, { silent: true });
@@ -1728,7 +1737,13 @@ export class EditorApp {
    */
   private expandLegacyInstances(): number {
     let count = 0;
-    const ctx: RenderContext = { mode: 'export', nav: this.project.nav, assets: this.project.assets, overrides: new Map() };
+    const ctx: RenderContext = {
+      mode: 'export',
+      nav: this.project.nav,
+      assets: this.project.assets,
+      devices: this.deviceTable.getAll(),
+      overrides: new Map()
+    };
     const walk = (node: Node): Node => {
       if (node.kind === 'text') return node;
       const copy: ElementNode = { ...node };
@@ -2366,7 +2381,7 @@ export class EditorApp {
 
   /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度都来自设备） */
   private viewportPresetsHtml(): string {
-    return viewportPresets()
+    return viewportPresets(this.deviceTable.getAll())
       .map(
         (preset) =>
           `<button type="button" data-viewport="${escapeAttr(preset.id)}"${
@@ -2385,7 +2400,7 @@ export class EditorApp {
 
   /** 切画布尺寸：尺寸来设备表，`data-wp-bp` 跟设备 id；高度有值就固定，否则跟内容 */
   private selectViewport(id: string): void {
-    const preset = viewportPresets().find((item) => item.id === id) ?? viewportPresets()[0];
+    const preset = viewportPresets(this.deviceTable.getAll()).find((item) => item.id === id) ?? viewportPresets(this.deviceTable.getAll())[0];
     this.viewportId = preset.id;
     this.viewport = preset.width;
     for (const sibling of this.root.querySelectorAll<HTMLElement>('[data-viewport]')) {
@@ -2407,7 +2422,7 @@ export class EditorApp {
       const keep = this.viewportId;
       seg.innerHTML = this.viewportPresetsHtml();
       this.bindViewportButtons();
-      this.selectViewport(viewportPresets().some((item) => item.id === keep) ? keep : 'auto');
+      this.selectViewport(viewportPresets(this.deviceTable.getAll()).some((item) => item.id === keep) ? keep : 'auto');
     }
     this.renderInspector();
   }
@@ -2569,6 +2584,7 @@ export class EditorApp {
       mode: 'editor',
       nav: this.project.nav,
       assets: this.project.assets,
+      devices: this.deviceTable.getAll(),
       resolveAssetSrc: (asset) => this.assetSrcById(asset.id),
       overrides,
       restricted: this.runtimeMode === 'restricted',
@@ -2577,7 +2593,7 @@ export class EditorApp {
     return {
       html: page.root.children?.length ? renderNode(page.root, ctx) : '',
       classNames: this.runtimeMode === 'restricted' ? [] : collectClassNames(page.root),
-      overrideCss: buildOverrideCss(overrides),
+      overrideCss: buildOverrideCss(overrides, undefined, this.deviceTable.getAll()),
       pageCss: genericRulesCss(page.styles),
       stats: {
         nodes: countNodes(page.root),
@@ -2836,8 +2852,8 @@ export class EditorApp {
 
   /** 面板按钮点击：优先走命令注册表，其次走插件回调 */
   private runPanelButton(panelId: string, buttonId: string): void {
-    const panel = panelManager.getPanel(panelId);
-    const button = panelManager.getButton(panelId, buttonId);
+    const panel = this.panelTable.getPanel(panelId);
+    const button = this.panelTable.getButton(panelId, buttonId);
     if (!panel || !button) return;
     if (button.command) {
       const result = this.runCommand(button.command);
@@ -3225,7 +3241,7 @@ export class EditorApp {
    * 自定义档可改宽高、删除；新增走“id + 标签 + 宽 + 高 + 媒体条件”一行表单。
    */
   private devicesPanelHtml(): string {
-    const rows = deviceManager
+    const rows = this.deviceTable
       .getAll()
       .map((device) => {
         const cover = device.width > 0 ? `${device.width}${device.height ? `×${device.height}` : ''}` : '自适应';
@@ -3248,7 +3264,7 @@ export class EditorApp {
         </div>`;
       })
       .join('');
-    return `<details class="wp-section"><summary>${this.t('设备管理器')}<span class="wp-chip">${deviceManager.getAll().length}</span></summary>
+    return `<details class="wp-section"><summary>${this.t('设备管理器')}<span class="wp-chip">${this.deviceTable.getAll().length}</span></summary>
       <div class="wp-section-body">
         ${rows}
         <div class="wp-device-add">
@@ -3944,9 +3960,9 @@ export class EditorApp {
       sourceFragmentName: node.sourceFragmentId ? getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId : null,
       asset: node.assetId ? this.project.assets[node.assetId] ?? null : null,
       features: { saveFragment: Boolean(this.config.features.saveFragment) },
-      breakpoints: deviceManager.breakpoints(),
-      classHiddenBpIds: classHiddenBps(node).map((bp) => bp),
-      breakpointLabel: (bp) => bpLabel(bp),
+      breakpoints: this.deviceTable.breakpoints(),
+      classHiddenBpIds: classHiddenBps(node, this.deviceTable.getAll()).map((bp) => bp),
+      breakpointLabel: (bp) => this.breakpointLabel(bp),
       imageReplaceable: Boolean(this.resolveImageTarget(node.id)),
       deinteractedNotice: node.deinteracted ? this.deinteractedNoticeHtml(node) : '',
       tabs,
@@ -3962,7 +3978,7 @@ export class EditorApp {
 
   /** 把设备管理器里的自定义档同步进工程（随 .wp.json 走，重开后顶栏仍在） */
   private syncCustomDevices(): void {
-    const custom = deviceManager.getAll().filter((device) => !device.builtin);
+    const custom = this.deviceTable.getAll().filter((device) => !device.builtin);
     if (custom.length > 0) this.project.customDevices = custom;
     else delete this.project.customDevices;
     this.persist();
@@ -3975,7 +3991,7 @@ export class EditorApp {
       const widthInput = row.querySelector<HTMLInputElement>('.wp-device-width');
       const heightInput = row.querySelector<HTMLInputElement>('.wp-device-height');
       const write = () => {
-        deviceManager.update(id, {
+        this.deviceTable.update(id, {
           width: Math.max(0, Number(widthInput?.value ?? 0)),
           height: Math.max(0, Number(heightInput?.value ?? 0))
         });
@@ -3984,7 +4000,7 @@ export class EditorApp {
       widthInput?.addEventListener('change', write);
       heightInput?.addEventListener('change', write);
       row.querySelector('[data-device-remove]')?.addEventListener('click', () => {
-        if (!deviceManager.remove(id)) {
+        if (!this.deviceTable.remove(id)) {
           this.toast(this.t('内置设备不能删除'));
           return;
         }
@@ -4005,14 +4021,14 @@ export class EditorApp {
         this.toast(this.t('设备 id 只能用小写字母 / 数字 / 连字符，且以字母开头'));
         return;
       }
-      if (deviceManager.get(id)) {
+      if (this.deviceTable.get(id)) {
         this.toast(this.t('设备 id 已存在'));
         return;
       }
       const width = Math.max(0, Number(widthInput.value || 0));
       const height = Math.max(0, Number(heightInput?.value || 0));
       const media = mediaInput?.value.trim() ?? '';
-      deviceManager.add({
+      this.deviceTable.add({
         id,
         label: labelInput?.value.trim() || id,
         width,
@@ -4262,7 +4278,7 @@ export class EditorApp {
             const next = new Set(clone.hidden ?? []);
             if (input.checked) next.add(breakpoint);
             else next.delete(breakpoint);
-            const ordered = devices()
+            const ordered = this.deviceTable.getAll()
           .map((device) => device.id)
           .filter((bp) => next.has(bp));
             if (ordered.length > 0) clone.hidden = ordered;
