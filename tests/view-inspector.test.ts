@@ -160,6 +160,8 @@ describe('元素面板', () => {
     // 属性段搬去独立页签后，元素页不再出现
     expect(html).not.toContain('data-panel="attrs"');
     expect(html).not.toContain('data-node-action');
+    // 页签条在头部之上（title 置顶，节点名/id 跟在下面）
+    expect(html.indexOf('wp-insp-tabs')).toBeLessThan(html.indexOf('wp-inspector-head'));
   });
 
   it('片段实例多出参数与插槽，且不再显示响应式隐藏', () => {

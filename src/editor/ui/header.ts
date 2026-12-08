@@ -125,13 +125,11 @@ export class HeaderView {
             </div>
           </div>
         </span>
-        <button id="wp-paste" class="wp-btn" type="button">${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}</button>
-        <button id="wp-import" class="wp-btn" type="button">${ICON.upload} ${escapeHtml(t('header.importProject'))}</button>
-        <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} ${escapeHtml(t('header.exportProject'))}</button>
-        <button id="wp-fingerprint" class="wp-btn" type="button">${ICON.target} ${escapeHtml(t('几何指纹'))}</button>
-        <button id="wp-export" class="wp-btn wp-btn--primary" type="button">${ICON.package} ${escapeHtml(
-          t('header.exportSite')
-        )}</button>
+        <button id="wp-paste" class="wp-btn" type="button" aria-label="${escapeHtml(t('header.pasteFragment'))}">${ICON.paste}</button>
+        <button id="wp-import" class="wp-btn" type="button" title="${escapeHtml(t('header.importProject'))}" aria-label="${escapeHtml(t('header.importProject'))}">${ICON.upload}</button>
+        <button id="wp-save-json" class="wp-btn" type="button" title="${escapeHtml(t('header.exportProject'))}" aria-label="${escapeHtml(t('header.exportProject'))}">${ICON.download}</button>
+        <button id="wp-fingerprint" class="wp-btn" type="button" title="${escapeHtml(t('几何指纹'))}" aria-label="${escapeHtml(t('几何指纹'))}">${ICON.target}</button>
+        <button id="wp-export" class="wp-btn wp-btn--primary" type="button" title="${escapeHtml(t('header.exportSite'))}" aria-label="${escapeHtml(t('header.exportSite'))}">${ICON.package}</button>
         <span id="wp-header-slot" class="wp-header-slot"></span>
       </div>`;
   }

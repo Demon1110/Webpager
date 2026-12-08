@@ -1475,10 +1475,8 @@ textarea {
   border-left: 1px solid var(--wp-border);
 }
 
+/* 头部排在页签之后，随内容滚动；吸顶的是上面的页签条 */
 .wp-inspector-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   padding: var(--wp-space-3) var(--wp-space-4);
   background: var(--wp-card);
   border-bottom: 1px solid var(--wp-border-soft);
@@ -1486,6 +1484,9 @@ textarea {
 
 /* 检查器页签：页面设置 / 站点主题 / 元素设置 / 属性（插件页签追加在后） */
 .wp-insp-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: grid;
   /* 页签数量由插件决定：等分当前列数，第三页签不会掉到下一行 */
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));

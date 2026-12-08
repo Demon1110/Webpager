@@ -168,14 +168,14 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
   const hiddenIds = node.hidden ?? [];
   const conflicts = input.classHiddenBpIds;
 
-  return `${inspectorHeadHtml({
-    title: `&lt;${escapeHtml(node.tag)}&gt;`,
-    sub: elementSubtitle(node, input.sourceFragmentName)
-  })}
+  return `${input.tabs}
+
+      ${inspectorHeadHtml({
+        title: `&lt;${escapeHtml(node.tag)}&gt;`,
+        sub: elementSubtitle(node, input.sourceFragmentName)
+      })}
 
       ${input.deinteractedNotice}
-
-      ${input.tabs}
 
       <details class="wp-section" open><summary>${t('section.layers')}</summary>
         <div class="wp-section-body">
@@ -352,11 +352,11 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
 /** 属性模式：只放 HTML 标签属性，外观仍在「元素设置」页签 */
 export function elementPropsInspectorHtml(input: ElementPropsInspectorInput): string {
   const { t, node } = input;
-  return `${inspectorHeadHtml({
-    title: `&lt;${escapeHtml(node.tag)}&gt;`,
-    sub: elementSubtitle(node, input.sourceFragmentName)
-  })}
-        ${input.tabs}
+  return `${input.tabs}
+        ${inspectorHeadHtml({
+          title: `&lt;${escapeHtml(node.tag)}&gt;`,
+          sub: elementSubtitle(node, input.sourceFragmentName)
+        })}
         <div class="wp-insp-props">
           ${input.attrsPanel}
           <p class="wp-empty-hint">${t(
@@ -374,11 +374,11 @@ export function pageInspectorHtml(opts: {
   navEditor: string;
 }): string {
   const { t } = opts;
-  return `${inspectorHeadHtml({
-    title: t('检查器'),
-    sub: opts.elementTag ? `当前选中 &lt;${escapeHtml(opts.elementTag)}&gt;` : '未选中节点'
-  })}
-        ${opts.tabs}
+  return `${opts.tabs}
+        ${inspectorHeadHtml({
+          title: t('检查器'),
+          sub: opts.elementTag ? `当前选中 &lt;${escapeHtml(opts.elementTag)}&gt;` : '未选中节点'
+        })}
         ${opts.pageSettings}
         ${opts.navEditor}
         <p class="wp-empty-hint">${t(
@@ -389,22 +389,22 @@ export function pageInspectorHtml(opts: {
 /** 站点主题模式 */
 export function themeInspectorHtml(opts: { t: Translate; elementTag: string | null; tabs: string; themePanel: string }): string {
   const { t } = opts;
-  return `${inspectorHeadHtml({
-    title: t('站点主题'),
-    sub: t('全局默认值 · 不影响已设类名的节点')
-  })}
-        ${opts.tabs}
+  return `${opts.tabs}
+        ${inspectorHeadHtml({
+          title: t('站点主题'),
+          sub: t('全局默认值 · 不影响已设类名的节点')
+        })}
         <div class="wp-insp-theme">${opts.themePanel}</div>`;
 }
 
 /** 未选中元素：右侧保持上下文语境，不再常驻站点主题 */
 export function emptyInspectorHtml(opts: { t: Translate; tabs: string }): string {
   const { t } = opts;
-  return `${inspectorHeadHtml({
-    title: t('未选中元素'),
-    sub: t('在画布中选择元素后查看属性、样式与结构')
-  })}
-        ${opts.tabs}
+  return `${opts.tabs}
+        ${inspectorHeadHtml({
+          title: t('未选中元素'),
+          sub: t('在画布中选择元素后查看属性、样式与结构')
+        })}
         <div class="wp-insp-empty">
           <p class="wp-empty-hint">${t('站点主题与站点导航在左侧「站点设置」里。')}</p>
         </div>`;
@@ -419,11 +419,11 @@ export function pluginInspectorHtml(opts: {
   /** 整段 `<span class="wp-slot-item" data-slot-item=…>` ，由宿主按插槽上下文拼好 */
   slotItemHtml: string;
 }): string {
-  return `${inspectorHeadHtml({
-    title: escapeHtml(opts.label),
-    sub: opts.elementTag ? `当前选中 &lt;${escapeHtml(opts.elementTag)}&gt;` : '未选中节点'
-  })}
-          ${opts.tabs}
+  return `${opts.tabs}
+          ${inspectorHeadHtml({
+            title: escapeHtml(opts.label),
+            sub: opts.elementTag ? `当前选中 &lt;${escapeHtml(opts.elementTag)}&gt;` : '未选中节点'
+          })}
           <div class="wp-insp-plugin-body" id="wp-insp-plugin-body">
             ${opts.slotItemHtml}
           </div>`;
