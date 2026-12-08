@@ -64,7 +64,7 @@ function harness(options: Options = {}) {
     </div>
     <span id="wp-canvas-meta"></span><span id="wp-class-meta"></span>`;
   document.body.append(root);
-  return { view: new CanvasView(host), root, state };
+  return { view: new CanvasView(host), root, state, payload };
 }
 
 beforeEach(() => {
@@ -157,5 +157,65 @@ describe('CanvasView', () => {
     const { view, root } = harness();
     root.querySelector('#wp-canvas')!.remove();
     expect(() => view.render()).toThrow(/画布缺少元素/);
+  });
+
+  describe('结构没变就不重写 DOM', () => {
+    /** 数 #wp-canvas 的 innerHTML 被赋值几次 */
+    function countWrites(root: HTMLElement) {
+      const canvas = root.querySelector<HTMLElement>('#wp-canvas')!;
+      const counter = { writes: 0 };
+      // 记次数但仍走真实 setter，否则 DOM 不会真的解析出来
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML')!;
+      Object.defineProperty(canvas, 'innerHTML', {
+        configurable: true,
+        get: () => desc.get!.call(canvas) as string,
+        set: (value: string) => {
+          counter.writes += 1;
+          desc.set!.call(canvas, value);
+        }
+      });
+      return counter;
+    }
+
+    it('同一份 HTML 只写一次，节点对象保持不变', () => {
+      const { view, root } = harness();
+      const counter = countWrites(root);
+      view.render();
+      const node = root.querySelector('[data-wp-id="n1"]');
+      view.render();
+      expect(counter.writes).toBe(1);
+      expect(root.querySelector('[data-wp-id="n1"]')).toBe(node);
+    });
+
+    it('只换选中时不重写，旧选中类要摘掉', () => {
+      const { view, root, state } = harness({ selected: 'n2' });
+      const counter = countWrites(root);
+      view.render();
+      expect(root.querySelector('[data-wp-id="n2"]')?.classList.contains('wp-selected')).toBe(true);
+
+      state.selected = 'n1';
+      view.render();
+      expect(counter.writes).toBe(1);
+      expect(root.querySelector('[data-wp-id="n1"]')?.classList.contains('wp-selected')).toBe(true);
+      expect(root.querySelector('[data-wp-id="n2"]')?.classList.contains('wp-selected')).toBe(false);
+    });
+
+    it('结构真变了就重写', () => {
+      const { view, root, payload } = harness();
+      const counter = countWrites(root);
+      view.render();
+      payload.html = '<p data-wp-id="n9">改了</p>';
+      view.render();
+      expect(counter.writes).toBe(2);
+      expect(root.querySelector('[data-wp-id="n9"]')?.textContent).toBe('改了');
+    });
+
+    it('样式文本变了但结构没变时，样式标签照样更新', () => {
+      const { view, payload } = harness();
+      view.render();
+      payload.overrideCss = '.wp-n-1{color:blue}';
+      view.render();
+      expect(document.getElementById('wp-overrides')?.textContent).toBe('.wp-n-1{color:blue}');
+    });
   });
 });

@@ -61,6 +61,7 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 - 留在 `app.ts` 的只剩 `canvasPayload()`：搭 `RenderContext`、算 `buildOverrideCss` / `genericRulesCss` / `countNodes` / 运行时统计。这些是"懂节点树"和"懂 Tailwind 运行时"的活，不该进视图。
 - `applyCanvasScheme` / `applyViewportBreakpoint` / `applyViewportSize` 三个方法保留为一行动词委托——它们各有 2–4 个调用点，改调用点没有收益。
 - 顺手修掉一处隐性重复：原来 `renderCanvas` 先 `applyViewportBreakpoint`、而 `selectViewport` 又调 `applyViewportSize` + `applyViewportBreakpoint`，两条路径各自补一遍；现在 `applyBreakpoint()` 内部统一带上 `applyFrameSize()`，只有一条路。
+- P4 给这一层补了结构签名缓存：`render()` 记住上次写进画布的 HTML，结构相同就只换 `.wp-selected` 与样式标签。视图内部的事，端口不用改。细节见 `docs/impl/commit-pipeline.md`。
 
 ### P3 批 3：检查器（外壳 + 元素面板）
 
@@ -70,7 +71,41 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 - `SPACING_OPTIONS` / `SWATCHES` 两个常量表搬进视图（只服务检查器）。
 - `bpLabel` / `classHiddenBps` 留在 app：它们要查设备表与类名 token，属于"数据口径"，视图只接收算好的 `breakpoints` 与 `classHiddenBpIds`。
 
+### P3 批 3b：类名 / 属性 / 文字三段（连同绑定）
+
+批 3 只搬了外壳，四个子面板还以字符串形式注入。批 3b 把其中**三段连同绑定**一起搬到
+`ui/inspector-sections/`，每段一个文件、一个窄端口：
+
+| 文件 | 行数 | 内容 | 端口 |
+| --- | --- | --- | --- |
+| `classes.ts` | 120 | token 面板 + 增删、同组替换提示 | `ClassesHost`：`t` / `node` / `restricted` / `isPageRoot` / `applyClasses` / `toast` |
+| `attrs.ts` | 130 | 分组 trait 表、其他属性、新增表单 | `AttrsHost`：`t` / `node` / `setAttr` / `setField` / `addAttr` |
+| `text.ts` | 40 | 唯一文本子节点的就地编辑 | `TextHost`：`t` / `node` / `previewText` / `commitText` |
+
+三段的分法遵循同一条边界：**视图决定"什么时候调哪个回调"，数据口径留在宿主**。
+
+- `attrs.ts` 不知道「布尔属性用空串、URL 属性清空时保留空值」——那是 `writeAttr()` 在 `app.ts` 里的事。
+  所以 `setAttr(key, 'true', true)` 这种调用从视图传出去，落成 `checked=""` 还是 `checked="true"` 由宿主定。
+- `text.ts` 的 `previewText` / `commitText` 分开：输入只改内存 + 重绘画布，`change` 才入撤销栈。
+  这个语义原来埋在 `bindInspector` 的两个监听器里，现在成了端口的一部分，看名字就知道。
+- `classes.ts` 自己保留 `classifyToken` 判断——"运行时认不认这个类"是这一段的展示逻辑，
+  但它调用 `applyClasses(nodeId, tokens)`，写哪个节点、走不走 `keepInspector` 全在宿主。
+
+**CSS 属性面板没有跟着搬**，这是刻意的：它的每一行都来自 `styleControls.forField(field).render({ editor: this, ... })`
+——控件注册表直接吃 `EditorApp` 实例。要搬它，先得把控件 API 从"传编辑器"改成"传一组回调"，
+那是 P5 拆注册表时的活。现在硬搬只会让 `ui/` 反向依赖 `app.ts`，正好违反 P0 立的规则。
+
+检查器相关的其余方法留在 `app.ts`：`cssPanelHtml` / `cssRowHtml` / `cssValueOf` / `commitCssValue` /
+`previewCssValue` / `bindStyleEditor`，以及 `bindInspector` 里的 `data-hidden`、`data-prop`、`data-anim`、
+`data-intent` 与 alt 段。它们要么依赖样式控件注册表，要么依赖片段参数表，都不属于"排版"。
+
 ## 测试
+
+`tests/inspector-sections.test.ts`，14 例（三段各一组，全部用假 host + 真 DOM 事件）：
+
+- 类名 7 例：token 与未知标黄、页面根不给输入框、受限模式禁用、回车合并写回、同组冲突提示、✕ 移除、重复添加只提示不写回。
+- 属性 5 例：分组与「其他属性」、布尔 trait 渲染成 checkbox、改值走 `setAttr(…, true)`、重置用 `null` 表示删除、新增属性名转小写交给宿主校验。
+- 文字 2 例：`soleTextChild` 的"恰好一个"判定（两个文本子节点不出这一段）、`input` 只预览 / `change` 才提交。
 
 `tests/view-header.test.ts`，11 例，全部用假 host，不需要 `EditorApp`：
 
@@ -93,8 +128,8 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 41 文件 405 例全绿；`npx vite build` 通过（85 modules / 351.82 kB / gzip 120.61 kB）。
-- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1 后）→ 5130（P3 批 2 后）→ 4929（P3 批 3 后）。
+- `npx tsc --noEmit` 干净；`npx vitest run` 43 文件 429 例全绿；`npx vite build` 通过（354.03 kB / gzip 121.52 kB）。
+- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）。
 
 P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。
 

@@ -91,15 +91,14 @@ import { probeTailwindRuntime, type RuntimeMode } from './runtime/probe';
 import type { ImportResult } from './storage/projectIO';
 import { downloadProject, importProject, projectFileName, serializeProject } from './storage/projectIO';
 import { ProjectStore } from './storage/projectStore';
-import { attrFieldsFor, BOOLEAN_ATTRS, groupTraits, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
-import { classifyToken, mergeClassTokens, removeClassToken } from './style/classTokens';
+import { BOOLEAN_ATTRS, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
 import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from './style/controls';
 import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
 import { baseCss, buildBaseCss } from './styles/base';
-import { groupKey, parseUtilityClass } from './tailwind/parseUtilityClass';
-import { generateUtilityCss, mountTailwindRuntime, ruleForClass, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
 import { HeaderView } from './ui/header';
+import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
     inspectorTabsHtml,
@@ -107,6 +106,9 @@ import {
     pluginInspectorHtml,
     themeInspectorHtml
 } from './ui/inspector';
+import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
+import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
+import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { PagesView } from './ui/pages';
 import { panelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
@@ -295,6 +297,10 @@ export class EditorApp {
   private localizing = false;
   /** `withSilent` 的嵌套深度：>0 时提交不入撤销栈 */
   private silentDepth = 0;
+  /** `batch()` 的嵌套深度：>0 时提交只排队重绘 */
+  private batchDepth = 0;
+  /** 批量期间攒下的重绘粒度 */
+  private batchPending: Granularity | null = null;
   /** 画布预览的深浅状态：`switch` 模式下点切换按钮只改它，不动工程主题 */
   private previewDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -1796,8 +1802,10 @@ export class EditorApp {
       id: 'render',
       order: 20,
       run: (_editor, ctx) => {
+        if (ctx.granularity === 'none') return;
+        // 批量期间的排队由 `render` / `renderCanvas` 自己处理，这里只做粒度分派
         if (ctx.granularity === 'full') this.render();
-        else if (ctx.granularity === 'canvas') this.renderCanvas();
+        else this.renderCanvas();
       }
     });
     this.effects.use({
@@ -1881,6 +1889,42 @@ export class EditorApp {
     } finally {
       this.silentDepth -= 1;
     }
+  }
+
+  /**
+   * 批量改动：期间每次提交照常入栈、落盘、广播，但**不重绘**；
+   * 结束时按最高粒度补一次。嵌套调用只在最外层收口。
+   *
+   * 撤销粒度不变——`batch` 合并的是渲染，不是历史：里面 10 次提交仍是 10 步可撤销。
+   *
+   * ```ts
+   * editor.batch(() => {
+   *   for (const block of blocks) editor.Component.add(block);
+   * });
+   * ```
+   */
+  batch<T>(fn: () => T): T {
+    this.batchDepth += 1;
+    try {
+      return fn();
+    } finally {
+      this.batchDepth -= 1;
+      if (this.batchDepth === 0) this.flushBatch();
+    }
+  }
+
+  /** 收口一次排队的重绘：`full` 盖过 `canvas` */
+  private flushBatch(): void {
+    const granularity = this.batchPending;
+    this.batchPending = null;
+    if (!granularity || this.lifecycle.is('destroyed')) return;
+    if (granularity === 'full') this.render();
+    else this.renderCanvas();
+  }
+
+  /** 批量期间的粒度合并：全量一旦出现就保持全量 */
+  private queueRender(granularity: Granularity): void {
+    this.batchPending = this.batchPending === 'full' || granularity === 'full' ? 'full' : 'canvas';
   }
 
   /** 导航与页面级改动：整段快照入栈，撤销同样可逆 */
@@ -2286,6 +2330,10 @@ export class EditorApp {
 
   private render(): void {
     if (this.lifecycle.is('destroyed')) return;
+    if (this.batchDepth > 0) {
+      this.queueRender('full');
+      return;
+    }
     const previous = this.emittedSelection;
     this.renderCanvas();
     this.renderInspector();
@@ -2505,6 +2553,11 @@ export class EditorApp {
    * 渲染上下文与统计数字——谁懂 `renderNode`、谁懂 Tailwind 运行时，谁去算。
    */
   private renderCanvas(): void {
+    if (this.lifecycle.is('destroyed')) return;
+    if (this.batchDepth > 0) {
+      this.queueRender('canvas');
+      return;
+    }
     this.applyBaseCss();
     this.canvasView.render();
   }
@@ -2611,11 +2664,13 @@ export class EditorApp {
   /** 工具条 HTML：内置五个动作 + 插件插槽按钮 */
   private floatBarHtml(): string {
     return `
-      <button type="button" data-float-action="select-parent" title="${escapeAttr(this.t('选中父级'))}">↑</button>
-      <button type="button" data-float-action="move" title="${escapeAttr(this.t('拖动调整位置'))}">✥</button>
-      <button type="button" data-float-action="duplicate" title="${escapeAttr(this.t('复制节点'))}">⧉</button>
-      <button type="button" data-float-action="delete" title="${escapeAttr(this.t('删除节点'))}" class="wp-float-danger">✕</button>
-      <button type="button" data-float-action="more" title="${escapeAttr(this.t('更多操作'))}">⋯</button>
+      <button type="button" data-float-action="up" title="${escapeAttr(this.t('上移一层'))}">${ICON.arrowUp}</button>
+      <button type="button" data-float-action="down" title="${escapeAttr(this.t('下移一层'))}">${ICON.arrowDown}</button>
+      <button type="button" data-float-action="move" title="${escapeAttr(this.t('拖动调整位置'))}">${ICON.move}</button>
+      <button type="button" data-float-action="duplicate" title="${escapeAttr(this.t('复制节点'))}">${ICON.duplicate}</button>
+      <button type="button" data-float-action="select-parent" title="${escapeAttr(this.t('选中父级'))}">${ICON.parent}</button>
+      <button type="button" data-float-action="delete" title="${escapeAttr(this.t('删除节点'))}" class="wp-float-danger">${ICON.close}</button>
+      <button type="button" data-float-action="more" title="${escapeAttr(this.t('更多操作'))}">${ICON.more}</button>
       ${this.slots.html('float-bar', this.slotContext('float-bar'))}
     `;
   }
@@ -2632,9 +2687,6 @@ export class EditorApp {
   private floatMenuHtml(): string {
     const imageTarget = this.selectedId ? this.resolveImageTarget(this.selectedId) : null;
     return `
-      <button type="button" data-menu-action="up">${this.t('上移一层')}</button>
-      <button type="button" data-menu-action="down">${this.t('下移一层')}</button>
-      <button type="button" data-menu-action="select-parent">${this.t('选中父级')}</button>
       ${imageTarget ? `<button type="button" data-menu-action="replace-image">${this.t('更换图片')}</button>` : ''}
       ${this.config.features.saveFragment ? `<button type="button" data-menu-action="save-fragment">${this.t('另存为片段')}</button>` : ''}
       <button type="button" data-menu-action="delete" class="wp-float-danger">${this.t('删除节点')}</button>
@@ -3609,100 +3661,27 @@ export class EditorApp {
     );
   }
 
-  /** 通用 CSS 属性面板：按分组折叠，已设置的自定义属性置顶 */
-  /** 类名 token 面板：变体前缀照写，运行时识别不了的会标黄 */
+  /** 类名段：模板与绑定都在 ui/inspector-sections/classes.ts，这里只交数据与写回 */
   private classPanelHtml(node: ElementNode): string {
-    const tokens = node.classList.map((token) => ({
-      token,
-      kind: classifyToken(token, (item) => ruleForClass(item, 'export') !== null)
-    }));
-    const chipHtml = tokens.length
-      ? tokens
-          .map(
-            ({ token, kind }) => `<span class="wp-token" data-token="${escapeAttr(token)}" data-kind="${kind}"${
-              kind === 'unknown' ? ` title="${escapeAttr(this.t('运行时未识别：不会生成任何样式'))}"` : ''
-            }><code>${escapeHtml(token)}</code><button class="wp-token-x" type="button" data-token-remove="${escapeAttr(
-              token
-            )}" aria-label="${escapeAttr(this.t('移除类名'))} ${escapeAttr(token)}">✕</button></span>`
-          )
-          .join('')
-      : `<span class="wp-empty-hint">${this.t('还没有类名，这个节点只用标签默认样式。')}</span>`;
-    const unknown = tokens.filter((item) => item.kind === 'unknown').length;
-    // 页面根容器的类名由导出固定（wp-page），改它没有意义，直接不给入口
-    if (node.id === this.page().root.id) {
-      return `<details class="wp-section"><summary>${this.t('section.classes')}<span class="wp-chip">${this.t('类名数', { count: tokens.length })}</span></summary>
-        <div class="wp-section-body"><span class="wp-empty-hint">${this.t('页面根容器的类名固定为 ')}<code>wp-page</code>${this.t('，选中内部节点再编辑类名。')}</span></div>
-      </details>`;
-    }
-    return `<details class="wp-section" open><summary>${this.t('section.classes')}<span class="wp-chip">${this.t('类名数', { count: tokens.length })}${
-      unknown ? ` · ${unknown} 未识别` : ''
-    }</span></summary>
-      <div class="wp-section-body wp-class-panel">
-        <div class="wp-token-list">${chipHtml}</div>
-        <div class="wp-attr-add">
-          <input class="wp-input" id="wp-class-input" ${this.runtimeMode === 'restricted' ? 'disabled' : ''} placeholder="md:p-6  hover:bg-teal-600  w-[calc(100%-2rem)]" aria-label="${escapeAttr(this.t('新增类名'))}">
-          <button class="wp-btn" type="button" id="wp-class-add" ${this.runtimeMode === 'restricted' ? 'disabled' : ''}>${this.t('添加')}</button>
-        </div>
-        ${
-          this.runtimeMode === 'restricted'
-            ? `<span class="wp-empty-hint wp-conflict">${this.t('受限模式：新增类名不会生成 utility，已在输入框禁用；样式请用「CSS 属性」面板落覆盖类。')}</span>`
-            : `<span class="wp-empty-hint">${this.t('一个输入可放多个（空格 / 逗号分隔）。变体照 Tailwind 写法：')}<code>hover:</code>${this.t(' 悬停、')}<code>md:</code> ≥640、<code>dark:</code>${this.t(' 深色；')}<code>wp-t-*</code>${this.t(' 是站点主题语义色。黄标 = 未识别，不会生效。')}</span>`
-        }
-      </div>
-    </details>`;
+    return classesHtml(this.classesHost(node));
   }
 
   private bindClassPanel(node: ElementNode): void {
-    const input = this.inspector.querySelector<HTMLInputElement>('#wp-class-input');
-    const add = () => {
-      if (!input) return;
-      const merged = mergeClassTokens(node.classList, input.value);
-      if (merged.rejected.length > 0) {
-        this.toast(`${merged.rejected[0].token}：${merged.rejected[0].reason}`);
-      }
-      if (merged.added.length === 0) {
-        if (merged.rejected.length === 0 && input.value.trim()) this.toast('这些类名已经有了');
-        return;
-      }
-      // 同组冲突（md:p-6 与 md:p-8、hover:bg-a 与 hover:bg-b）以后加的为准，并告知替换
-      const kept: string[] = [];
-      const replacedNotes: string[] = [];
-      for (const token of merged.tokens) {
-        const util = parseUtilityClass(token);
-        const key = util ? groupKey(util) : null;
-        if (key) {
-          const index = kept.findIndex((item) => {
-            const other = parseUtilityClass(item);
-            return Boolean(other) && groupKey(other!) === key;
-          });
-          if (index >= 0) {
-            const old = kept.splice(index, 1)[0];
-            if (merged.added.includes(token)) replacedNotes.push(`${old} → ${token}`);
-          }
-        }
-        kept.push(token);
-      }
-      this.updateNode(node.id, (clone) => {
-        clone.classList = kept;
-      });
-      if (replacedNotes.length > 0) this.toast(this.t('同组已替换：{names}', { names: replacedNotes.join('、') }));
-    };
-    input?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        add();
-      }
-    });
-    this.inspector.querySelector('#wp-class-add')?.addEventListener('click', add);
+    bindClasses(this.inspector, this.classesHost(node));
+  }
 
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-token-remove]')) {
-      button.addEventListener('click', () => {
-        const token = button.dataset.tokenRemove!;
-        this.updateNode(node.id, (clone) => {
-          clone.classList = removeClassToken(clone.classList, token);
-        });
-      });
-    }
+  private classesHost(node: ElementNode): ClassesHost {
+    return {
+      t: (path, params) => this.t(path, params),
+      node,
+      restricted: this.runtimeMode === 'restricted',
+      isPageRoot: node.id === this.page().root.id,
+      applyClasses: (nodeId, tokens) =>
+        this.updateNode(nodeId, (clone) => {
+          clone.classList = tokens;
+        }),
+      toast: (message) => this.toast(message)
+    };
   }
 
   private cssPanelHtml(node: ElementNode): string {
@@ -3755,81 +3734,99 @@ export class EditorApp {
     </details>`;
   }
 
-  private attrRowHtml(node: ElementNode, field: AttrField): string {
-    const isField = field.prop === 'field';
-    const raw = isField
-      ? (node as unknown as Record<string, unknown>)[field.key]
-      : node.attrs[field.key];
-    const value = raw === undefined || raw === null ? '' : String(raw);
-    const bindAttr = isField ? `data-field="${escapeAttr(field.key)}"` : `data-attr="${escapeAttr(field.key)}"`;
-    if (field.type === 'boolean') {
-      return `<label class="wp-attr-check"><input type="checkbox" ${bindAttr} ${raw !== undefined ? 'checked' : ''}> <span>${escapeHtml(
-        this.t(field.label)
-      )}</span></label>`;
-    }
-    if (field.type === 'select') {
-      return `<div class="wp-css-row"><label class="wp-css-label">${escapeHtml(this.t(field.label))}</label>
-        <span class="wp-css-controls"><select class="wp-select wp-css-input" ${bindAttr}>
-          <option value="">${this.t('默认')}</option>
-          ${(field.options ?? [])
-            .map((option) => `<option value="${escapeAttr(option)}" ${value === option ? 'selected' : ''}>${escapeHtml(option)}</option>`)
-            .join('')}
-        </select></span></div>`;
-    }
-    const type = field.type === 'number' ? 'number' : 'text';
-    return `<div class="wp-css-row"><label class="wp-css-label">${escapeHtml(this.t(field.label))}</label>
-      <span class="wp-css-controls"><input class="wp-input wp-css-input" type="${type}" ${bindAttr} value="${escapeAttr(
-        value
-      )}" placeholder="${escapeAttr(field.hint ?? '')}"></span></div>`;
-  }
-
-  /** 标签专有属性面板：按类目分组（内容 / 无障碍 / 媒体 / 交互），未列入的走"其他属性" */
+  /** 属性段：分组 trait 表 + 其他属性，模板与绑定都在 ui/inspector-sections/attrs.ts */
   private attrsPanelHtml(node: ElementNode): string {
-    const fields = attrFieldsFor(node.tag);
-    const known = new Set(fields.map((field) => (field.prop === 'field' ? `field:${field.key}` : field.key)));
-    const extra = Object.keys(node.attrs).filter((key) => !known.has(key));
-    const extraHtml = extra.length
-      ? `<details class="wp-css-group"><summary>${this.t('section.otherProps')}<span class="wp-css-dot"></span></summary><div class="wp-css-body">${extra
-          .map(
-            (key) => `<div class="wp-css-row is-set"><label class="wp-css-label">${escapeHtml(key)}</label>
-              <span class="wp-css-controls">
-                <input class="wp-input wp-css-input" data-attr="${escapeAttr(key)}" value="${escapeAttr(node.attrs[key] ?? '')}">
-                <button class="wp-css-reset" type="button" data-attr-reset="${escapeAttr(key)}" title="${escapeAttr(this.t('删除该属性'))}">↺</button>
-              </span></div>`
-          )
-          .join('')}</div></details>`
-      : '';
-
-    const groups = groupTraits(fields)
-      .map(
-        (group) => `<div class="wp-attr-group"><div class="wp-attr-group-title">${escapeHtml(group.category)}</div>
-          ${group.fields.map((field) => this.attrRowHtml(node, field)).join('')}</div>`
-      )
-      .join('');
-
-    return `<details class="wp-section"><summary>${this.t('section.attrs')} · &lt;${escapeHtml(node.tag)}&gt;<span class="wp-chip">${
-      Object.keys(node.attrs).length
-    }</span></summary>
-      <div class="wp-section-body wp-css-panel">
-        ${groups}
-        ${extraHtml}
-        <div class="wp-attr-add">
-          <input class="wp-input" id="wp-attr-key" placeholder="${escapeAttr(this.t('属性名，如 aria-label'))}" aria-label="${escapeAttr(this.t('属性名'))}">
-          <input class="wp-input" id="wp-attr-value" placeholder="${escapeAttr(this.t('值'))}" aria-label="${escapeAttr(this.t('属性值'))}">
-          <button class="wp-btn" type="button" id="wp-attr-add">${this.t('添加')}</button>
-        </div>
-      </div>
-    </details>`;
+    return attrsHtml(this.attrsHost(node));
   }
 
-  /** 元素只有一个文本子节点时，直接编辑文字（文本节点本身不占画布 DOM，无法点选） */
+  private attrsHost(node: ElementNode): AttrsHost {
+    return {
+      t: (path, params) => this.t(path, params),
+      node,
+      setAttr: (key, value, keepInspector) => this.writeAttr(node.id, key, value, keepInspector),
+      setField: (key, value) => this.writeField(node.id, key, value),
+      addAttr: (key, value) => this.addAttr(node.id, key, value)
+    };
+  }
+
+  /** 写一个 HTML 属性：布尔属性用空串（HTML 语义），URL 属性清空时保留空值 */
+  private writeAttr(nodeId: string, key: string, value: string | boolean | null, keepInspector: boolean): void {
+    this.updateNode(
+      nodeId,
+      (clone) => {
+        const next = { ...clone.attrs };
+        if (value === null) delete next[key];
+        else if (typeof value === 'boolean') {
+          if (value) next[key] = BOOLEAN_ATTRS.has(key) ? '' : 'true';
+          else delete next[key];
+        } else if (value.trim() === '' && !urlAttrsOf(clone.tag).has(key)) delete next[key];
+        else next[key] = value;
+        clone.attrs = next;
+      },
+      keepInspector
+    );
+  }
+
+  /** 写节点字段（`prop: 'field'` 的 trait）：空串 / false 视为删除 */
+  private writeField(nodeId: string, key: string, value: string | number | boolean | null): void {
+    this.updateNode(
+      nodeId,
+      (clone) => {
+        const target = clone as unknown as Record<string, unknown>;
+        if (value === '' || value === false || value === null) delete target[key];
+        else target[key] = value;
+      },
+      true
+    );
+  }
+
+  private addAttr(nodeId: string, key: string, value: string): void {
+    if (!isValidAttrName(key)) {
+      this.toast('属性名不合法（小写字母开头，不能是事件或 style/class）');
+      return;
+    }
+    if (/^(javascript|vbscript):/i.test(value)) {
+      this.toast('该值不允许');
+      return;
+    }
+    this.updateNode(
+      nodeId,
+      (clone) => {
+        clone.attrs = { ...clone.attrs, [key]: value };
+      },
+      true
+    );
+    this.renderInspector();
+  }
+
+  /** 文字段：唯一文本子节点的就地编辑 */
   private textPanelHtml(node: ElementNode): string {
-    const children = node.children ?? [];
-    if (children.length !== 1 || children[0].kind !== 'text') return '';
-    const child = children[0];
-    return `<details class="wp-section" open><summary>${this.t('section.text')}</summary><div class="wp-section-body">
-      <textarea class="wp-textarea" rows="3" data-text-node="${child.id}">${escapeHtml(child.text)}</textarea>
-    </div></details>`;
+    return textHtml(this.textHost(node));
+  }
+
+  private textHost(node: ElementNode): TextHost {
+    return {
+      t: (path, params) => this.t(path, params),
+      node,
+      previewText: (nodeId, textId, value) => {
+        const live = this.nodeOf(nodeId);
+        if (!live || live.kind !== 'element' || !live.children) return;
+        const child = live.children.find((item) => item.id === textId);
+        if (child && child.kind === 'text') child.text = value;
+        this.renderCanvas();
+        this.persist();
+      },
+      commitText: (nodeId, textId, value) => {
+        this.updateNode(
+          nodeId,
+          (clone) => {
+            const child = clone.children?.find((item) => item.id === textId);
+            if (child && child.kind === 'text') child.text = value;
+          },
+          true
+        );
+      }
+    };
   }
 
   /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */
@@ -4248,94 +4245,8 @@ export class EditorApp {
       });
     }
 
-    for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-attr]')) {
-      const key = control.dataset.attr!;
-      control.addEventListener('change', () => {
-        this.updateNode(node.id, (clone) => {
-          const next = { ...clone.attrs };
-          if (control instanceof HTMLInputElement && control.type === 'checkbox') {
-            if (control.checked) next[key] = BOOLEAN_ATTRS.has(key) ? '' : 'true';
-            else delete next[key];
-            clone.attrs = next;
-            return;
-          }
-          const value = (control as HTMLInputElement | HTMLSelectElement).value;
-          if (value.trim() === '' && !urlAttrsOf(clone.tag).has(key)) delete next[key];
-          else next[key] = value;
-          clone.attrs = next;
-        }, true);
-      });
-    }
-
-    // 节点字段型 trait（`prop: 'field'`）：写节点字段而不是 HTML 属性
-    for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-field]')) {
-      const field = control.dataset.field!;
-      control.addEventListener('change', () => {
-        const value =
-          control instanceof HTMLInputElement && control.type === 'checkbox'
-            ? control.checked
-            : (control as HTMLInputElement | HTMLSelectElement).value;
-        this.updateNode(
-          node.id,
-          (clone) => {
-            const target = clone as unknown as Record<string, unknown>;
-            if (value === '' || value === false) delete target[field];
-            else target[field] = value;
-          },
-          true
-        );
-      });
-    }
-
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-attr-reset]')) {
-      button.addEventListener('click', () => {
-        const key = button.dataset.attrReset!;
-        this.updateNode(node.id, (clone) => {
-          const next = { ...clone.attrs };
-          delete next[key];
-          clone.attrs = next;
-        }, true);
-      });
-    }
-
-    const attrAdd = this.inspector.querySelector<HTMLElement>('#wp-attr-add');
-    if (attrAdd) {
-      const keyInput = this.inspector.querySelector<HTMLInputElement>('#wp-attr-key')!;
-      const valueInput = this.inspector.querySelector<HTMLInputElement>('#wp-attr-value')!;
-      attrAdd.addEventListener('click', () => {
-        const key = keyInput.value.trim().toLowerCase();
-        const value = valueInput.value.trim();
-        if (!isValidAttrName(key)) return this.toast('属性名不合法（小写字母开头，不能是事件或 style/class）');
-        if (/^(javascript|vbscript):/i.test(value)) return this.toast('该值不允许');
-        this.updateNode(node.id, (clone) => {
-          clone.attrs = { ...clone.attrs, [key]: value };
-        }, true);
-        this.renderInspector();
-      });
-    }
-
-    const textArea = this.inspector.querySelector<HTMLTextAreaElement>('[data-text-node]');
-    if (textArea) {
-      const textId = textArea.dataset.textNode!;
-      const write = (value: string) => {
-        const live = this.nodeOf(node.id);
-        if (!live || live.kind !== 'element' || !live.children) return;
-        const child = live.children.find((item) => item.id === textId);
-        if (child && child.kind === 'text') child.text = value;
-      };
-      textArea.addEventListener('input', () => {
-        write(textArea.value);
-        this.renderCanvas();
-        this.persist();
-      });
-      textArea.addEventListener('change', () => {
-        const value = textArea.value;
-        this.updateNode(node.id, (clone) => {
-          const child = clone.children?.find((item) => item.id === textId);
-          if (child && child.kind === 'text') child.text = value;
-        }, true);
-      });
-    }
+    bindAttrs(this.inspector, this.attrsHost(node));
+    bindText(this.inspector, this.textHost(node));
   }
 
   private bindInspector(node: ElementNode, fragment: ReturnType<typeof getFragment>): void {

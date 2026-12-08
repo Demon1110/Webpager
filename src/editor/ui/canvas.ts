@@ -63,6 +63,9 @@ export interface CanvasHost {
 }
 
 export class CanvasView {
+  /** 上一次真正写进画布的 HTML：结构没变就不重写 DOM，只补选中态 */
+  private lastHtml: string | null = null;
+
   constructor(private readonly host: CanvasHost) {}
 
   /** 整块画布重绘：配色 → 档位 → HTML → 样式注入 → 选中态 → 统计 */
@@ -72,9 +75,18 @@ export class CanvasView {
 
     const payload = this.host.payload();
     const canvas = this.canvas();
-    canvas.innerHTML = payload.html || this.host.emptyHint();
-    this.host.applyRuntimeClasses(payload.classNames);
+    const html = payload.html || this.host.emptyHint();
 
+    // 选中态、统计这类变化不改结构：重写 innerHTML 会把滚动位置、正在编辑的
+    // contenteditable 和动画状态一起清掉，闪一下还掉帧。结构相同就只换样式与选中。
+    if (html !== this.lastHtml) {
+      canvas.innerHTML = html;
+      this.lastHtml = html;
+    } else {
+      for (const el of Array.from(canvas.querySelectorAll('.wp-selected'))) el.classList.remove('wp-selected');
+    }
+
+    this.host.applyRuntimeClasses(payload.classNames);
     this.injectStyle('wp-overrides', payload.overrideCss);
     this.injectStyle('wp-page-styles', payload.pageCss);
 

@@ -88,11 +88,47 @@ editor.effects.use({
 - 清空后 `selectedId = null` 并重绘，检查器不会指向已删除节点；页面为空时按钮置灰。
 - 验收截图：`docs/impl/clear-confirm.png`（确认浮层）、`docs/impl/clear-page.png`（清空后空态）。
 
+## 批量提交：`editor.batch(fn)`
+
+插件常见写法是「插十个块、改十处样式」，每一步都走 `commit`，于是每一步都重绘一次。
+`batch` 只合并**渲染**，不合并历史：
+
+```ts
+editor.batch(() => {
+  for (const block of blocks) editor.Component.add(block);
+});
+// 画布重建 1 次，历史栈多 10 步，撤销依旧是 10 次
+```
+
+- `batchDepth` 计数：嵌套调用只在最外层收口，内层不刷。
+- 期间 `render()` / `renderCanvas()` 不落 DOM，只把粒度记进 `batchPending`
+  （`full` 盖过 `canvas`），归零时 `flushBatch()` 按最高粒度补一次。
+- 队列挂在**页面的两个绘制入口**上，而不是挂在 `render` effect 里——`app.ts` 里还有
+  二十多处在命令内部直接调 `this.render()`，只堵 effect 会漏。这是唯一一处收口。
+- 回调抛错也照样补一次重绘，并把异常原样抛出：不刷新就等于界面卡在旧状态，
+  而吞掉异常会让插件作者的 bug 变成"静默不生效"。
+- 落盘、广播、撤销按钮态照常每步执行，所以 `batch` 不影响持久化与事件语义。
+
+## 画布：结构没变就不重写 DOM
+
+`commit(..., keepInspector = true)` 只重绘到画布层，但以前画的仍是 `canvas.innerHTML = html`：
+选中态一变就重建整棵子树，滚动位置、正在编辑的 `contenteditable`、CSS 过渡全部重置。
+
+`CanvasView.render()` 现在记住上一次写进画布的 HTML：
+
+- 结构不同 → 照旧整块重写；
+- 结构相同（只换了选中 / 统计 / 覆盖样式）→ 不碰 `innerHTML`，摘掉旧的 `.wp-selected`
+  再挂新的，样式标签按内容比对更新。
+
+选中态本来就不是拼进 HTML 的（`restoreSelection()` 渲染后补类），所以这个跳过是安全的。
+测试在 `tests/view-canvas.test.ts` 的「结构没变就不重写 DOM」四例。
+
 ## 验证
 
 ```
 npx tsc --noEmit      # 通过
-npx vitest run        # 40 文件 / 392 例全绿
+npx vitest run        # 42 文件 / 415 例全绿
+npx vite build        # 353.51 kB / gzip 121.00 kB
 ```
 
 `app.ts` 净减 7 行，但 `commit` 段从 ~45 行降到 ~30 行，

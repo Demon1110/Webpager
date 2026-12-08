@@ -1855,6 +1855,8 @@ textarea {
 }
 
 .wp-float-bar button {
+  display: inline-grid;
+  place-items: center;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -1866,6 +1868,11 @@ textarea {
   line-height: 1;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
+}
+
+.wp-float-bar button .wp-icon {
+  width: 15px;
+  height: 15px;
 }
 
 .wp-float-bar button:hover {

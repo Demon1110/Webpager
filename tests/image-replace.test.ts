@@ -58,7 +58,8 @@ describe('图片元素专用操作', () => {
     expect(menus.length).toBeGreaterThan(0);
     expect(document.querySelector('[data-menu-action="image"]')).toBeNull();
     expect(document.querySelector('[data-menu-action="replace-image"]')).toBeNull();
-    document.querySelector<HTMLElement>('[data-menu-action="up"]')?.click();
+    // 再点一次「更多」收起菜单，避免旧菜单内容串到下一次选中
+    document.querySelector<HTMLElement>('[data-float-action="more"]')?.click();
 
     const img = app.Nodes.add('img');
     expect(img).not.toBeNull();

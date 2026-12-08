@@ -244,16 +244,21 @@ export interface EditorPort {
 | **P0（已完成）** | `overrideClassOf` 归位，消灭 `model → render`；新增 `tests/architecture-rules.test.ts`（8 例：层次方向、禁止环、体积预算、扫描器自检） | `tsc` + 345 例全绿 |
 | **P1（已完成）** | `HistoryStack` + `EffectPipeline` + `applyHistoryEntry`，`commit()` 瘦身；`docs/impl/commit-pipeline.md` | 新增 `tests/kernel.test.ts` 14 例，共 360 例全绿；预算下调至 5416 |
 | **P2（已完成）** | 批 1–2 视图搬出：`ui/icons.ts`（图标常量）、`ui/header.ts`（`HeaderView` + `HeaderHost`）、`ui/pages.ts`（`PagesView` + `PagesHost` + `countNav`）；`app.ts` 只留组装与一行委托 | 新增 `tests/view-header.test.ts` 11 例，共 373 例全绿；`tsc` 与 `vite build` 干净；见 `docs/impl/view-split.md` |
-| **P3（进行中）** | 批 1：`ui/rail.ts`（`RailView` + `RailHost`）；批 2：`ui/canvas.ts`（`CanvasView` + `CanvasPayload`）；批 3：`ui/inspector.ts`（外壳 + 页签 + 元素面板模板，纯函数）；批 3b 待做：四个子面板连同绑定一起搬 | 批 1–3：`app.ts` 5335 → 4929，`view-rail` 9 例 + `view-canvas` 8 例 + `view-inspector` 12 例，共 405 例全绿 |
-| P4 | 画布按 patch 定向更新；`editor.batch(fn)`（批量改动只渲染一次） | 新增渲染次数断言（spy `innerHTML` setter） |
+| **P3（已完成）** | 批 1：`ui/rail.ts`；批 2：`ui/canvas.ts`；批 3：`ui/inspector.ts`（外壳 + 页签 + 元素面板模板）；批 3b：`ui/inspector-sections/`（类名 / 属性 / 文字三段连同绑定）。CSS 属性面板留给 P5，因为它依赖吃 `EditorApp` 的样式控件注册表 | `app.ts` 5335 → 4840（含 P4 加的 50 行）；`view-rail` 9 + `view-canvas` 12 + `view-inspector` 12 + `inspector-sections` 14 例，共 429 例全绿 |
+| **P4（已完成）** | `editor.batch(fn)` 合并渲染（不合并历史）；画布「结构没变就不重写 DOM」——选中态/统计变化不再重建子树。原计划的节点级 diff **刻意不做**，理由见下 | 新增 `tests/batch.test.ts` 5 例 + `view-canvas` 四例；`app.ts` 4929 → 4980（batch 基础设施约 50 行，预算随实测上调一次，3b 后降回 4840） |
 | P5 | 注册表实例化（去 4 个单例）；CSS / i18n / runtime 拆分 | 多实例测试（同页两个编辑器互不干扰） |
 
 P4 的 `editor.batch()` 是顺手的高性价比项：现在插件循环插入 10 个节点会触发 10 次全量 `render()`，合并成一次即可，接口只需 `editor.batch(() => {...})`。
 
+原计划里的「画布按 patch 做节点级定向更新」降级成了「结构签名相同就跳过重写」。
+原因是收益/风险比不对：真做节点 diff 要维护一棵影子 DOM 树、处理 `contenteditable`
+就地编辑与 dnd 临时类的冲突，而实测下来高频路径（选中、改类名、改样式）本来就不改结构，
+跳过重写已经把闪烁与滚动丢失解决掉了。
+
 ## 九、刻意不做的事
 
 - 不为了「消灭环」把类型导入改成运行时注册——类型环零成本，改造反而引入初始化顺序风险。
-- 不做通用 UI 组件框架（`h()` / diff / 组件生命周期）。画布是「节点树的投影」，字符串渲染是刻意的：快、可读、易测。只在 P4 做属性级定向更新。
+- 不做通用 UI 组件框架（`h()` / diff / 组件生命周期）。画布是「节点树的投影」，字符串渲染是刻意的：快、可读、易测。P4 只做到「结构签名没变就不重写」，不养影子树。
 - 不重写撤销机制。patch 栈 + 逆补丁已经跑通且有测试，改成 immer 式快照只会变大。
 - 不在 P1 之前动 CSS / i18n 的拆分——那是行数优化，不是结构优化，先解决 P1/P2 的耦合。
 

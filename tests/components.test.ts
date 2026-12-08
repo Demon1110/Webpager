@@ -168,6 +168,38 @@ describe('编辑器集成', () => {
     expect(app.currentProject().pages[0].root.children?.length).toBeGreaterThan(0);
   });
 
+  it('悬浮工具条：上移/下移在外层，父级图标与上下移不重复', () => {
+    const app = mount();
+    (app as unknown as { ensureFloatBar(): HTMLElement }).ensureFloatBar();
+    const first = app.Nodes.add('section')!;
+    const second = app.Nodes.add('section')!;
+    app.Selection.set(first.id);
+
+    const actions = [...document.querySelectorAll<HTMLElement>('.wp-float-bar [data-float-action]')].map(
+      (button) => button.dataset.floatAction
+    );
+    expect(actions.slice(0, 2)).toEqual(['up', 'down']);
+    expect(actions).toContain('select-parent');
+    expect(actions).toContain('duplicate');
+    expect(actions).toContain('delete');
+    // 父级按钮用树形图标，不再和上移箭头撞脸
+    const parentBtn = document.querySelector<HTMLElement>('[data-float-action="select-parent"]')!;
+    expect(parentBtn.querySelectorAll('svg')).toHaveLength(1);
+    expect(parentBtn.textContent?.trim()).toBe('');
+
+    const ids = () => app.currentProject().pages[0].root.children?.map((node) => node.id);
+    document.querySelector<HTMLButtonElement>('[data-float-action="down"]')!.click();
+    expect(ids()).toEqual([second.id, first.id]);
+    document.querySelector<HTMLButtonElement>('[data-float-action="up"]')!.click();
+    expect(ids()).toEqual([first.id, second.id]);
+
+    // 菜单里不再重复出现上下移 / 选中父级
+    document.querySelector<HTMLElement>('[data-float-action="more"]')!.click();
+    expect(document.querySelector('[data-menu-action="up"]')).toBeNull();
+    expect(document.querySelector('[data-menu-action="down"]')).toBeNull();
+    expect(document.querySelector('[data-menu-action="select-parent"]')).toBeNull();
+  });
+
   it('组件能力关闭后，删除与复制被拦下', () => {
     const app = mount();
     componentTypes.register(
