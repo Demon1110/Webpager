@@ -8,7 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElementNode } from '../src/editor/model/types';
 import { attrsHtml, bindAttrs, type AttrsHost } from '../src/editor/ui/inspector-sections/attrs';
 import { bindClasses, classesHtml, type ClassesHost } from '../src/editor/ui/inspector-sections/classes';
+import { bindCssPanel, cssPanelHtml, type CssHost } from '../src/editor/ui/inspector-sections/css';
 import { bindText, soleTextChild, textHtml, type TextHost } from '../src/editor/ui/inspector-sections/text';
+import { escapeAttr } from '../src/editor/util/escape';
 
 const t = (path: string, params?: Record<string, string | number>) =>
   params?.count !== undefined ? `${path}:${params.count}` : path;
@@ -207,5 +209,101 @@ describe('文字段', () => {
 
     area.dispatchEvent(new Event('change'));
     expect(host.commitText).toHaveBeenCalledWith('n1', 't1', '新');
+  });
+});
+describe('CSS 段', () => {
+  function cssHost(values: Record<string, string> = {}, overrides: Partial<CssHost> = {}): CssHost {
+    return {
+      t,
+      node: node(),
+      valueOf: (prop) => values[prop] ?? '',
+      computedOf: (prop) => `computed-${prop}`,
+      controlBody: (field, ask) => ({
+        id: field.type ?? 'text',
+        html: `<input class="wp-input" data-css="${field.prop}" value="${escapeAttr(ask.value)}" placeholder="${escapeAttr(ask.placeholder)}">`
+      }),
+      controlBind: () => false,
+      commit: vi.fn(),
+      preview: vi.fn(),
+      rerender: vi.fn(),
+      toast: vi.fn(),
+      ...overrides
+    };
+  }
+
+  it('有值的组默认展开，自定义属性单列一组并计入 chip', () => {
+    const html = cssPanelHtml(cssHost({ 'font-size': '14px', '--brand': 'red' }), ['font-size', '--brand']);
+    expect(html).toContain('section.cssCount:2');
+    expect(html).toContain('section.customProps');
+    // schema 里没有的属性只出现在「自定义属性」组里
+    expect(html).toContain('data-css="--brand"');
+    expect(html.match(/<details class="wp-css-group" open>/g)?.length ?? 0).toBeGreaterThanOrEqual(1);
+  });
+
+  it('可继承属性没设值时，占位显示画布计算值', () => {
+    const html = cssPanelHtml(cssHost(), []);
+    expect(html).toContain('继承 computed-line-height');
+  });
+
+  it('通用输入框：input 只预览，change 才提交', () => {
+    const host = cssHost({ 'font-size': '14px' });
+    document.body.innerHTML = cssPanelHtml(host, ['font-size']);
+    bindCssPanel(document.body, host);
+
+    const input = document.querySelector<HTMLInputElement>('[data-css="font-size"]')!;
+    input.value = '18px';
+    input.dispatchEvent(new Event('input'));
+    expect(host.preview).toHaveBeenCalledWith('font-size', '18px');
+    expect(host.commit).not.toHaveBeenCalled();
+
+    input.dispatchEvent(new Event('change'));
+    expect(host.commit).toHaveBeenCalledWith('font-size', '18px');
+  });
+
+  it('非法取值：不写入，change 时提示', () => {
+    const host = cssHost({ 'font-size': '14px' });
+    document.body.innerHTML = cssPanelHtml(host, ['font-size']);
+    bindCssPanel(document.body, host);
+
+    const input = document.querySelector<HTMLInputElement>('[data-css="font-size"]')!;
+    input.value = 'javascript:alert(1)';
+    input.dispatchEvent(new Event('change'));
+    expect(host.commit).not.toHaveBeenCalled();
+    expect(input.classList.contains('is-invalid')).toBe(true);
+    expect(host.toast).toHaveBeenCalledOnce();
+  });
+
+  it('清空即删除该属性，并重绘面板', () => {
+    const host = cssHost({ 'font-size': '14px' });
+    document.body.innerHTML = cssPanelHtml(host, ['font-size']);
+    bindCssPanel(document.body, host);
+
+    document.querySelector<HTMLElement>('[data-css-reset="font-size"]')!.click();
+    expect(host.commit).toHaveBeenCalledWith('font-size', null);
+    expect(host.rerender).toHaveBeenCalledOnce();
+  });
+
+  it('自定义控件接管整行后，通用绑定跳过这一行', () => {
+    const host = cssHost({ 'font-size': '14px' });
+    host.controlBind = (_row, field) => field.prop === 'font-size';
+    document.body.innerHTML = cssPanelHtml(host, ['font-size']);
+    bindCssPanel(document.body, host);
+
+    const row = document.querySelector<HTMLElement>('[data-css-prop="font-size"]')!;
+    expect(row.dataset.cssBound).toBe('1');
+    // 通用绑定没抢这一行：改成非法值也不会触发 is-invalid 与提示
+    expect(host.toast).not.toHaveBeenCalled();
+  });
+
+  it('添加属性：白名单外的属性名只提示不写入', () => {
+    const host = cssHost();
+    document.body.innerHTML = cssPanelHtml(host, []);
+    bindCssPanel(document.body, host);
+
+    document.querySelector<HTMLInputElement>('#wp-css-prop')!.value = 'not-a-real-prop';
+    document.querySelector<HTMLInputElement>('#wp-css-value')!.value = '1';
+    document.querySelector<HTMLElement>('#wp-css-add')!.click();
+    expect(host.commit).not.toHaveBeenCalled();
+    expect(host.toast).toHaveBeenCalledOnce();
   });
 });

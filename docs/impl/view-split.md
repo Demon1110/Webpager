@@ -99,13 +99,47 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 `previewCssValue` / `bindStyleEditor`，以及 `bindInspector` 里的 `data-hidden`、`data-prop`、`data-anim`、
 `data-intent` 与 alt 段。它们要么依赖样式控件注册表，要么依赖片段参数表，都不属于"排版"。
 
+### P5 批 3：CSS 段（终于搬完了）
+
+`ui/inspector-sections/css.ts`（223 行）：`cssPanelHtml` / `cssRowHtml` / `bindCssPanel` + 端口 `CssHost`。
+
+批 3b 时这里留了一段说明：CSS 面板搬不动，因为每一行都来自 `styleControls.forField(field).render({ editor: this, ... })`，注册表直接吃 `EditorApp`。这一批换了个办法——**不把编辑器交给视图，把控件本身交给视图**：
+
+```ts
+controlBody(field, ask): { id: string; html: string }   // 宿主内部调 registry.render({ editor: this, ... })
+controlBind(row, field, ask): boolean                   // 宿主内部调 registry.bind(...)，返回是否接管
+```
+
+视图只认识"一段 HTML + 一个 id + 一个布尔"。`CssControlAsk` 里带 `value / set / placeholder` 和 `hooks`（`commit / preview / rerender` 三个回调），宿主把 `editor: this` 拼进上下文再转交。注册表的签名一个字没改——插件注册的 `spacing` / `shadow` 控件照旧工作。
+
+`CommitOptions` 原本定义在 `app.ts` 里，视图不能 import 它，所以 `css.ts` 里放了结构完全一致的 `CssCommitOptions`。这不是重复定义偷懒：两者若真分叉，编译器会在宿主那侧报错，而不是让 `ui/` 悄悄依赖上 `app.ts`。
+
+**顺手修掉的一处口径不一致**：自定义控件 bind 时读的是 `node.inlineStyle?.[prop]`，而渲染该行时读的是 `cssValueOf()`（样式规则优先）。结果老工程里值存在样式规则时，控件打开是空的、行上却标着"已设置"。现在两边都走 `host.valueOf(prop)`。
+
+`app.ts` 保留：`cssValueOf` / `commitCssValue` / `previewCssValue` / `dropInlineDecl` / `commitStyles` / `computedStyleOf`（数据口径），以及 `bindStyleEditor` 里图层改名 / 锁定 / 可见性三段（不属于 CSS）。`cssRowHtml` 整段删除。
+
+测试补在 `tests/inspector-sections.test.ts`，14 → 21 例，新增「CSS 段」7 例：
+
+- 分组：自定义属性单列一组、chip 计数、有值的组默认展开；
+- 可继承属性没设值时占位显示画布计算值（`继承 computed-line-height`）；
+- 通用输入框：`input` 只预览、`change` 才提交；
+- 非法取值（`javascript:alert(1)`）：不写入、标 `is-invalid`、提示一次；
+- 清空按钮：`commit(prop, null)` + 重绘；
+- 自定义控件接管后行打 `data-css-bound="1"`，通用绑定跳过该行；
+- 添加属性：白名单外的属性名只提示不写入。
+
+用假 host 就够——这条链路的契约是"视图在什么时候调哪个回调"，值从哪儿读在宿主侧，由 `app.ts` 的既有测试覆盖。
+
+验收：`tsc` 干净、45 文件 455 例全绿、`vite build` 通过；`app.ts` 4897 → 4779，新增 223 行，净减 118 行。
+
 ## 测试
 
-`tests/inspector-sections.test.ts`，14 例（三段各一组，全部用假 host + 真 DOM 事件）：
+`tests/inspector-sections.test.ts`，21 例（四段各一组，全部用假 host + 真 DOM 事件）：
 
 - 类名 7 例：token 与未知标黄、页面根不给输入框、受限模式禁用、回车合并写回、同组冲突提示、✕ 移除、重复添加只提示不写回。
 - 属性 5 例：分组与「其他属性」、布尔 trait 渲染成 checkbox、改值走 `setAttr(…, true)`、重置用 `null` 表示删除、新增属性名转小写交给宿主校验。
 - 文字 2 例：`soleTextChild` 的"恰好一个"判定（两个文本子节点不出这一段）、`input` 只预览 / `change` 才提交。
+- CSS 7 例：见上一节。
 
 `tests/view-header.test.ts`，11 例，全部用假 host，不需要 `EditorApp`：
 
@@ -128,8 +162,8 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 43 文件 429 例全绿；`npx vite build` 通过（354.03 kB / gzip 121.52 kB）。
-- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）。
+- `npx tsc --noEmit` 干净；`npx vitest run` 45 文件 455 例全绿；`npx vite build` 通过。
+- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）→ 4897（P5 注册表三批）→ 4780（P5 批 3 下沉 CSS 段）。
 
 P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。
 

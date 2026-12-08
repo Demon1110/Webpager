@@ -94,7 +94,7 @@ import { downloadProject, importProject, projectFileName, serializeProject } fro
 import { ProjectStore } from './storage/projectStore';
 import { BOOLEAN_ATTRS, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
 import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from './style/controls';
-import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
+import { registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
 import { baseCss, buildBaseCss } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
@@ -109,6 +109,7 @@ import {
 } from './ui/inspector';
 import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
+import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { PagesView } from './ui/pages';
@@ -3617,41 +3618,6 @@ export class EditorApp {
     return value;
   }
 
-  private cssRowHtml(node: ElementNode, field: CssField): string {
-    const raw = this.cssValueOf(node, field.prop);
-    const set = raw.trim() !== '';
-    let placeholder = field.hint ?? '';
-    if (field.inherited && !set) {
-      const inherited = this.computedStyleOf(node.id, field.prop);
-      if (inherited) placeholder = `继承 ${inherited}`;
-    }
-    // 控件由注册表决定：插件注册了 `shadow` / `spacing` 之类，字段里写 type 就能用上
-    const control = this.styleControls.forField(field);
-    const controlHtml = control.render({
-      editor: this,
-      field,
-      nodeId: node.id,
-      value: raw,
-      set,
-      placeholder,
-      commit: (value, options) => this.commitCssValue(node.id, field.prop, value, options),
-      preview: (value) => this.previewCssValue(node.id, field.prop, value),
-      rerender: () => this.renderInspector()
-    });
-    return `<div class="wp-css-row ${set ? 'is-set' : ''}" data-css-prop="${escapeAttr(field.prop)}" data-css-control="${escapeAttr(
-      control.id
-    )}">
-      <label class="wp-css-label" title="${escapeAttr(field.prop)}">${escapeHtml(this.t(field.label))}${
-        field.inherited ? `<span class="wp-css-inherit" title="${escapeAttr(this.t('CSS 可继承属性'))}">↧</span>` : ''
-      }</label>
-      <span class="wp-css-controls">${controlHtml}
-        <button class="wp-css-reset" type="button" data-css-reset="${field.prop}" title="${escapeAttr(this.t('清空（回到继承/默认）'))}" ${
-          set ? '' : 'hidden'
-        }>↺</button>
-      </span>
-    </div>`;
-  }
-
   /** 写一条内联样式（可撤销）；`null` / 空串 = 删除该属性 */
   /** 当前页 / 全局样式集里该节点某属性值；没有则退回内联声明（老工程） */
   private cssValueOf(node: ElementNode, prop: string): string {
@@ -3741,54 +3707,60 @@ export class EditorApp {
     };
   }
 
+  /** CSS 段：模板与绑定都在 ui/inspector-sections/css.ts，这里只交数据与写回 */
   private cssPanelHtml(node: ElementNode): string {
     const page = this.page();
     const ruleDecls = nodeRuleDeclMap(page.styles, this.project.globalStyles).get(node.id) ?? [];
-    const inline = node.inlineStyle ?? {};
     const merged: Record<string, string> = {};
     for (const chunk of ruleDecls) {
       const index = chunk.indexOf(':');
       if (index > 0) merged[chunk.slice(0, index).trim()] = chunk.slice(index + 1).replace(/;\s*$/, '').trim();
     }
-    for (const [prop, value] of Object.entries(inline)) if (!(prop in merged)) merged[prop] = value;
-    const custom = Object.keys(merged).filter((prop) => !cssField(prop));
-    const setCount = Object.keys(merged).length;
-    const groups = CSS_GROUPS.map((group, index) => {
-      const fields = CSS_FIELDS.filter((field) => field.group === group.id);
-      const hasValue = fields.some((field) => this.cssValueOf(node, field.prop).trim() !== '');
-      return `<details class="wp-css-group" ${hasValue || (index === 0 && setCount === 0) ? 'open' : ''}>
-        <summary>${this.t(group.label)}${hasValue ? `<span class="wp-css-dot" title="${escapeAttr(this.t('本组有设置'))}"></span>` : ''}</summary>
-        <div class="wp-css-body">${fields.map((field) => this.cssRowHtml(node, field)).join('')}</div>
-      </details>`;
-    }).join('');
+    for (const [prop, value] of Object.entries(node.inlineStyle ?? {})) if (!(prop in merged)) merged[prop] = value;
+    return cssPanelHtml(this.cssHost(node), Object.keys(merged));
+  }
 
-    const customHtml = custom.length
-      ? `<details class="wp-css-group" open><summary>${this.t('section.customProps')}<span class="wp-css-dot"></span></summary>
-          <div class="wp-css-body">${custom
-            .map(
-              (prop) => `<div class="wp-css-row is-set">
-                <label class="wp-css-label">${escapeHtml(prop)}</label>
-                <span class="wp-css-controls">
-                  <input class="wp-input wp-css-input" data-css="${escapeAttr(prop)}" value="${escapeAttr(merged[prop])}">
-                  <button class="wp-css-reset" type="button" data-css-reset="${escapeAttr(prop)}" title="${escapeAttr(this.t('删除该属性'))}">↺</button>
-                </span>
-              </div>`
-            )
-            .join('')}</div></details>`
-      : '';
-
-    return `<details class="wp-section" open><summary>${this.t('section.css')}<span class="wp-chip">${this.t('section.cssCount', { count: setCount })}</span></summary>
-      <div class="wp-section-body wp-css-panel">
-        ${customHtml}
-        ${groups}
-        <div class="wp-attr-add">
-          <input class="wp-input" id="wp-css-prop" placeholder="${escapeAttr(this.t('属性名，如 grid-template-columns'))}" aria-label="${escapeAttr(this.t('CSS 属性名'))}">
-          <input class="wp-input" id="wp-css-value" placeholder="${escapeAttr(this.t('值，如 repeat(3, 1fr)'))}" aria-label="${escapeAttr(this.t('CSS 值'))}">
-          <button class="wp-btn" type="button" id="wp-css-add">${this.t('添加')}</button>
-        </div>
-        <span class="wp-empty-hint">${this.t('取值就是 CSS 原生写法；清空即回到继承或默认。全部写进覆盖类，导出与画布同一份。')}</span>
-      </div>
-    </details>`;
+  /** CSS 段端口：控件本体与交互向样式控件注册表要，视图不认识 EditorApp */
+  private cssHost(node: ElementNode): CssHost {
+    return {
+      t: (path, params) => this.t(path, params),
+      node,
+      valueOf: (prop) => this.cssValueOf(node, prop),
+      computedOf: (prop) => this.computedStyleOf(node.id, prop),
+      controlBody: (field, ask) => {
+        const control = this.styleControls.forField(field);
+        return {
+          id: control.id,
+          html: control.render({
+            editor: this,
+            field,
+            nodeId: node.id,
+            value: ask.value,
+            set: ask.set,
+            placeholder: ask.placeholder,
+            ...ask.hooks
+          })
+        };
+      },
+      controlBind: (row, field, ask) => {
+        const control = this.styleControls.forField(field);
+        if (!control.bind) return false;
+        control.bind(row, {
+          editor: this,
+          field,
+          nodeId: node.id,
+          value: ask.value,
+          set: ask.set,
+          placeholder: ask.placeholder,
+          ...ask.hooks
+        });
+        return true;
+      },
+      commit: (prop, value, options) => this.commitCssValue(node.id, prop, value, options),
+      preview: (prop, value) => this.previewCssValue(node.id, prop, value),
+      rerender: () => this.renderInspector(),
+      toast: (message) => this.toast(message)
+    };
   }
 
   /** 属性段：分组 trait 表 + 其他属性，模板与绑定都在 ui/inspector-sections/attrs.ts */
@@ -4178,13 +4150,6 @@ export class EditorApp {
 
   /** 样式（CSS 原生属性）/ 标签属性 / 文本内容三块面板的交互 */
   private bindStyleEditor(node: ElementNode): void {
-    const markRow = (control: HTMLElement, set: boolean) => {
-      const row = control.closest<HTMLElement>('.wp-css-row');
-      row?.classList.toggle('is-set', set);
-      const reset = row?.querySelector<HTMLElement>('[data-css-reset]');
-      if (reset) reset.hidden = !set;
-    };
-
     // 图层：改名（可撤销且合并连续输入）、锁定、可见性
     const layerName = this.inspector.querySelector<HTMLInputElement>('#wp-layer-name');
     layerName?.addEventListener('change', () => {
@@ -4218,89 +4183,7 @@ export class EditorApp {
       this.refreshSpots('update');
     });
 
-    // 1) 自定义控件：给了 bind 就完全接管这一行（面板不认识它的内部结构）
-    for (const row of this.inspector.querySelectorAll<HTMLElement>('.wp-css-row[data-css-prop]')) {
-      const prop = row.dataset.cssProp!;
-      const field: CssField = cssField(prop) ?? { prop, label: prop, group: 'layout', type: 'text' };
-      const control = this.styleControls.forField(field);
-      if (!control.bind) continue;
-      const raw = node.inlineStyle?.[prop] ?? '';
-      control.bind(row, {
-        editor: this,
-        field,
-        nodeId: node.id,
-        value: raw,
-        set: raw.trim() !== '',
-        placeholder: field.hint ?? '',
-        commit: (value, options) => {
-          this.commitCssValue(node.id, prop, value, options);
-          markRow(row, value !== null && String(value).trim() !== '');
-        },
-        preview: (value) => {
-          this.previewCssValue(node.id, prop, value);
-          markRow(row, value !== null && String(value).trim() !== '');
-        },
-        rerender: () => this.renderInspector()
-      });
-      row.dataset.cssBound = '1';
-    }
-
-    // 2) 通用文本 / 数字 / 下拉 / 颜色：输入即预览，change 即提交（同属性连续输入合成一步撤销）
-    for (const control of this.inspector.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-css]')) {
-      if (control.closest<HTMLElement>('.wp-css-row')?.dataset.cssBound === '1') continue;
-      const prop = control.dataset.css!;
-      const apply = (commit: boolean) => {
-        const value = control.value.trim();
-        if (value !== '' && !isValidCssValue(prop, value)) {
-          control.classList.add('is-invalid');
-          if (commit) this.toast(this.t('「{value}」不是 {prop} 的合法取值', { value, prop }));
-          return false;
-        }
-        control.classList.remove('is-invalid');
-        markRow(control, value !== '');
-        if (commit) {
-          this.commitCssValue(node.id, prop, value === '' ? null : value);
-          return true;
-        }
-        this.previewCssValue(node.id, prop, value === '' ? null : value);
-        return true;
-      };
-      control.addEventListener('input', () => apply(false));
-      control.addEventListener('change', () => {
-        apply(true);
-      });
-    }
-
-    for (const picker of this.inspector.querySelectorAll<HTMLInputElement>('[data-css-pick]')) {
-      if (picker.closest<HTMLElement>('.wp-css-row')?.dataset.cssBound === '1') continue;
-      const prop = picker.dataset.cssPick!;
-      picker.addEventListener('input', () => {
-        this.commitCssValue(node.id, prop, picker.value);
-      });
-    }
-
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-css-reset]')) {
-      button.addEventListener('click', () => {
-        const prop = button.dataset.cssReset!;
-        this.commitCssValue(node.id, prop, null);
-        this.renderInspector();
-      });
-    }
-
-    const cssAdd = this.inspector.querySelector<HTMLElement>('#wp-css-add');
-    if (cssAdd) {
-      const propInput = this.inspector.querySelector<HTMLInputElement>('#wp-css-prop')!;
-      const valueInput = this.inspector.querySelector<HTMLInputElement>('#wp-css-value')!;
-      cssAdd.addEventListener('click', () => {
-        const prop = propInput.value.trim().toLowerCase();
-        const value = valueInput.value.trim();
-        if (!prop) return this.toast('先填属性名');
-        if (!isKnownCssProp(prop)) return this.toast('该属性不在白名单：可用 schema 内属性或 --自定义属性');
-        if (!isValidCssValue(prop, value)) return this.toast(this.t('「{value}」不是合法 CSS 值', { value }));
-        this.commitCssValue(node.id, prop, value);
-        this.renderInspector();
-      });
-    }
+    bindCssPanel(this.inspector, this.cssHost(node));
 
     bindAttrs(this.inspector, this.attrsHost(node));
     bindText(this.inspector, this.textHost(node));
