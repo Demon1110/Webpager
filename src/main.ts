@@ -1,5 +1,7 @@
 import { mountEditor } from './editor/app';
+// 编辑器样式只作用于 `.wp-app` / `.wp-portal`，宿主页面的复位单独一份（lib 不包含它）
 import './editor/styles/editor.css';
+import './editor/styles/host.css';
 // 滚动条单独一份：`*::-webkit-scrollbar` 这类选择器体积大又和布局无关，放一起会把 editor.css 顶过行数预算
 import './editor/styles/scrollbars.css';
 

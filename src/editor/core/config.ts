@@ -65,6 +65,12 @@ export interface ResolvedEditorLayout {
 }
 
 export interface EditorConfig<E = unknown> {
+  /**
+   * 初始运行模式：`edit` / `readonly` / `preview`。
+   * 只读模式下所有写入口（commit / undo / redo）直接返回，画布只能看不能改；
+   * 运行期用 `editor.mode.set(...)` 切换。
+   */
+  mode?: 'edit' | 'readonly' | 'preview';
   /** 启动时注册的自定义设备（宽 / 高 / 图标 / 标签 / 媒体条件），与运行时 `editor.registerDevice` 等价 */
   devices?: import('../model/devices').DeviceBreakpoint[];
   /** 界面语言（`zh-CN` / `en-US` …）；缺省 `zh-CN`，缺失的键自动回退 */
@@ -92,6 +98,7 @@ export interface EditorConfig<E = unknown> {
 }
 
 export interface ResolvedEditorConfig<E = unknown> {
+  mode: 'edit' | 'readonly' | 'preview';
   devices: import('../model/devices').DeviceBreakpoint[];
   locale: string;
   messages: Record<string, Messages>;
@@ -133,6 +140,7 @@ export const DEFAULT_LAYOUT: ResolvedEditorLayout = {
 
 export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): ResolvedEditorConfig<E> {
   return {
+    mode: config.mode ?? 'edit',
     devices: config.devices ?? [],
     locale: config.locale ?? 'zh-CN',
     messages: config.messages ?? {},

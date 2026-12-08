@@ -27,6 +27,7 @@ import { applyHistoryEntry, HistoryStack, type HistoryEntry } from './core/histo
 import { I18n } from './core/i18n';
 import { KeymapRegistry } from './core/keymaps';
 import { Lifecycle, type LifecycleStage } from './core/lifecycle';
+import { ModeMachine } from './core/mode';
 import { PluginManager, type PluginHistory, type PluginRecord } from './core/plugins';
 import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
 import { DragController, type DragPayload } from './dnd/dragController';
@@ -84,6 +85,7 @@ import {
     type ThemeScheme
 } from './model/theme';
 import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
+import { countNodes as countTreeNodes } from './model/treeIterator';
 import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SiteMeta, SpacingToken, StyleIntent } from './model/types';
 import { defaultAnim, MOTION_JS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
@@ -280,6 +282,8 @@ export class EditorApp {
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
   private revealedId: string | null = null;
+  /** 运行模式（状态机）：edit / readonly / preview，写入口统一问它 */
+  readonly mode: ModeMachine;
   /** 撤销 / 重做栈：条目结构见 `core/history.ts`，这里只负责「怎么应用」 */
   private readonly history = new HistoryStack();
   /** 提交后的副作用（落盘 / 重绘 / 广播 / 按钮态），顺序由 `order` 决定 */
@@ -319,12 +323,8 @@ export class EditorApp {
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
-  /**
-   * 本实例的浮层容器：弹窗 / 抽屉 / 悬浮工具条 / 拖拽残影都挂这里，不直接 `document.body`。
-   *
-   * 之前全部挂 body 且用 `document.querySelector('.wp-modal-overlay')` 查找，
-   * 同页第二个编辑器会把第一个的弹窗删掉——对外发 lib 之后这是必然踩到的坑。
-   */
+  /** 本实例的浮层容器：弹窗 / 抽屉 / 悬浮条 / 拖拽残影都挂这里，不直接 `document.body`。
+   * 原来全挂 body 且用 `document.querySelector` 找，同页第二个编辑器会删掉第一个的弹窗。 */
   private readonly portal: HTMLElement;
   /** 顶栏视图：工程名 / 撤销重做 / 导入导出 / 状态文本 */
   private readonly header: HeaderView;
@@ -367,12 +367,17 @@ export class EditorApp {
 
   constructor(private readonly root: HTMLElement, project: Project, config: EditorConfig<EditorApp> = {}) {
     this.config = resolveEditorConfig<EditorApp>(config);
+    // 样式全部挂在 `.wp-app` 上；宿主不该被要求「记得加这个 class」
+    this.root.classList.add('wp-app');
+    this.mode = new ModeMachine(this.config.mode);
     // 内置元素类型与基础块灌进本实例的组件表（不能靠模块加载时的副作用，那是单例的）
     registerDefaultComponents(this.componentTable);
     // 内置文案包打底，宿主 / 插件的 messages 覆盖同名键
     this.i18n = new I18n({ locale: this.config.locale, messages: {...DEFAULT_MESSAGES} });
     for (const [locale, messages] of Object.entries(this.config.messages)) this.i18n.addMessages(locale, messages);
     document.documentElement.lang = this.config.locale;
+    this.portal = Object.assign(document.createElement('div'), { className: 'wp-portal' });
+    document.body.append(this.portal);
     this.store = new ProjectStore<Project>({
       adapter: this.config.storage.adapter,
       remote: this.config.storage.remote,
@@ -451,6 +456,7 @@ export class EditorApp {
       }
     });
     this.Modal = new ModalManager();
+    this.Modal.setHost(this.portal);
     this.Theme = new ThemeManager({
       get: () => normalizeTheme(this.project.theme),
       commit: (mutate) => this.commitTheme(mutate),
@@ -1203,6 +1209,8 @@ export class EditorApp {
     this.spots.destroy();
     this.floatBar?.remove();
     this.floatBar = null;
+    this.Modal.destroy();
+    this.portal.remove();
     this.events.clear();
     this.commands.clear();
     this.keymaps.clear();
@@ -1330,7 +1338,7 @@ export class EditorApp {
     });
     this.keymaps.register('selection:clear', ['escape'], () => {
       // 弹层/抽屉打开时先让它们自己处理 Esc
-      if (document.querySelector('.wp-modal-overlay') || document.querySelector('.wp-drawer')) return;
+      if (this.portal.querySelector('.wp-modal-overlay') || this.portal.querySelector('.wp-drawer')) return;
       this.hideFloatMenu();
       this.selectedId = null;
       this.render();
@@ -1934,6 +1942,8 @@ export class EditorApp {
   }
 
   private commit(label: string, patches: Patch[], keepInspector = false, options: CommitOptions = {}): void {
+    // 只读 / 预览模式：写入口在这里一刀切，界面与撤销栈都不动
+    if (!this.mode.canWrite()) return;
     const pageId = this.page().id;
     // replace 的逆 patch 要靠 before 才能还原；调用方通常只给 after，这里统一补上当前快照
     const beforePage = this.project.pages.find((candidate) => candidate.id === pageId);
@@ -2076,6 +2086,7 @@ export class EditorApp {
   }
 
   private undo(): void {
+    if (!this.mode.canWrite()) return;
     const entry = this.history.undo();
     if (!entry) return;
     this.applyHistory(entry, 'undo');
@@ -2084,6 +2095,7 @@ export class EditorApp {
   }
 
   private redo(): void {
+    if (!this.mode.canWrite()) return;
     const entry = this.history.redo();
     if (!entry) return;
     this.applyHistory(entry, 'redo');
@@ -2695,7 +2707,7 @@ export class EditorApp {
       overrideCss: buildOverrideCss(overrides, undefined, this.deviceTable.getAll()),
       pageCss: genericRulesCss(page.styles),
       stats: {
-        nodes: countNodes(page.root),
+        nodes: countTreeNodes(page.root),
         classTotal: this.runtime.size,
         classActive: this.runtime.resolved,
         unresolved: this.runtime.unresolved()
@@ -2757,7 +2769,7 @@ export class EditorApp {
       this.drag.start(event, { kind: 'node', nodeId: this.selectedId });
     });
 
-    document.body.append(bar);
+    this.portal.append(bar);
     this.floatBar = bar;
     this.mountSlot('float-bar', bar);
 
@@ -2838,7 +2850,7 @@ export class EditorApp {
       }
       this.runNodeAction(action, this.selectedId);
     });
-    document.body.append(menu);
+    this.portal.append(menu);
     const box = anchor.getBoundingClientRect();
     menu.style.top = `${box.bottom + 6}px`;
     menu.style.left = `${Math.max(8, Math.min(box.right - 140, window.innerWidth - 150))}px`;
@@ -3049,7 +3061,7 @@ export class EditorApp {
 
   /** 受限模式导出前确认（§6.3）：说明不产出 utilities.css，用户可取消 */
   private confirmRestrictedExport(): Promise<boolean> {
-    document.querySelector('.wp-modal-overlay')?.remove();
+    this.portal.querySelector('.wp-modal-overlay')?.remove();
     return new Promise((resolve) => {
       const overlay = document.createElement('div');
       overlay.className = 'wp-modal-overlay';
@@ -3079,7 +3091,7 @@ export class EditorApp {
       overlay.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') done(false);
       });
-      document.body.append(overlay);
+      this.portal.append(overlay);
     });
   }
 
@@ -3088,7 +3100,7 @@ export class EditorApp {
       this.toast(this.t('受限模式下不可用：Tailwind 运行时未生效'));
       return;
     }
-    document.querySelector('.wp-modal-overlay')?.remove();
+    this.portal.querySelector('.wp-modal-overlay')?.remove();
     const overlay = document.createElement('div');
     overlay.className = 'wp-modal-overlay';
     overlay.innerHTML = `
@@ -3128,7 +3140,7 @@ export class EditorApp {
       if (event.target === overlay) close();
     });
     overlay.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', close));
-    document.body.append(overlay);
+    this.portal.append(overlay);
 
     const nameInput = overlay.querySelector<HTMLInputElement>('#wp-paste-name')!;
     const groupSelect = overlay.querySelector<HTMLSelectElement>('#wp-paste-group')!;
@@ -3195,7 +3207,7 @@ export class EditorApp {
     const defaultGroup = ['nav', 'header', 'footer'].includes(tag) ? 'nav' : 'content';
     const preview = built.html.length > 1200 ? `${built.html.slice(0, 1200)}…` : built.html;
 
-    document.querySelector('.wp-modal-overlay')?.remove();
+    this.portal.querySelector('.wp-modal-overlay')?.remove();
     const overlay = document.createElement('div');
     overlay.className = 'wp-modal-overlay';
     overlay.innerHTML = `
@@ -3238,7 +3250,7 @@ export class EditorApp {
       if (event.target === overlay) close();
     });
     overlay.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', close));
-    document.body.append(overlay);
+    this.portal.append(overlay);
 
     const nameInput = overlay.querySelector<HTMLInputElement>('#wp-save-frag-name')!;
     const groupSelect = overlay.querySelector<HTMLSelectElement>('#wp-save-frag-group')!;
@@ -5031,12 +5043,12 @@ export class EditorApp {
     const el = document.createElement('div');
     el.className = 'wp-toast';
     el.textContent = this.t(text);
-    document.body.append(el);
+    this.portal.append(el);
     window.setTimeout(() => el.remove(), 2400);
   }
 
   private drawer(title: string, items: { title: string; body: string; tone?: 'warn' | 'error' }[]): void {
-    document.querySelector('.wp-drawer')?.remove();
+    this.portal.querySelector('.wp-drawer')?.remove();
     const el = document.createElement('section');
     el.className = 'wp-drawer';
     el.innerHTML = `<header><span>${escapeHtml(this.t(title))}</span><button class="wp-icon-btn" type="button" aria-label="${escapeAttr(this.t('关闭'))}">×</button></header>
@@ -5047,7 +5059,7 @@ export class EditorApp {
         )
         .join('')}</ul>`;
     el.querySelector('button')?.addEventListener('click', () => el.remove());
-    document.body.append(el);
+    this.portal.append(el);
   }
 }
 
@@ -5115,14 +5127,6 @@ function injectBaseCss(doc: Document, css: string = baseCss): HTMLStyleElement {
   }
   if (style.textContent !== css) style.textContent = css;
   return style;
-}
-
-function countNodes(node: Node): number {
-  if (node.kind === 'text') return 1;
-  let total = 1;
-  for (const child of node.children ?? []) total += countNodes(child);
-  for (const list of Object.values(node.slots ?? {})) for (const child of list) total += countNodes(child);
-  return total;
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {

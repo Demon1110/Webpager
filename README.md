@@ -17,19 +17,59 @@
 ```bash
 npm install
 npm run dev        # 本地开发
-npm run build      # 构建
+npm run build      # 构建应用（SPA）
+npm run build:lib  # 构建可被外部集成的 lib（dist-lib/）
 npm run typecheck  # 类型检查
 npm test           # 单测
+npm run verify     # 类型 + 单测 + lib 构建，一条命令过闸
 npm run frag:new -- <id>   # 生成片段目录骨架
 ```
+
+## 作为库集成（lib）
+
+编辑器内核可以嵌进任意前端项目，运行时零依赖。架构与取舍见
+[`docs/arch/2026-12-08-lib-and-patterns.md`](docs/arch/2026-12-08-lib-and-patterns.md)。
+
+```bash
+npm run build:lib     # → dist-lib/{webpager.js, webpager.umd.cjs, webpager.css, types/}
+```
+
+```ts
+import { createEditor } from 'webpager';
+import 'webpager/style.css';        // 或 createEditor(el, { injectStyles: true })
+
+const editor = createEditor('#editor', {
+  project: savedJsonOrObject,       // 可选：.wp.json 文本或 Project 对象
+  locale: 'zh-CN',
+  mode: 'edit'                      // 'edit' | 'readonly' | 'preview'
+});
+
+await editor.ready;
+editor.on('editor:change', ({ patches }) => autosave(patches));
+editor.setMode('readonly');         // 运行期整体转只读（写入口在内核层被拦，不靠 CSS）
+editor.dispose();                   // 移除 DOM / 浮层 / 样式（引用计数回收）
+```
+
+| 产物 | 用途 |
+| --- | --- |
+| `webpager.js` | ES module（Vite / webpack / Rspack） |
+| `webpager.umd.cjs` | UMD，全局名 `Webpager`，`<script>` 直出 |
+| `webpager.css` | 独立样式；也可 `injectEditorStyles()` 由 JS 注入 |
+| `types/` | `.d.ts`，`exports` 已声明，TS 开箱可用 |
+
+三条约束（都给宿主留了出口）：
+
+- 样式只作用于 `.wp-app` / `.wp-portal`，不改宿主的 `html` / `body`；容器高度用 `--wp-app-height` 覆盖默认的 `100dvh`。
+- 浮层（弹窗 / 抽屉 / toast）挂在实例自己的 `.wp-portal` 里，同页多个编辑器互不干扰。
+- `mountEditor()` 的老用法不变；`createEditor()` 只是外面那层工厂 + 门面。
 
 ## 目录
 
 ```
 src/editor/
-  core/         生命周期阶段机、类型化事件总线、命令注册表、插件管理器（懒加载/软依赖/激活快照）、插槽注册表、改动合并、配置解析（无 DOM 依赖）
+  core/         生命周期阶段机、运行模式状态机（edit/readonly/preview）、类型化事件总线、命令注册表、插件管理器（懒加载/软依赖/激活快照）、插槽注册表、改动合并、配置解析、装饰器与代理工具箱（无 DOM 依赖）
   plugins/      示例插件（stats：命令 + 顶栏插槽 + 事件计数；notes：检查器页签 + 片段库分组 + 悬浮工具条 + 菜单）
-  model/        数据模型（Project / Page / Node / AssetMeta，§5.1）；id 规则与路径解析
+  model/        数据模型（Project / Page / Node / AssetMeta，§5.1）；id 规则与路径解析；节点工厂（NodeFactory）与树迭代器（treeIterator）
   tailwind/     类名解析 + 运行时 CSS 生成（classGroups / palette / parseUtilityClass / runtime）
   render/       renderNode / renderDocument / 意图落地 / 覆盖类 CSS（§6.2）
   commands/     Patch 与统一应用器（撤销，§5.12）
@@ -43,8 +83,9 @@ src/editor/
   storage/      IndexedDB 存档与工程 JSON 导入导出（§6.6）
   geometry/     几何指纹四档采集（§6.2）
   assets/       图片导入与 webp 转码（§6.4）
-  styles/       base.css 常量、preflight、编辑器外壳样式
-tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
+  styles/       base.css 常量、preflight、编辑器外壳样式（editor.css 只作用于 .wp-app/.wp-portal）、demo 用 host.css
+lib/           对外入口：createEditor 工厂 + 样式注入 + 导出白名单
+tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、lib 与设计模式）
 ```
 
 ## 当前进度

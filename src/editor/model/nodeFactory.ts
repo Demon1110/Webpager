@@ -64,6 +64,14 @@ export class NodeFactory {
     };
   }
 
+  /**
+   * 绕过 creator 直接造一个基础节点。
+   * 自定义 creator 里需要「先造个普通节点再加工」时用它，否则会自己调自己（栈溢出）。
+   */
+  createBase(tag: string, init: Partial<Omit<ElementSpec, 'kind' | 'tag'>> = {}): ElementNode {
+    return defaultCreator({ ...init, tag }, this);
+  }
+
   has(tag: string): boolean {
     return this.creators.has(tag.trim().toLowerCase());
   }

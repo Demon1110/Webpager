@@ -22,11 +22,14 @@ export interface ModeTransitionEvent {
   reason?: string;
 }
 
-/** 允许的迁移：`destroyed` 是终态，不在任何一行里出现，因此永远切不回去 */
+/**
+ * 允许的迁移。`destroyed` 只能由 `markDestroyed()` 进入（销毁是生命周期行为，
+ * 不该是宿主随手切的一个模式），因此它不出现在任何一行的目标位。
+ */
 const TRANSITIONS: Record<EditorMode, EditorMode[]> = {
-  edit: ['readonly', 'preview', 'destroyed'],
-  readonly: ['edit', 'preview', 'destroyed'],
-  preview: ['edit', 'readonly', 'destroyed'],
+  edit: ['readonly', 'preview'],
+  readonly: ['edit', 'preview'],
+  preview: ['edit', 'readonly'],
   destroyed: []
 };
 

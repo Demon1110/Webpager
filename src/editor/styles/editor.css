@@ -1,7 +1,14 @@
 /* Webpager 编辑器外壳 · 设计系统：Flat Design + Teal 主色 + Plus Jakarta Sans
-   来源：ui-ux-pro-max --design-system（primary #0D9488 / bg #F0FDFA / fg #134E4A / accent #EA580C） */
+   来源：ui-ux-pro-max --design-system（primary #0D9488 / bg #F0FDFA / fg #134E4A / accent #EA580C）
 
-:root {
+   【lib 约束】这份样式会被嵌进别人的页面，所以顶层只允许两类选择器：
+   1. `.wp-app` / `.wp-portal` 及其后代（编辑器自己的 DOM）；
+   2. 变量定义。
+   不再有 `*` / `body` / `html` 这类会污染宿主的全局规则——那几条是应用形态的遗留，
+   body 复位现在归 demo 的 `host.css`。 */
+
+:root,
+.wp-app {
   --wp-primary: #0d9488;
   --wp-primary-strong: #0f766e;
   --wp-on-primary: #ffffff;
@@ -35,44 +42,45 @@
   --wp-header-h: 56px;
   --wp-rail-w: 264px;
   --wp-inspector-w: 320px;
+
+  /* 宿主可覆盖：嵌进固定高度容器时设 `--wp-app-height: 640px` */
+  --wp-app-height: 100dvh;
 }
 
-* {
+/* 只在自己 DOM 内做 border-box 复位，不碰宿主 */
+.wp-app,
+.wp-app *,
+.wp-portal,
+.wp-portal * {
   box-sizing: border-box;
 }
 
-html,
-body {
-  margin: 0;
-  height: 100%;
-}
-
-body {
+.wp-app,
+.wp-portal {
   font-family: var(--wp-font);
   font-size: 14px;
   line-height: 1.5;
   color: var(--wp-fg);
-  background: var(--wp-bg);
-  -webkit-font-smoothing: antialiased;
-  overflow: hidden;
 }
 
-button,
-input,
-select,
-textarea {
+/* 浮层容器不占位：里面的弹窗 / 抽屉 / toast 都是 position: fixed */
+.wp-portal {
+  display: contents;
+}
+
+:where(.wp-app, .wp-portal) :is(button, input, select, textarea) {
   font: inherit;
   color: inherit;
 }
 
-:focus-visible {
+:where(.wp-app, .wp-portal) :focus-visible {
   outline: 2px solid var(--wp-ring);
   outline-offset: 2px;
   border-radius: var(--wp-radius-sm);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  :where(.wp-app, .wp-portal) * {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
@@ -88,7 +96,7 @@ textarea {
     'header header header'
     'rail canvas inspector';
   height: 100vh;
-  height: 100dvh;
+  height: var(--wp-app-height);
   overflow: hidden;
   background: var(--wp-bg);
 }
@@ -136,10 +144,7 @@ textarea {
     display: none;
   }
 
-  /* 单列堆叠时三栏不再是独立滚动区，交回页面滚动 */
-  body {
-    overflow: auto;
-  }
+  /* 单列堆叠时三栏不再是独立滚动区，交回页面滚动（宿主容器自己滚） */
 
   .wp-rail,
   .wp-inspector,

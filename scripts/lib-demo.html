@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>webpager · 集成自查页</title>
+  <style>
+    /* 宿主自己的样式：lib 不会覆盖它 */
+    body { margin: 0; padding: 24px; background: #eef2f5; font-family: system-ui, sans-serif; }
+    .box { height: 720px; border-radius: 14px; overflow: hidden; box-shadow: 0 12px 40px rgba(15, 23, 42, 0.18); }
+    .bar { display: flex; gap: 8px; margin-bottom: 12px; align-items: center; }
+    .bar button { padding: 6px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; }
+    .bar output { font-size: 13px; color: #475569; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <button id="toggle">切到只读</button>
+    <button id="dispose">销毁实例</button>
+    <output id="stat">就绪</output>
+  </div>
+  <div id="app" class="box"></div>
+
+  <script src="./webpager.umd.cjs"></script>
+  <script>
+    const { createEditor } = Webpager;
+    const stat = document.getElementById('stat');
+
+    const instance = createEditor('#app', {
+      injectStyles: true,
+      locale: 'zh-CN',
+      layout: { rail: { width: 320 } },
+      change: { coalesceMs: 80 }
+    });
+
+    instance.ready.then(() => {
+      stat.textContent = `就绪 · ${instance.editor.Nodes.getAll().length} 个节点`;
+    });
+
+    instance.on('editor:change', (change) => {
+      stat.textContent = `改动 ${change.patches.length} 处 · ${instance.mode.mode}`;
+    });
+
+    document.getElementById('toggle').addEventListener('click', (event) => {
+      const next = instance.mode.mode === 'edit' ? 'readonly' : 'edit';
+      instance.setMode(next);
+      event.currentTarget.textContent = next === 'edit' ? '切到只读' : '切回可编辑';
+    });
+
+    document.getElementById('dispose').addEventListener('click', () => {
+      instance.dispose();
+      document.getElementById('app').textContent = '已销毁';
+      stat.textContent = '销毁后调用编辑器 API 只会告警，不会抛错';
+    });
+  </script>
+</body>
+</html>

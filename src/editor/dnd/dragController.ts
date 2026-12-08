@@ -78,6 +78,15 @@ export class DragController {
     window.addEventListener('pointercancel', this.onPointerCancel);
   }
 
+  /** 本实例画布内的节点元素；限定在 canvas 里找，同页两个编辑器不会互相命中 */
+  private nodeEl(id: string): HTMLElement | null {
+    const scope = this.options.canvas;
+    const found = scope.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(id)}"]`);
+    if (found) return found;
+    // 画布外（片段库预览 / 页面缩略图）也可能带同一 id，兜底回退到文档级
+    return document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(id)}"]`);
+  }
+
   /** 超过 4px 才算拖动，避免点击片段时光标闪一下拖拽态 */
   private arm(): void {
     if (this.armed) return;
@@ -145,7 +154,7 @@ export class DragController {
       const rootNode = this.options.findNode(root.id);
       const lastId = rootNode?.kind === 'text' ? undefined : rootNode?.children?.at(-1)?.id;
       const lastEl = lastId
-        ? document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(lastId)}"]`)
+        ? this.nodeEl(lastId)
         : null;
       if (lastEl) {
         const lastBox = lastEl.getBoundingClientRect();
@@ -235,7 +244,7 @@ export class DragController {
       const rootIndex = rootKids.findIndex((child) => child.id === this.payload!.nodeId);
       if (rootIndex >= 0) {
         const hitRoot = rootKids.find((child) => {
-          const el = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(child.id)}"]`);
+          const el = this.nodeEl(child.id);
           return !!el && el.contains(hit);
         });
         if (!hitRoot || hitRoot.id === this.payload.nodeId) return null;
@@ -253,7 +262,7 @@ export class DragController {
 
     if (host.id !== nodeId) {
       const hostEl =
-        document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(host.id)}"]`) ??
+        this.nodeEl(host.id) ??
         (host.id === this.options.rootInfo().id ? this.options.canvas : null);
       if (!hostEl) return null;
       return { parentPath: host.path, index: this.indexInContainer(host.id, hostEl, clientY) };
@@ -318,7 +327,7 @@ export class DragController {
     const segments = target.parentPath.filter((segment) => !segment.startsWith('slot:'));
     const id = segments.at(-1);
     if (id) {
-      const el = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(id)}"]`);
+      const el = this.nodeEl(id);
       if (el) return el;
     }
     return hit;

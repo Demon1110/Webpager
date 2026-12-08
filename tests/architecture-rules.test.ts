@@ -82,7 +82,9 @@ describe('依赖方向', () => {
   });
 
   it('editor/app.ts 只能被入口引用，其他模块不得反向依赖编排层', () => {
-    const offenders = EDGES.filter((edge) => edge.to === 'editor/app.ts' && edge.from !== 'main.ts').map(
+    // 两个合法入口：应用入口 `main.ts`、分发入口 `lib/`（对外工厂就是给编排层套的壳）
+    const entry = (from: string) => from === 'main.ts' || from.startsWith('lib/');
+    const offenders = EDGES.filter((edge) => edge.to === 'editor/app.ts' && !entry(edge.from)).map(
       (edge) => `${edge.from} → app.ts`
     );
     expect(offenders, '编排层不可被下层引用；需要外部能力时定义端口（interface）由调用方注入').toEqual([]);
@@ -144,7 +146,10 @@ describe('文件体积预算', () => {
     // P4 曾上调到 4980（batch 约 50 行）；P3 批 3b 把类名/属性/文字三段搬到
     // ui/inspector-sections/ 后降回 4840；P5 设备表实例化 +13（字段、`breakpointLabel`、注释）
     // 页面设置搬进左栏「页面与图层」+ 页面设置抽屉（10 个字段 + 图片选择）
-    'editor/app.ts': 5150,
+    // P7 lib 化：+9（`mode` 状态机字段 / 初始化 / commit·undo·redo 三处写守卫，
+// 以及给宿主容器补 `.wp-app` 类——样式全挂在它上面，不能让宿主去猜）。
+    // 这一笔是「对外发 lib」的必要成本：只读与预览模式必须在内核一层拦住写，不能靠宿主盖 CSS。
+    'editor/app.ts': 5159,
     // 页面与图层左栏 + 页面设置抽屉样式
     'editor/styles/editor.css': 3300,
     // P5 批 3 之后：取值刻度 / 整类规则 / 变体表搬进同目录，runtime.ts 只留解析与生成

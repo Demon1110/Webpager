@@ -1,0 +1,18 @@
+/**
+ * 宿主页面复位（**只给 demo 用，不进 lib**）。
+ *
+ * `editor.css` 现在只作用于 `.wp-app` / `.wp-portal`，不再动 `html` / `body`。
+ * 应用形态下仍然需要一个满屏的 body，这段就是它；宿主集成时不需要引这个文件。
+ */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #f0fdfa;
+  -webkit-font-smoothing: antialiased;
+}
+
+#wp-app {
+  height: 100%;
+}

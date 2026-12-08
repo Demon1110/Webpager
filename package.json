@@ -3,12 +3,43 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "description": "可视化页面搭建器内核：可嵌入任意前端的 Web 编辑器 lib",
+  "main": "./dist-lib/webpager.umd.cjs",
+  "module": "./dist-lib/webpager.js",
+  "types": "./dist-lib/types/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-lib/types/lib/index.d.ts",
+      "import": "./dist-lib/webpager.js",
+      "require": "./dist-lib/webpager.umd.cjs",
+      "default": "./dist-lib/webpager.js"
+    },
+    "./style.css": "./dist-lib/webpager.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist-lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "keywords": [
+    "page-builder",
+    "web-editor",
+    "visual-editor",
+    "low-code",
+    "editor"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:lib": "node scripts/build-lib.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "verify": "npm run typecheck && npm run test && npm run build:lib",
     "frag:new": "node scripts/frag-new.mjs"
   },
   "devDependencies": {

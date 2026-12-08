@@ -33,9 +33,19 @@ export class ModalManager {
   private bodyEl: HTMLElement | null = null;
   private titleEl: HTMLElement | null = null;
   private options: ModalOptions | null = null;
+  /**
+   * 挂载点：默认 `document.body`。编辑器实例会传自己的 portal，
+   * 这样同页多个编辑器各自的弹窗互不干扰，实例销毁时一并清掉。
+   */
+  private host: HTMLElement | null = null;
   private readonly onKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && this.overlay && this.options?.dismissible !== false) this.close();
   };
+
+  /** 指定挂载点；`destroy()` 之后调用无效，避免插件拿到已死的实例继续往页面上塞东西 */
+  setHost(host: HTMLElement | null): void {
+    this.host = host;
+  }
 
   isOpen(): boolean {
     return this.overlay !== null;
@@ -105,7 +115,7 @@ export class ModalManager {
 
     panel.append(head, body, foot);
     overlay.append(panel);
-    document.body.append(overlay);
+    (this.host ?? document.body).append(overlay);
     this.overlay = overlay;
     this.bodyEl = body;
     this.titleEl = title;
@@ -140,5 +150,11 @@ export class ModalManager {
     this.titleEl = null;
     this.options = null;
     onClose?.();
+  }
+
+  /** 实例销毁时调用：关掉残留弹窗并解绑键盘监听 */
+  destroy(): void {
+    this.close();
+    this.host = null;
   }
 }

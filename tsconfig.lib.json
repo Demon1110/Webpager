@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "outDir": "dist-lib/types",
+    "rootDir": "src",
+    "stripInternal": true,
+    "types": ["vite/client"]
+  },
+  "include": ["src/lib", "src/editor"],
+  "exclude": ["tests", "dist", "dist-lib", "src/editor/plugins"]
+}
