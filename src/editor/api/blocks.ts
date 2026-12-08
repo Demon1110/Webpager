@@ -1,11 +1,13 @@
 /**
  * 片段库查询 API（对应 GrapesJS `Blocks`）。
  *
- * 只读查询 + 分类维护：注册仍由宿主（`registerLibraryItem` / `addBlockCategory`）负责，
- * 这层让插件能列出「有哪些分类、每个分类下有哪些片段」并监听折叠状态。
+ * 只读查询 + 分类维护：组件块由 `registerComponentType({ block })` 自动登记，
+ * 片段仍由宿主 `registerLibraryItem` 登记；分类用 `addBlockCategory` 增删。
  */
 import type { BlockCategory, LibraryItem } from '../fragments/library';
 import { blockManager, libraryItemsByCategory } from '../fragments/library';
+import type { ComponentTypeDefinition } from '../model/components';
+import { componentBlocks } from '../model/defaultComponents';
 
 export class BlockManagerApi {
   getCategories(): BlockCategory[] {
@@ -27,6 +29,11 @@ export class BlockManagerApi {
 
   byCategory(categoryId: string): LibraryItem[] {
     return libraryItemsByCategory(categoryId);
+  }
+
+  /** 已注册且带 block 元数据的组件块（Blocks 面板实际使用的来源） */
+  getComponents(): ComponentTypeDefinition[] {
+    return componentBlocks();
   }
 
   setCategoryOpen(id: string, open: boolean): void {

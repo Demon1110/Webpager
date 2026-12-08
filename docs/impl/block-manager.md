@@ -61,4 +61,6 @@ editor.registerComponentType({
 - `npx tsc --noEmit` 通过；`npx vitest run` 27 文件 / 278 例全绿（新增 `tests/block-manager.test.ts` 5 例）。
 - 浏览器实测（`http://127.0.0.1:4317/`）：
   - 默认分类 `basic:17 / content:5 / nav:3 / custom:0`，`nav` 收起、其余按种子；
-  - 点 `nav` 三角 → 展开，`Project.libraryOpen.nav=true`，刷�
+  - 点 `nav` 三角 → 展开，`Project.libraryOpen.nav=true`，刷新后仍展开（修复过一次：静默恢复后需补一次 `renderRail()`，否则分类状态已变但列表还是旧 DOM）；
+  - `registerLibraryItem` 带 `category: { id:'my-cat', label:'我的分类', open:true }` → 列表末尾出现 1 条目的新分类，`dispose()` + `removeBlockCategory` 后消失；
+  - 搜索“轮播” → 只剩内容片段，且自动展开、其余分类隐藏。

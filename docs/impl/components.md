@@ -2,6 +2,10 @@
 
 > 参考 GrapesJS `Components.addType`，但只借「模型层」这一半：节点树仍是唯一结构，类型只是贴在节点上的一层标记。
 
+![Basic blocks 面板](blocks-panel.png)
+
+![拖动 Basic block 时的 ghost / 落点高亮](blocks-drag.png)
+
 ## 为什么不是第二套结构
 
 编辑器的核心约定是「万物皆节点」：片段插入时把模板展开成普通节点，之后每个元素都能独立选中、拖拽、改样式。
