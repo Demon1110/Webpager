@@ -197,9 +197,10 @@ describe('C. 命令 / 片段 / 设备 / 状态 / 组件能力', () => {
   });
 
   it('Devices：自定义设备增删改 + 切换预览档', () => {
-    const { app } = mount();
+    const { app, project } = mount();
     const dispose = app.Devices.add({ id: 'api-x', label: '自定义', media: '', range: '', width: 900 });
     expect(app.Devices.get('api-x')?.width).toBe(900);
+    expect(project.customDevices?.some((device) => device.id === 'api-x')).toBe(true);
     expect(app.Devices.update('api-x', { width: 960, label: '自定义2' })).toBe(true);
     expect(app.Devices.get('api-x')?.width).toBe(960);
     expect(app.Devices.setSelected('api-x')).toBe(true);
@@ -207,8 +208,15 @@ describe('C. 命令 / 片段 / 设备 / 状态 / 组件能力', () => {
     expect(app.Devices.size().width).toBe(960);
     expect(app.Devices.remove('api-x')).toBe(true);
     expect(app.Devices.get('api-x')).toBeNull();
+    expect(project.customDevices ?? []).toEqual([]);
     expect(app.Devices.remove('sm')).toBe(false);
     dispose();
+  });
+
+  it('页面设置不再渲染设备配置表单（设备只走 API）', () => {
+    const { host } = mount();
+    expect(host.querySelector('#wp-device-add')).toBeNull();
+    expect(host.querySelector('.wp-device-row')).toBeNull();
   });
 
   it('getState 与组件能力运行时改', () => {

@@ -117,7 +117,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返）
 
 - **v1 收尾三项**（说明见 `docs/impl/restricted-mode.md`）：⑯Tailwind 运行时受限模式——启动探针实测 `p-4` 是否真生效（`runtimeProbe: 'auto'`，默认 `off`），失败即降级 `restricted`：顶栏常驻提示条、意图一律落覆盖类、类名 token 输入框禁用、粘贴入口置灰、含类名工程拒绝导入、导出前确认且不产出 `css/utilities.css`、`report.json` 记 `runtimeMode`；⑰粘贴「原有交互已失效」提示——自建片段记录被剥离的脚本 / 按钮数（`lostInteraction`），插入后节点带 `deinteracted` 标记，检查器给提示与轮播 / 移动端抽屉片段一键入口；⑱三条粘贴告警码落地——`W-INLINE-DROP`（颜色声明过不了 `CSS.supports`）、`W-BTN-HREF-DROP`（`data-href` 白名单失败）、`W-ALT-CONFLICT`（粘贴 alt 与资产 alt 不一致）、`W-SCRIPT`（Info 计数），统一进 `project.pasteWarnings` 并出现在校验抽屉与 `report.json`
 
-- **设备管理器**（参考 GrapesJS `DeviceManager`，说明见 `docs/impl/device-manager.md`）：设备收敛成一张 `DeviceBreakpoint` 表（`id / label / width / height / media / range / builtin`）+ `DeviceManager`（`add / update / remove / byWidth / breakpoints / onChange`），顶栏尺寸档、画布 `max-width/min-height`、`data-wp-bp`、隐藏档勾选、导出媒体查询全部读它，不再写死 `375/768/1024/1280`；支持自定义宽高，面板里增删改随 `Project.customDevices` 持久化
+- **设备管理器**（参考 GrapesJS `DeviceManager`，说明见 `docs/impl/device-manager.md`）：设备收敛成一张 `DeviceBreakpoint` 表（`id / label / width / height / media / range / builtin`）+ `DeviceManager`（`add / update / remove / byWidth / breakpoints / onChange`），顶栏尺寸档、画布 `max-width/min-height`、`data-wp-bp`、隐藏档勾选、导出媒体查询全部读它，不再写死 `375/768/1024/1280`；自定义设备只通过 `editor.Devices` / `editor.registerDevice` API 增删改，随 `Project.customDevices` 持久化，检查器里不再提供可视化配置面板
 
 - **片段库分类**（参考 GrapesJS `BlockManager`，说明见 `docs/impl/block-manager.md`）：库条目统一成 `LibraryItem` 并按 `BlockCategory` 分组，分类头带三角折叠、默认展开状态可配，支持 `editor.addBlockCategory / registerLibraryItem({ category }) / setBlockCategoryOpen / getBlockCategories` 做多分类多片段注册，折叠状态随 `Project.libraryOpen` 持久化
 

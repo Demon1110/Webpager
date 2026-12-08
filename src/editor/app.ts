@@ -3274,56 +3274,7 @@ export class EditorApp {
         }
       </div>
       ${this.styleSetPanelHtml()}
-      ${this.devicesPanelHtml()}
     </div></details>`;
-  }
-
-  /**
-   * 设备管理器面板：列出内置种子与自定义设备（宽 / 高 / 媒体条件），
-   * 自定义档可改宽高、删除；新增走“id + 标签 + 宽 + 高 + 媒体条件”一行表单。
-   */
-  private devicesPanelHtml(): string {
-    const rows = this.deviceTable
-      .getAll()
-      .map((device) => {
-        const cover = device.width > 0 ? `${device.width}${device.height ? `×${device.height}` : ''}` : '自适应';
-        if (device.builtin) {
-          return `<div class="wp-device-row"><span class="wp-device-name">${escapeHtml(device.label)}<code>${escapeHtml(
-            device.id
-          )}</code></span><span class="wp-device-cover">${escapeHtml(cover)}</span></div>`;
-        }
-        return `<div class="wp-device-row" data-device="${escapeAttr(device.id)}">
-          <span class="wp-device-name">${escapeHtml(device.label)}<code>${escapeHtml(device.id)}</code></span>
-          <input class="wp-input wp-device-width" type="number" min="0" step="1" value="${device.width}" title="${escapeAttr(
-            this.t('宽度（px，0 = 自适应）')
-          )}">
-          <input class="wp-input wp-device-height" type="number" min="0" step="1" value="${device.height ?? 0}" title="${escapeAttr(
-            this.t('高度（px，0 = 跟随内容）')
-          )}">
-          <button class="wp-icon-btn wp-icon-btn--danger" type="button" data-device-remove="${escapeAttr(
-            device.id
-          )}" aria-label="${escapeAttr(this.t('删除设备'))}">✕</button>
-        </div>`;
-      })
-      .join('');
-    return `<details class="wp-section"><summary>${this.t('设备管理器')}<span class="wp-chip">${this.deviceTable.getAll().length}</span></summary>
-      <div class="wp-section-body">
-        ${rows}
-        <div class="wp-device-add">
-          <input class="wp-input" id="wp-device-id" maxlength="12" placeholder="${escapeAttr(this.t('id，如 2xl'))}">
-          <input class="wp-input" id="wp-device-label" maxlength="12" placeholder="${escapeAttr(this.t('标签'))}">
-          <input class="wp-input" id="wp-device-width-new" type="number" min="0" step="1" placeholder="${escapeAttr(
-            this.t('宽')
-          )}">
-          <input class="wp-input" id="wp-device-height-new" type="number" min="0" step="1" placeholder="${escapeAttr(
-            this.t('高（可空）')
-          )}">
-          <input class="wp-input" id="wp-device-media" placeholder="${escapeAttr(this.t('媒体条件，如 (min-width: 1536px)'))}">
-          <button class="wp-btn" type="button" id="wp-device-add">${this.t('添加')}</button>
-        </div>
-        <span class="wp-empty-hint">${this.t('自定义设备的宽高决定顶栏预览档；媒体条件为空时只当纯预览尺寸，不进隐藏档与导出媒体查询。')}</span>
-      </div>
-    </details>`;
   }
 
   // ---------- 站点主题（全局样式） ----------
@@ -3989,71 +3940,6 @@ export class EditorApp {
     this.bindInspector(node, fragment);
   }
 
-  /** 把设备管理器里的自定义档同步进工程（随 .wp.json 走，重开后顶栏仍在） */
-  private syncCustomDevices(): void {
-    const custom = this.deviceTable.getAll().filter((device) => !device.builtin);
-    if (custom.length > 0) this.project.customDevices = custom;
-    else delete this.project.customDevices;
-    this.persist();
-  }
-
-  /** 设备面板：改自定义档宽高、删除、新增（新增后可立刻在顶栏切过去） */
-  private bindDevicePanel(): void {
-    for (const row of this.inspector.querySelectorAll<HTMLElement>('.wp-device-row[data-device]')) {
-      const id = row.dataset.device!;
-      const widthInput = row.querySelector<HTMLInputElement>('.wp-device-width');
-      const heightInput = row.querySelector<HTMLInputElement>('.wp-device-height');
-      const write = () => {
-        this.deviceTable.update(id, {
-          width: Math.max(0, Number(widthInput?.value ?? 0)),
-          height: Math.max(0, Number(heightInput?.value ?? 0))
-        });
-        this.syncCustomDevices();
-      };
-      widthInput?.addEventListener('change', write);
-      heightInput?.addEventListener('change', write);
-      row.querySelector('[data-device-remove]')?.addEventListener('click', () => {
-        if (!this.deviceTable.remove(id)) {
-          this.toast(this.t('内置设备不能删除'));
-          return;
-        }
-        this.syncCustomDevices();
-        if (this.viewportId === id) this.selectViewport('auto');
-      });
-    }
-
-    this.inspector.querySelector('#wp-device-add')?.addEventListener('click', () => {
-      const idInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-id');
-      const labelInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-label');
-      const widthInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-width-new');
-      const heightInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-height-new');
-      const mediaInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-media');
-      if (!idInput || !widthInput) return;
-      const id = idInput.value.trim().toLowerCase();
-      if (!/^[a-z][a-z0-9-]*$/.test(id)) {
-        this.toast(this.t('设备 id 只能用小写字母 / 数字 / 连字符，且以字母开头'));
-        return;
-      }
-      if (this.deviceTable.get(id)) {
-        this.toast(this.t('设备 id 已存在'));
-        return;
-      }
-      const width = Math.max(0, Number(widthInput.value || 0));
-      const height = Math.max(0, Number(heightInput?.value || 0));
-      const media = mediaInput?.value.trim() ?? '';
-      this.deviceTable.add({
-        id,
-        label: labelInput?.value.trim() || id,
-        width,
-        height: height > 0 ? height : undefined,
-        media,
-        range: media ? `${width}px` : this.t('仅预览')
-      });
-      this.syncCustomDevices();
-      this.selectViewport(id);
-    });
-  }
-
   private bindPageSettings(): void {
     const title = this.inspector.querySelector<HTMLInputElement>('#wp-page-title');
     const path = this.inspector.querySelector<HTMLInputElement>('#wp-page-path');
@@ -4067,7 +3953,6 @@ export class EditorApp {
       this.updatePage(pageId, { path: normalized });
     });
     this.inspector.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
-    this.bindDevicePanel();
 
     // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增 ----
     const listOf = (scope: string): StyleRule[] =>

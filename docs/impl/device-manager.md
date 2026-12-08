@@ -42,9 +42,9 @@ class DeviceManager {
 
 - **顶栏尺寸分段控件**：`viewports = [自适应] + deviceManager.getAll()`，标签与宽高都来自设备表；高度有值时按钮带 `title="1536×900"`。
 - **画布尺寸**：`selectViewport(id)` 落 `max-width` / `min-height`；`data-wp-bp` 只给 `media` 非空的设备。
-- **检查器「页面设置 → 设备管理器」**：列内置档（只读）+ 自定义档（可改宽 / 高、删除）+ 一行新增表单（`id` / 标签 / 宽 / 高 / 媒体条件）。新增设备会立刻出现在顶栏并选中它。
-- **随工程走**：面板里增删改会写进 `Project.customDevices`，刷新 / 换 `.wp.json` 之后仍在（`restore()` 与导入都会重新注册）；内置档不写。
-- **宿主 / 插件 API**：`EditorConfig.devices` 启动即注册；`editor.registerDevice(device)` / `editor.getDevices()` 运行时增删查，变更会广播刷新顶栏与检查器（`destroy()` 时注销订阅）。
+- **检查器不再提供设备配置面板**：页面设置里只保留页面字段、样式集与站点导航；自定义设备一律走 API，避免在检查器里维护第二套表单。
+- **随工程走**：通过 API 增删改会写进 `Project.customDevices`，刷新 / 换 `.wp.json` 之后仍在（`restore()` 与导入都会重新注册）；内置档不写。
+- **宿主 / 插件 API**：`EditorConfig.devices` 启动即注册；`editor.Devices.add / update / remove / setSelected / getAll / onChange` 是主入口；`editor.registerDevice(device)` / `editor.getDevices()` 保留兼容。变更会广播刷新顶栏与检查器（`destroy()` 时注销订阅）。
 
 ## 边界
 
@@ -57,7 +57,7 @@ class DeviceManager {
 
 - `npx tsc --noEmit` 通过；`npx vitest run` 26 文件 / 273 例全绿（新增 `tests/device-manager.test.ts` 6 例）。
 - 浏览器实测（`http://127.0.0.1:4317/`）：
-  - 顶栏默认 `自适应 / 小屏 / 平板 / 桌面 / 大屏`；
-  - `977` API 或面板加 `uifold: 717×512`（无媒体条件）→ 顶栏多一档，切过去 `max-width:717px`、`min-height:512px`、`data-wp-bp` 为空；
+  - 页面设置只剩页面字段、样式集与站点导航，没有设备管理器表单（`docs/impl/device-api-page-settings.png`）。
+  - `editor.Devices.add` 加 `fold: 717×512`（无媒体条件）→ 顶栏多一档，切过去 `max-width:717px`、`min-height:512px`、`data-wp-bp` 为空（`docs/impl/device-api-topbar.png`，图中档名为「折叠屏」）；
   - 加 `ui2xl: 1536×900 + (min-width:1536px)` → 切过去 `data-wp-bp=ui2xl`、`max-width:1536px`；
   - 刷新后自定义档仍在（来自 `Project.customDevices`）。

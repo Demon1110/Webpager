@@ -1,7 +1,7 @@
 /**
  * 英文界面包（按主题分文件）。键是中文原文，缺条目时回退中文。
  */
-/** 节点路径、受限模式、设备管理器、片段库分类 */
+/** 节点路径、受限模式、设备表、片段库分类 */
 export const MISC_EN: Record<string, string> = {
   '路径': 'Path',
   '页面根': 'Page root',
@@ -34,22 +34,6 @@ export const MISC_EN: Record<string, string> = {
   '插入轮播': 'Insert carousel',
   '插入移动端抽屉': 'Insert mobile drawer',
   '知道了': 'Got it',
-  '设备管理器': 'Devices',
-  '宽度（px，0 = 自适应）': 'Width (px, 0 = fluid)',
-  '高度（px，0 = 跟随内容）': 'Height (px, 0 = fit content)',
-  '删除设备': 'Remove device',
-  'id，如 2xl': 'id, e.g. 2xl',
-  '标签': 'Label',
-  '宽': 'W',
-  '高（可空）': 'H (optional)',
-  '媒体条件，如 (min-width: 1536px)': 'Media query, e.g. (min-width: 1536px)',
-  '自定义设备的宽高决定顶栏预览档；媒体条件为空时只当纯预览尺寸，不进隐藏档与导出媒体查询。':
-    'Custom width/height drive the top-bar preview size; an empty media query means preview-only and stays out of hidden breakpoints and exported media queries.',
-  '内置设备不能删除': 'Built-in devices cannot be removed',
-  '设备 id 只能用小写字母 / 数字 / 连字符，且以字母开头':
-    'Device id must be lowercase letters / digits / hyphens, starting with a letter',
-  '设备 id 已存在': 'Device id already exists',
-  '仅预览': 'Preview only',
   '画布宽度': 'Canvas width',
   '内容片段': 'Content snippets',
   '导航片段': 'Nav snippets',

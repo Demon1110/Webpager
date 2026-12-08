@@ -2553,57 +2553,6 @@ textarea {
   font-size: 12px;
 }
 
-/* ---------- 设备管理器 ---------- */
-.wp-device-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px 64px 24px;
-  align-items: center;
-  gap: 6px;
-}
-
-.wp-device-row .wp-device-name {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.wp-device-row .wp-device-name code {
-  color: var(--wp-muted);
-  font-size: 11px;
-}
-
-.wp-device-row[data-device] .wp-input {
-  padding: 3px 6px;
-  font-size: 12px;
-}
-
-.wp-device-row .wp-device-cover {
-  color: var(--wp-muted);
-  font-size: 12px;
-  grid-column: 2 / -1;
-}
-
-.wp-device-add {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--wp-line, #e5e7eb);
-}
-
-.wp-device-add .wp-input {
-  padding: 4px 6px;
-  font-size: 12px;
-}
-
-.wp-device-add #wp-device-media,
-.wp-device-add #wp-device-add {
-  grid-column: 1 / -1;
-}
-
 /* ------------------------------------------------------------ 拖拽视觉反馈 */
 body.wp-is-dragging,
 body.wp-is-dragging * {
