@@ -50,6 +50,7 @@ export function inspectorTabsHtml(opts: {
       ${showPage ? tab('page', t('tabs.page'), t('tabHints.page')) : ''}
       ${tab('theme', t('tabs.theme'), t('tabHints.theme'))}
       ${tab('element', t('tabs.element'), t('tabHints.element'), !hasElement)}
+      ${tab('props', t('tabs.props'), t('tabHints.props'), !hasElement)}
       ${pluginTabs}
     </div>`;
 }
@@ -103,11 +104,18 @@ export interface ElementInspectorInput {
   /** `node.deinteracted` 时的提示 HTML，空串表示没有 */
   deinteractedNotice: string;
   tabs: string;
-  /** 四个子面板：本批仍由宿主渲染 */
+  /** 三个子面板：本批仍由宿主渲染（属性段已独立成页签） */
   classPanel: string;
   cssPanel: string;
-  attrsPanel: string;
   textPanel: string;
+}
+
+export interface ElementPropsInspectorInput {
+  t: Translate;
+  node: ElementNode;
+  sourceFragmentName: string | null;
+  tabs: string;
+  attrsPanel: string;
 }
 
 /** 元素模式整块内容（头部 / 图层 / 片段参数 / 子面板 / 响应式 / 快捷样式 / 图片 / 动效 / 更多） */
@@ -212,7 +220,6 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
 
       ${input.classPanel}
       ${input.cssPanel}
-      ${input.attrsPanel}
       ${input.textPanel}
 
       ${

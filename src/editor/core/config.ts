@@ -126,7 +126,8 @@ export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
 
 export const DEFAULT_LAYOUT: ResolvedEditorLayout = {
   resizable: true,
-  rail: { min: 180, max: 480 },
+  // `width` 才是打开时的初始宽度；`min / max` 只限制拖动范围，不会把面板撑到 min
+  rail: { width: 380, min: 260, max: 480 },
   inspector: { min: 240, max: 560 }
 };
 

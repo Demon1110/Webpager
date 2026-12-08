@@ -42,7 +42,7 @@ describe('左右栏拖动', () => {
     rail.dispatchEvent(pointer('pointerdown', 200));
     window.dispatchEvent(pointer('pointermove', 240));
     window.dispatchEvent(pointer('pointerup', 240));
-    expect(root.style.getPropertyValue('--wp-rail-w')).toBe('304px');
+    expect(root.style.getPropertyValue('--wp-rail-w')).toBe('420px');
 
     const inspector = host.querySelector<HTMLElement>('#wp-split-inspector')!;
     inspector.dispatchEvent(pointer('pointerdown', 300));
@@ -66,9 +66,9 @@ describe('左右栏拖动', () => {
     const { host } = mount();
     const rail = host.querySelector<HTMLElement>('#wp-split-rail')!;
     rail.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('274px');
+    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('390px');
     rail.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
-    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('314px');
+    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('430px');
   });
 
   it('左栏收起时不能再拖', () => {
@@ -78,7 +78,7 @@ describe('左右栏拖动', () => {
     rail.dispatchEvent(pointer('pointerdown', 200));
     window.dispatchEvent(pointer('pointermove', 260));
     window.dispatchEvent(pointer('pointerup', 260));
-    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('');
+    expect(host.style.getPropertyValue('--wp-rail-w')).toBe('380px');
   });
 
   it('配置的初始宽度写进根节点 CSS 变量', () => {
