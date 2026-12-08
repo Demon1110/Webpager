@@ -160,6 +160,9 @@ describe('编辑器集成', () => {
     const button = document.querySelector<HTMLButtonElement>('#wp-clear-page');
     expect(button).not.toBeNull();
     button!.click();
+    // 危险操作先出确认浮层，点「清空」才真正执行
+    expect(app.currentProject().pages[0].root.children?.length).toBeGreaterThan(0);
+    document.querySelector<HTMLButtonElement>('#wp-clear-ok')!.click();
     expect(app.currentProject().pages[0].root.children).toEqual([]);
     expect(app.Undo.undo()).toBe(true);
     expect(app.currentProject().pages[0].root.children?.length).toBeGreaterThan(0);

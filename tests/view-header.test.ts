@@ -79,8 +79,23 @@ describe('HeaderView', () => {
   it('点击与改名都只通过端口回调，不碰宿主内部', () => {
     const host = headerHost();
     const { root } = mountHeader(host);
+    const clear = root.querySelector('#wp-clear-page') as HTMLButtonElement;
+    const dialog = root.querySelector('#wp-clear-confirm') as HTMLElement;
     (root.querySelector('#wp-undo') as HTMLButtonElement).click();
-    (root.querySelector('#wp-clear-page') as HTMLButtonElement).click();
+    // 第一次点垃圾桶只开确认浮层，不直接清空
+    clear.click();
+    expect(host.calls).toEqual(['undo']);
+    expect(dialog.hidden).toBe(false);
+
+    (root.querySelector('#wp-clear-cancel') as HTMLButtonElement).click();
+    expect(dialog.hidden).toBe(true);
+    expect(host.calls).toEqual(['undo']);
+
+    clear.click();
+    (root.querySelector('#wp-clear-ok') as HTMLButtonElement).click();
+    expect(host.calls).toEqual(['undo', 'clear-page']);
+    expect(dialog.hidden).toBe(true);
+
     (root.querySelector('#wp-export') as HTMLButtonElement).click();
     (root.querySelector('#wp-paste') as HTMLButtonElement).click();
     expect(host.calls).toEqual(['undo', 'clear-page', 'export-site', 'paste']);
@@ -89,6 +104,31 @@ describe('HeaderView', () => {
     name.value = '  新名字  ';
     name.dispatchEvent(new Event('change'));
     expect(host.calls.at(-1)).toBe('rename:新名字');
+  });
+
+  it('清空确认浮层：Esc 与点外部取消，页面变空后自动收起', () => {
+    let canClear = true;
+    const host = headerHost({ canClearPage: () => canClear });
+    const { view, root } = mountHeader(host);
+    const clear = root.querySelector('#wp-clear-page') as HTMLButtonElement;
+    const dialog = root.querySelector('#wp-clear-confirm') as HTMLElement;
+
+    clear.click();
+    expect(dialog.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(dialog.hidden).toBe(true);
+    expect(host.calls).toEqual([]);
+
+    clear.click();
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(dialog.hidden).toBe(true);
+    expect(host.calls).toEqual([]);
+
+    clear.click();
+    canClear = false;
+    view.updateHistory();
+    expect(dialog.hidden).toBe(true);
+    expect(clear.disabled).toBe(true);
   });
 
   it('setStatus 写文案与 tone，无 tone 时不留脏属性', () => {

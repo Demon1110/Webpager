@@ -7,7 +7,8 @@
  * - `app.ts` 里只剩 `new HeaderView({...})` 一处组装。
  *
  * DOM 契约（`id` 与原来完全一致，插件与测试都按它找元素）：
- * `#wp-project-name` `#wp-undo` `#wp-redo` `#wp-clear-page` `#wp-paste` `#wp-import`
+ * `#wp-project-name` `#wp-undo` `#wp-redo` `#wp-clear-page` `#wp-clear-confirm`
+ * `#wp-clear-cancel` `#wp-clear-ok` `#wp-paste` `#wp-import`
  * `#wp-save-json` `#wp-fingerprint` `#wp-export` `#wp-status` `#wp-header-slot`
  */
 import { escapeAttr, escapeHtml } from '../util/escape';
@@ -37,12 +38,18 @@ type StatusTone = 'dirty' | 'error';
 
 export class HeaderView {
   private root: HTMLElement | null = null;
+  private documentBound = false;
   private refs: {
     name: HTMLInputElement;
     status: HTMLElement;
     undo: HTMLButtonElement;
     redo: HTMLButtonElement;
     clear: HTMLButtonElement;
+    confirm: HTMLElement;
+    confirmText: HTMLElement;
+    confirmHint: HTMLElement;
+    confirmCancel: HTMLButtonElement;
+    confirmOk: HTMLButtonElement;
     paste: HTMLButtonElement;
     import: HTMLButtonElement;
     saveJson: HTMLButtonElement;
@@ -69,9 +76,21 @@ export class HeaderView {
         <button id="wp-redo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(t('header.redo'))}" title="${escapeAttr(
           t('header.redo')
         )} ⇧⌘Z">${ICON.redo}</button>
-        <button id="wp-clear-page" class="wp-icon-btn wp-icon-btn--danger" type="button" aria-label="${escapeAttr(
-          t('header.clearPage')
-        )}" title="${escapeAttr(t('header.clearPage'))}">${ICON.trash}</button>
+        <span class="wp-clear-wrap">
+          <button id="wp-clear-page" class="wp-icon-btn wp-icon-btn--danger" type="button" aria-label="${escapeAttr(
+            t('header.clearPage')
+          )}" aria-haspopup="dialog" aria-expanded="false" title="${escapeAttr(t('header.clearPage'))}">${ICON.trash}</button>
+          <div id="wp-clear-confirm" class="wp-confirm" role="dialog" aria-labelledby="wp-clear-confirm-text" hidden>
+            <p id="wp-clear-confirm-text" class="wp-confirm-text">${escapeHtml(t('header.clearConfirmTitle'))}</p>
+            <p class="wp-confirm-hint">${escapeHtml(t('header.clearConfirmHint'))}</p>
+            <div class="wp-confirm-actions">
+              <button id="wp-clear-cancel" class="wp-confirm-btn" type="button">${escapeHtml(t('header.cancel'))}</button>
+              <button id="wp-clear-ok" class="wp-confirm-btn wp-confirm-btn--danger" type="button">${escapeHtml(
+                t('header.clearConfirmAction')
+              )}</button>
+            </div>
+          </div>
+        </span>
         <button id="wp-paste" class="wp-btn" type="button">${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}</button>
         <button id="wp-import" class="wp-btn" type="button">${ICON.upload} ${escapeHtml(t('header.importProject'))}</button>
         <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} ${escapeHtml(t('header.exportProject'))}</button>
@@ -97,6 +116,11 @@ export class HeaderView {
       undo: q<HTMLButtonElement>('#wp-undo'),
       redo: q<HTMLButtonElement>('#wp-redo'),
       clear: q<HTMLButtonElement>('#wp-clear-page'),
+      confirm: q<HTMLElement>('#wp-clear-confirm'),
+      confirmText: q<HTMLElement>('#wp-clear-confirm-text'),
+      confirmHint: q<HTMLElement>('#wp-clear-confirm .wp-confirm-hint'),
+      confirmCancel: q<HTMLButtonElement>('#wp-clear-cancel'),
+      confirmOk: q<HTMLButtonElement>('#wp-clear-ok'),
       paste: q<HTMLButtonElement>('#wp-paste'),
       import: q<HTMLButtonElement>('#wp-import'),
       saveJson: q<HTMLButtonElement>('#wp-save-json'),
@@ -111,7 +135,33 @@ export class HeaderView {
     });
     refs.undo.addEventListener('click', () => this.host.undo());
     refs.redo.addEventListener('click', () => this.host.redo());
-    refs.clear.addEventListener('click', () => this.host.clearPage());
+    refs.clear.addEventListener('click', () => {
+      if (refs.confirm.hidden) this.showClearConfirm();
+      else this.hideClearConfirm();
+    });
+    refs.confirmCancel.addEventListener('click', () => this.hideClearConfirm());
+    refs.confirmOk.addEventListener('click', () => {
+      this.hideClearConfirm();
+      this.host.clearPage();
+    });
+    if (!this.documentBound) {
+      this.documentBound = true;
+      // 危险操作确认浮层：点外部或 Esc 都算取消
+      document.addEventListener('pointerdown', (event) => {
+        if (!this.refs || this.refs.confirm.hidden) return;
+        const target = event.target as Node | null;
+        if (target && !this.refs.confirm.contains(target) && !this.refs.clear.contains(target)) {
+          this.hideClearConfirm();
+        }
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && this.refs && !this.refs.confirm.hidden) {
+          event.stopPropagation();
+          this.hideClearConfirm();
+          this.refs.clear.focus();
+        }
+      });
+    }
     refs.paste.addEventListener('click', () => this.host.openPaste());
     refs.import.addEventListener('click', () => this.host.importJson());
     refs.saveJson.addEventListener('click', () => this.host.exportJson());
@@ -121,12 +171,27 @@ export class HeaderView {
     this.updateHistory();
   }
 
+  /** 危险操作确认浮层：打开时焦点落在「取消」上，避免误回车直接清空 */
+  private showClearConfirm(): void {
+    if (!this.refs || this.refs.clear.disabled) return;
+    this.refs.confirm.hidden = false;
+    this.refs.clear.setAttribute('aria-expanded', 'true');
+    this.refs.confirmCancel.focus();
+  }
+
+  private hideClearConfirm(): void {
+    if (!this.refs || this.refs.confirm.hidden) return;
+    this.refs.confirm.hidden = true;
+    this.refs.clear.setAttribute('aria-expanded', 'false');
+  }
+
   /** 撤销 / 重做按钮的可用态（每次提交、撤销、重做后调用） */
   updateHistory(): void {
     if (!this.refs) return;
     this.refs.undo.disabled = !this.host.canUndo();
     this.refs.redo.disabled = !this.host.canRedo();
     this.refs.clear.disabled = !this.host.canClearPage();
+    if (this.refs.clear.disabled) this.hideClearConfirm();
   }
 
   setStatus(text: string, tone?: StatusTone): void {
@@ -155,6 +220,10 @@ export class HeaderView {
       button.title = t(key);
     }
     refs.name.setAttribute('aria-label', t('工程名称'));
+    refs.confirmText.textContent = t('header.clearConfirmTitle');
+    refs.confirmHint.textContent = t('header.clearConfirmHint');
+    refs.confirmCancel.textContent = t('header.cancel');
+    refs.confirmOk.textContent = t('header.clearConfirmAction');
   }
 
   /** 重建骨架（`setLocale` 之类整壳重建后调用，重新查一次元素并绑事件） */

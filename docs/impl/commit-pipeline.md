@@ -80,11 +80,13 @@ editor.effects.use({
 
 `#wp-clear-page`（垃圾桶图标）位于撤销 / 重做右侧，调用 `HeaderHost.clearPage()`。
 
+- 点击只打开垃圾桶下方的确认浮层（`#wp-clear-confirm`），点「清空」才执行；点「取消」、
+  点浮层外部或按 Esc 都算放弃。打开时焦点落在「取消」上，避免误回车。
 - 只删除当前页根节点的全部子节点，页面本身、页面标题、站点导航与主题都不动。
 - 一次 `commit('清空页面内容', patches)` 发出 N 条 `remove`，每条都带 `before` 节点与
   `index`；逆命令因此能还原原顺序，**整次清空是一条历史记录，可一次撤销**。
 - 清空后 `selectedId = null` 并重绘，检查器不会指向已删除节点；页面为空时按钮置灰。
-- 验收截图：`docs/impl/clear-page.png`（清空后画布空态、撤销可用、清空按钮置灰）。
+- 验收截图：`docs/impl/clear-confirm.png`（确认浮层）、`docs/impl/clear-page.png`（清空后空态）。
 
 ## 验证
 

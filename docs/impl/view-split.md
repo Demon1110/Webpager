@@ -19,11 +19,13 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 | `ui/pages.ts` | 171 | 页面页签、导航编辑器 HTML、导航交互绑定、`countNav` | `PagesHost` |
 | `ui/rail.ts` | 308 | 左栏图标条、片段库分类与卡片、素材库、元素栅格、搜索过滤、`iconOf` | `RailHost`（15 成员） |
 | `ui/canvas.ts` | 168 | 画布：HTML 落 DOM、样式注入、明暗预览、断点标记、选中态滚动、统计文案 | `CanvasHost`（12 成员 + 一次 `payload()`） |
+| `ui/inspector.ts` | 409 | 检查器外壳（四种模式）+ 页签条 + 元素面板整块模板 + 两个只服务检查器的常量表 | 纯函数（数据全由入参给） |
 
 `HeaderView` 的公开方法：`html()` / `mount(root)` / `updateHistory()` / `setStatus(text, tone?)` / `relabel()` / `remount()` / `syncName(name)`。
 `PagesView` 的公开方法：`renderTabs(root)` / `navEditorHtml()` / `bindNav(inspector)`。
 `RailView` 的公开方法：`render()` / `filter(keyword)`。
 `CanvasView` 的公开方法：`render()` / `applyScheme()` / `applyBreakpoint()` / `applyFrameSize()`。
+`ui/inspector.ts` 的导出：`inspectorTabsHtml()` / `inspectorHeadHtml()` / `elementInspectorHtml()` / `pageInspectorHtml()` / `themeInspectorHtml()` / `pluginInspectorHtml()`。
 
 `RailView` 的端口偏宽（15 个成员），是因为左栏本来就是"四份数据的汇总视图"：片段库、素材、面板注册表、插槽。这里刻意**不做**"把数据整理也搬进视图"——`libraryItemsByCategory` / `assetUsage` / `customPanelHtml` 都留在宿主，视图只接收算好的数据。这样组件库那条线（`model/defaultComponents.ts`、`fragments/registry.ts`）继续调整时，改的是宿主一侧，不会撞进视图。
 
@@ -60,6 +62,14 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 - `applyCanvasScheme` / `applyViewportBreakpoint` / `applyViewportSize` 三个方法保留为一行动词委托——它们各有 2–4 个调用点，改调用点没有收益。
 - 顺手修掉一处隐性重复：原来 `renderCanvas` 先 `applyViewportBreakpoint`、而 `selectViewport` 又调 `applyViewportSize` + `applyViewportBreakpoint`，两条路径各自补一遍；现在 `applyBreakpoint()` 内部统一带上 `applyFrameSize()`，只有一条路。
 
+### P3 批 3：检查器（外壳 + 元素面板）
+
+- 这一批**没有端口对象**：`ui/inspector.ts` 全是一组纯函数（数据进、字符串出）。原因：检查器模板只依赖"节点 + 片段定义 + 素材 + 断点 + 四段子面板 HTML"，没有一处需要读编辑器内部状态或调它的方法，硬造一个 host 只会多一层转发。
+- 四个子面板（类名 / CSS 属性 / 属性表 / 文字）仍留在 `app.ts`，并且**以字符串形式**注入模板。这不是偷懒，是分批策略：这四个面板各自还有 `bindClassPanel` / `bindInspector` 里一整套事件绑定与 patch 生成，连同绑定一起搬会让这一刀从"可验证"变成"只能整体相信"。下一批（3b）再把面板与绑定成对搬走，端口成员也随之减少。
+- `inspectorTabsHtml` 在 `app.ts` 保留同名方法，但方法体只剩一次委托——它有 6 个调用点，改调用点没收益。
+- `SPACING_OPTIONS` / `SWATCHES` 两个常量表搬进视图（只服务检查器）。
+- `bpLabel` / `classHiddenBps` 留在 app：它们要查设备表与类名 token，属于"数据口径"，视图只接收算好的 `breakpoints` 与 `classHiddenBpIds`。
+
 ## 测试
 
 `tests/view-header.test.ts`，11 例，全部用假 host，不需要 `EditorApp`：
@@ -79,10 +89,12 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 
 `tests/view-canvas.test.ts`，8 例：HTML 落 DOM、空页占位、样式标签只建一次、选中态加类且同一次选中不重复滚动、统计与未解析类名进 `title`、三种固定配色模式、档位标记与画布框宽高、骨架缺失抛错。
 
+`tests/view-inspector.test.ts`，12 例：页签条（插件页、未选中禁用两个）、头部带/不带操作按钮、页面与主题外壳、插件插槽原样落位、元素面板四段顺序、片段实例多出参数与插槽且不出响应式段、响应式断点勾选与类名冲突提示、更换图片按钮的三种触发条件、另存为片段随特性开关、图片节点 alt 面板、动效段有/无两态。
+
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 40 文件 392 例全绿；`npx vite build` 通过（85 modules / 348.68 kB / gzip 119.01 kB）。
-- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1 后）→ 5130（P3 批 2 后）。
+- `npx tsc --noEmit` 干净；`npx vitest run` 41 文件 405 例全绿；`npx vite build` 通过（85 modules / 351.82 kB / gzip 120.61 kB）。
+- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1 后）→ 5130（P3 批 2 后）→ 4929（P3 批 3 后）。
 
 P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。
 

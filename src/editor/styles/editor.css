@@ -172,6 +172,8 @@ textarea {
 
 .wp-header {
   grid-area: header;
+  position: relative;
+  z-index: 40;
   display: flex;
   align-items: center;
   gap: var(--wp-space-4);
@@ -406,6 +408,90 @@ textarea {
 .wp-icon-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 清空页面：危险操作确认浮层（挂在垃圾桶按钮下方） */
+.wp-clear-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.wp-confirm {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  width: 236px;
+  padding: 12px;
+  border: 1px solid var(--wp-border);
+  border-radius: var(--wp-radius-md, 10px);
+  background: var(--wp-card);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 14%);
+}
+
+.wp-confirm[hidden] {
+  display: none;
+}
+
+.wp-confirm::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  right: 13px;
+  width: 8px;
+  height: 8px;
+  border-top: 1px solid var(--wp-border);
+  border-left: 1px solid var(--wp-border);
+  background: var(--wp-card);
+  transform: rotate(45deg);
+}
+
+.wp-confirm-text {
+  margin: 0;
+  color: var(--wp-fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.wp-confirm-hint {
+  margin: 4px 0 0;
+  color: var(--wp-muted-fg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wp-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wp-confirm-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--wp-border);
+  border-radius: var(--wp-radius-sm);
+  background: var(--wp-card);
+  color: var(--wp-fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wp-confirm-btn:hover {
+  background: var(--wp-muted);
+}
+
+.wp-confirm-btn--danger {
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #fff;
+}
+
+.wp-confirm-btn--danger:hover {
+  border-color: #b91c1c;
+  background: #b91c1c;
 }
 
 .wp-icon {
