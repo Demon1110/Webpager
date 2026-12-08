@@ -22,7 +22,7 @@ function mountTarget() {
 
 function makeController(onDrop = vi.fn()) {
   const hit = mountTarget();
-  const node = createElementNode('div', [], {});
+  const node = createElementNode('div');
   node.id = 'n1';
   const controller = new DragController({
     canvas: document.body,

@@ -290,6 +290,8 @@ export class EditorApp {
   private readonly assetBytes = new Map<string, Uint8Array>();
   /** 资产字节 → object URL 缓存（画布与素材库缩略图共用，删素材 / 销毁时 revoke） */
   private readonly assetUrls = new Map<string, string>();
+  /** 图片“更换”目标节点：弹窗里等用户上传或从素材库选一张后直接替换 */
+  private imageReplaceTarget: string | null = null;
   private readonly drag: DragController;
   private viewport = 0;
   /** 当前画布尺寸档：`auto` 或设备管理器里的设备 id */
@@ -1513,6 +1515,14 @@ export class EditorApp {
       if (!file) return;
       try {
         const imported = file.type === 'image/svg+xml' ? importSvgFile(file) : await importBitmapFile(file);
+        const target = this.imageReplaceTarget;
+        this.imageReplaceTarget = null;
+        if (target && this.nodeOf(target)?.kind === 'element') {
+          this.Assets.register(imported.meta, imported.blob);
+          this.replaceImageNode(target, imported.meta.id);
+          this.Modal.close();
+          return;
+        }
         this.addAsset(imported.meta, imported.blob);
       } catch (error) {
         this.drawer('图片导入失败', [{ title: String(error), body: '单图上限 20MB，位图统一转 webp。', tone: 'error' }]);
@@ -2054,10 +2064,14 @@ export class EditorApp {
     return { count: nodeIds.length, nodeIds: nodeIds.slice(0, 20) };
   }
 
-  /** 把已入库的素材插成 `<img>` 节点（选中节点的内部，否则页面根末尾） */
+  /** 把已入库的素材插成 `<img>` 节点；选中图片节点时改为替换这张图 */
   private insertAssetNode(id: string): boolean {
     const asset = this.project.assets[id];
     if (!asset) return false;
+    const selected = this.selectedId ? this.nodeOf(this.selectedId) : null;
+    if (selected?.kind === 'element' && selected.tag === 'img') {
+      return this.replaceImageNode(selected.id, id);
+    }
     const parent = this.selectedId && this.nodeOf(this.selectedId)?.kind === 'element' ? this.selectedId : this.page().root.id;
     const image = createElementNode('img', {
       attrs: { src: '', alt: asset.alt },
@@ -2071,6 +2085,96 @@ export class EditorApp {
     this.selectedId = image.id;
     this.render();
     return true;
+  }
+
+  /** 选中图片块（figure）时也允许更换：子树里恰好只有一张图就锁定它 */
+  private resolveImageTarget(nodeId: string): string | null {
+    const node = this.nodeOf(nodeId);
+    if (!node || node.kind !== 'element') return null;
+    if (node.tag === 'img') return node.id;
+    const found: string[] = [];
+    const visit = (current: Node) => {
+      if (found.length > 1 || current.kind !== 'element') return;
+      if (current.tag === 'img') {
+        found.push(current.id);
+        return;
+      }
+      for (const child of current.children ?? []) visit(child);
+    };
+    for (const child of node.children ?? []) visit(child);
+    return found.length === 1 ? found[0] : null;
+  }
+
+  /** 把素材换到已有 `<img>` 上：保留类名 / 布局，只改 assetId 与 alt */
+  private replaceImageNode(nodeId: string, assetId: string): boolean {
+    const asset = this.project.assets[assetId];
+    const node = this.nodeOf(nodeId);
+    if (!asset || !node || node.kind !== 'element' || node.tag !== 'img') return false;
+    this.updateNode(nodeId, (clone) => {
+      clone.assetId = assetId;
+      clone.attrs = { ...clone.attrs, src: '', alt: asset.alt };
+    });
+    this.toast(this.t('已更换图片'));
+    return true;
+  }
+
+  /** 图片节点专用：更换图片（从素材库挑一张，或上传新图） */
+  private openImageReplaceDialog(nodeId: string): void {
+    const targetId = this.resolveImageTarget(nodeId);
+    const target = targetId ? this.nodeOf(targetId) : null;
+    if (!targetId || !target || target.kind !== 'element' || target.tag !== 'img') return;
+    this.imageReplaceTarget = targetId;
+    this.hideFloatMenu();
+    const assets = this.Assets.list();
+    const body = this.Modal.open({
+      title: this.t('更换图片'),
+      content: this.imagePickerHtml(assets),
+      actions: [
+        {
+          label: this.t('打开素材库'),
+          tone: 'ghost',
+          onClick: () => {
+            this.setActivePanel('assets');
+          }
+        }
+      ]
+    });
+    body.querySelector<HTMLElement>('#wp-img-pick-upload')?.addEventListener('click', () => {
+      this.must<HTMLInputElement>('#wp-file-image').click();
+    });
+    for (const tile of body.querySelectorAll<HTMLElement>('[data-pick-asset]')) {
+      tile.addEventListener('click', () => {
+        const id = tile.dataset.pickAsset!;
+        this.imageReplaceTarget = null;
+        this.replaceImageNode(targetId, id);
+        this.Modal.close();
+      });
+    }
+  }
+
+  private imagePickerHtml(assets: AssetMeta[]): string {
+    const tiles = assets
+      .map((asset) => {
+        const src = this.assetSrcById(asset.id);
+        return `<button type="button" class="wp-img-pick" data-pick-asset="${escapeAttr(asset.id)}" title="${escapeAttr(
+          this.t('使用这张图片')
+        )}">
+          <span class="wp-img-pick-thumb">${src ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(asset.alt)}" loading="lazy">` : '▧'}</span>
+          <span class="wp-img-pick-name">${escapeHtml(asset.fileName)}</span>
+        </button>`;
+      })
+      .join('');
+    return `<div class="wp-img-picker">
+      <div class="wp-img-picker-head">
+        <button type="button" class="wp-btn wp-btn--sm" id="wp-img-pick-upload">${this.t('上传新图片')}</button>
+        <span class="wp-empty-hint">${this.t('支持 PNG / JPEG / WebP / SVG，位图自动转 WebP。')}</span>
+      </div>
+      ${
+        assets.length
+          ? `<div class="wp-img-picker-grid">${tiles}</div>`
+          : `<p class="wp-empty-hint">${this.t('素材库还没有图片，先上传一张吧。')}</p>`
+      }
+    </div>`;
   }
 
   // ---------- 渲染 ----------
@@ -2475,13 +2579,14 @@ export class EditorApp {
     this.refreshSpots('update');
   }
 
-  /** 菜单 HTML：内置动作 + 插件插槽项 */
+  /** 菜单 HTML：内置动作 + 插件插槽项；图片相关只对 `<img>` 节点开放 */
   private floatMenuHtml(): string {
+    const imageTarget = this.selectedId ? this.resolveImageTarget(this.selectedId) : null;
     return `
       <button type="button" data-menu-action="up">${this.t('上移一层')}</button>
       <button type="button" data-menu-action="down">${this.t('下移一层')}</button>
       <button type="button" data-menu-action="select-parent">${this.t('选中父级')}</button>
-      <button type="button" data-menu-action="image">${this.t('插入图片')}</button>
+      ${imageTarget ? `<button type="button" data-menu-action="replace-image">${this.t('更换图片')}</button>` : ''}
       ${this.config.features.saveFragment ? `<button type="button" data-menu-action="save-fragment">${this.t('另存为片段')}</button>` : ''}
       <button type="button" data-menu-action="delete" class="wp-float-danger">${this.t('删除节点')}</button>
       ${this.slots.html('float-menu', this.slotContext('float-menu'))}
@@ -2507,8 +2612,8 @@ export class EditorApp {
       if (!this.selectedId) return;
       const action = btn.dataset.menuAction!;
       this.hideFloatMenu();
-      if (action === 'image') {
-        this.must<HTMLInputElement>('#wp-file-image').click();
+      if (action === 'replace-image') {
+        this.openImageReplaceDialog(this.selectedId);
         return;
       }
       if (action === 'save-fragment') {
@@ -4291,9 +4396,10 @@ export class EditorApp {
 
       <details class="wp-section"><summary>${this.t('section.more')}</summary><div class="wp-section-body">
         <div class="wp-row">
-          <button class="wp-btn" type="button" data-action="image">${this.t('插入图片')}</button>
+          ${node.tag === 'img' || this.resolveImageTarget(node.id) ? `<button class="wp-btn" type="button" data-action="replace-image">${this.t('更换图片')}</button>` : ''}
           ${this.config.features.saveFragment ? `<button class="wp-btn" type="button" data-action="save-fragment">${this.t('另存为片段')}</button>` : ''}
         </div>
+        <span class="wp-empty-hint">${this.t('插入图片：在左侧「素材库」点选图片，会插到选中节点内部；选中图片节点时则直接替换它。')}</span>
         <span class="wp-empty-hint">${this.t('“另存为片段”会把当前节点连同整棵子树收进自建片段库（样式转成内联、导航保留占位），下次可整块复用。')}</span>
         <span class="wp-empty-hint">${this.t('上移、下移、复制、删除在画布选中节点右上角的悬浮工具条上，也可以按 Delete 键删除。')}</span>
       </div></details>
@@ -4806,8 +4912,8 @@ export class EditorApp {
     this.inspector.querySelector('[data-action="down"]')?.addEventListener('click', () => this.nudge(node.id, 1));
     this.inspector.querySelector('[data-action="duplicate"]')?.addEventListener('click', () => this.duplicateNode(node.id));
     this.inspector.querySelector('[data-action="delete"]')?.addEventListener('click', () => this.removeNode(node.id));
-    this.inspector.querySelector('[data-action="image"]')?.addEventListener('click', () => {
-      this.must<HTMLInputElement>('#wp-file-image').click();
+    this.inspector.querySelector('[data-action="replace-image"]')?.addEventListener('click', () => {
+      this.openImageReplaceDialog(node.id);
     });
     this.inspector.querySelector('[data-action="save-fragment"]')?.addEventListener('click', () => {
       this.openSaveFragmentDialog(node.id);
