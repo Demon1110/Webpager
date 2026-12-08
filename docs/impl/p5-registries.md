@@ -142,3 +142,88 @@ npx vite build        # 通过
 ```
 
 `app.ts` 4856 → 4888（字段 + 构造函数一行 + 三处新参数），`LINE_BUDGET` 同步改 4888。行数上涨是因为这批**只做注入不做抽取**，等 `blockManager` 搬完、渲染层回落参数清理掉之后再一起收。
+
+---
+
+# 注册表实例化（P5 第二批 b：片段库）
+
+## 为什么最后才动它
+
+`blockManager` 看起来和 `deviceTable` 一样是个小注册表，实际上它是四个里唯一一个**同时持有 UI 状态和内容投影**的东西：
+
+| 它管的东西 | 性质 | 实例化的难点 |
+| --- | --- | --- |
+| `categories` | 纯 UI 状态（折叠、排序） | 简单，本来就是 Map |
+| `pluginItems` | 插件运行时注册的条目 | 模块级 Map，和分类写在同一组函数里 |
+| 组件块 | 从组件类型表投影出来 | 依赖 `componentBlocks(registry)`，得等批 2a 做完 |
+| 自建片段 | 工程态（localStorage 持久化） | **不由库拥有**，是 `setCustomFragments()` 全量覆盖出来的 |
+
+前三项必须一起搬：只搬分类会得到"折叠状态各管各的、条目还是共享"的畸形状态；搬分类 + 插件条目而不接组件表，则 A 注册的组件类型仍会出现在 B 的库里。
+
+## 做法：把 BlockManager 补成完整的那一半
+
+GrapesJS 的 `BlockManager` 本身就是"分类 + 块"一把抓，这里对齐这个粒度：
+
+```ts
+export interface BlockManagerOptions {
+  components?: () => ComponentTypeDefinition[];   // 组件块来源
+  fragments?: () => BuiltinFragment[];           // 自建片段来源
+}
+
+export class BlockManager {
+  constructor(seeds = SEED_CATEGORIES, options: BlockManagerOptions = {}) { ... }
+  // 分类（原有）
+  getCategories / getCategory / addCategory / removeCategory / setCategoryOpen / onChange
+  // 条目（新增，原来是文件级函数）
+  items / itemsByOrigin / itemsByCategory / item / registerItem
+}
+```
+
+两个来源都做成**函数而非数组**：条目列表每次现算，不缓存。缓存要处理"组件表变了""自建片段换了"两类失效，换来的只是一次数组拼接——不划算。
+
+`app.ts` 侧：
+
+```ts
+private readonly blockTable = new BlockManager(undefined, {
+  components: () => componentBlocks(this.componentTable)
+});
+```
+
+`undefined` 是"用默认种子分类"，因为 `SEED_CATEGORIES` 不导出，也没必要导出。`Blocks` 门面跟着变成 `new BlockManagerApi(this.componentTable, this.blockTable)`，`api/blocks.ts` 里 `blockManager.` 全部换成 `this.blocks.`。
+
+## 文件级函数保留，但降级为兼容层
+
+`libraryItems / libraryItemsByCategory / libraryItem / registerLibraryItem` 四个导出还在，实现变成"对默认实例的同名调用"。它们现在只服务两类调用者：直接 `import` 库的老插件，以及 `tests/v2-architecture.test.ts`、`tests/block-manager.test.ts` 这类不想起编辑器的单元测试。
+
+这不是偷懒——`fragments/library.ts` 是公开的模块边界，贸然删导出会把"HOST 侧注册片段"这条路径打断。
+
+## 明确留下的一个全局
+
+`registry.ts` 的 `customFragments` 仍然是模块级数组。它表面上是"库的一部分"，实质是**工程数据**：`setCustomFragments(loadCustomFragments())` 在编辑器构造时按 localStorage 全量灌入，保存时又从画布反推。搬它要先改 `customStore` 的读写口径和三处 `setCustomFragments(list)` 调用，属于 P6（存储层实例化）的范围，不属于注册表。
+
+后果是清楚的：同页两个编辑器共享同一批自建片段。考虑到自建片段本来就是"同一份工程的资产"，这个共享是合理的，写在这里免得以后被当成 bug 修。
+
+## 测试
+
+`tests/multi-instance.test.ts` 8 → 11 例，新增：
+
+- `A.addBlockCategory({ id: 'promo' })` 后 `B.getBlockCategories()` 不含它；`B.removeBlockCategory('basic')` 返回 false（内置分类谁都不能删）；
+- `A.registerLibraryItem()` 的条目只在 `A.Blocks` 里，`B.Blocks.get(id)` 为 null，而内置片段两份库都有；
+- 带 `block` 元数据的组件类型注册进 A 后，`A.Blocks.getAll()` 有、`B.Blocks.getAll()` 没有——这条把批 2a 和 2b 接上了。
+
+写这几例时踩到两个既有口径，记下来免得下次踩：条目 id 取的是**片段 id**（`input.id` 只做 Map 键），所以查找用片段 id；`items()` 里内置片段排在插件条目前面，**插件不能覆盖同 id 的内置片段**。这两点都没改——属于既有行为，改了是另一个决定。
+
+## 验收
+
+```
+npx tsc --noEmit      # 通过
+npx vitest run        # 44 文件 / 442 例全绿
+npx vite build        # 通过
+```
+
+`app.ts` 4888 → 4897，`LINE_BUDGET` 同步。到此四个进程级单例（`devices` / `panels` / `componentTypes` / `blockManager`）在 `app.ts` 里全部变成实例字段，默认实例只作为兼容回落存在。
+
+## P5 还剩什么
+
+- CSS 属性面板从 `app.ts` 搬进 `ui/inspector-sections/`（依赖吃 `EditorApp` 的样式控件注册表，要先给注册表一个窄端口）；
+- `i18n/en-ui.ts`（867 行）与 `tailwind/runtime.ts`（1189 行）按功能切块。

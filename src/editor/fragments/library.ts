@@ -77,12 +77,29 @@ const SEED_CATEGORIES: BlockCategory[] = [
 
 type CategoryListener = (categories: BlockCategory[]) => void;
 
+/** 条目来源：组件类型表与自建片段都由宿主注入，库本身不 import 具体来源 */
+export interface BlockManagerOptions {
+  /** 组件类型表里的块（基础组件分类） */
+  components?: () => ComponentTypeDefinition[];
+  /** 自建片段（当前来自工程态，见 `customFragments` 的说明） */
+  fragments?: () => BuiltinFragment[];
+}
+
+/**
+ * 分类 + 条目一把抓（GrapesJS 的 BlockManager 也是这个粒度）。
+ *
+ * 分两半装的原因：分类是纯 UI 状态（折叠、排序），条目是"从哪儿来"的投影。
+ * 条目列表每次现算，不缓存——组件表 / 自建片段随时会变，缓存只会带来失效问题。
+ */
 export class BlockManager {
   private categories = new Map<string, BlockCategory>();
   private listeners = new Set<CategoryListener>();
   private seq = 0;
+  private readonly pluginItems = new Map<string, LibraryItem>();
+  private readonly options: BlockManagerOptions;
 
-  constructor(seeds: BlockCategory[] = SEED_CATEGORIES) {
+  constructor(seeds: BlockCategory[] = SEED_CATEGORIES, options: BlockManagerOptions = {}) {
+    this.options = options;
     for (const seed of seeds) this.categories.set(seed.id, { ...seed });
   }
 
@@ -139,7 +156,61 @@ export class BlockManager {
 
   onChange(listener: CategoryListener): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 全部条目：组件块 + 内置片段 + 自建片段 + 插件注册 */
+  items(): LibraryItem[] {
+    const components = this.options.components?.() ?? [];
+    const custom = this.options.fragments?.() ?? [];
+    return [
+      ...components.map((type) => toComponentLibraryItem(type)),
+      ...BUILTIN_FRAGMENTS.map((fragment) =>
+        toLibraryItem(fragment, 'builtin', { category: fragment.group === 'nav' ? 'nav' : 'content' })
+      ),
+      ...custom.map((fragment) => toLibraryItem(fragment, 'custom', { category: 'custom', removable: true })),
+      ...this.pluginItems.values()
+    ];
+  }
+
+  itemsByOrigin(origin: LibraryOrigin): LibraryItem[] {
+    return this.items().filter((item) => item.origin === origin);
+  }
+
+  itemsByCategory(category: string): LibraryItem[] {
+    return this.items().filter((item) => item.category === category);
+  }
+
+  item(id: string): LibraryItem | null {
+    return this.items().find((entry) => entry.id === id) ?? null;
+  }
+
+  /** 插件注册一个库条目（同 id 覆盖）；分类不存在时自动创建 */
+  registerItem(input: LibraryItemInput): () => void {
+    let categoryId = 'plugin';
+    if (input.category) {
+      if (typeof input.category === 'string') categoryId = input.category;
+      else {
+        categoryId = input.category.id;
+        this.addCategory({ id: categoryId, label: input.category.label, open: input.category.open });
+      }
+    }
+    if (categoryId !== 'plugin' && !this.getCategory(categoryId)) {
+      this.addCategory({ id: categoryId, label: categoryId, open: true });
+    }
+    // item.id 用片段 id：库卡片把它写进 data-fragment，插入时按这个 id 找片段
+    const item = toLibraryItem(input.fragment, 'plugin', {
+      kind: input.kind,
+      group: input.group ?? categoryId,
+      category: categoryId,
+      searchText: input.searchText
+    });
+    this.pluginItems.set(input.id, item);
+    return () => {
+      if (this.pluginItems.get(input.id) === item) this.pluginItems.delete(input.id);
+    };
   }
 
   private emit(): void {
@@ -147,10 +218,11 @@ export class BlockManager {
     for (const listener of this.listeners) listener(list);
   }
 }
-
-export const blockManager = new BlockManager();
-
-const pluginItems = new Map<string, LibraryItem>();
+/** 默认实例：只服务未注入实例的老调用点（插件、测试）。编辑器一律用自己的 `BlockManager` */
+export const blockManager = new BlockManager(SEED_CATEGORIES, {
+  components: () => componentBlocks(),
+  fragments: () => getCustomFragments()
+});
 
 export function toLibraryItem(
   fragment: BuiltinFragment,
@@ -175,32 +247,6 @@ export function toLibraryItem(
   };
 }
 
-/** 插件注册一个库条目（同 id 覆盖）；分类不存在时自动创建 */
-export function registerLibraryItem(input: LibraryItemInput): () => void {
-  let categoryId = 'plugin';
-  if (input.category) {
-    if (typeof input.category === 'string') categoryId = input.category;
-    else {
-      categoryId = input.category.id;
-      blockManager.addCategory({ id: categoryId, label: input.category.label, open: input.category.open });
-    }
-  }
-  if (categoryId !== 'plugin' && !blockManager.getCategory(categoryId)) {
-    blockManager.addCategory({ id: categoryId, label: categoryId, open: true });
-  }
-  // item.id 用片段 id：库卡片把它写进 data-fragment，插入时按这个 id 找片段
-  const item = toLibraryItem(input.fragment, 'plugin', {
-    kind: input.kind,
-    group: input.group ?? categoryId,
-    category: categoryId,
-    searchText: input.searchText
-  });
-  pluginItems.set(input.id, item);
-  return () => {
-    if (pluginItems.get(input.id) === item) pluginItems.delete(input.id);
-  };
-}
-
 /** 组件类型 → 库条目（GrapesJS 的 Block 由 Component 类型自带 block 元数据生成） */
 export function toComponentLibraryItem(type: ComponentTypeDefinition): LibraryItem {
   const block = type.block!;
@@ -220,25 +266,23 @@ export function toComponentLibraryItem(type: ComponentTypeDefinition): LibraryIt
   };
 }
 
+// ── 兼容导出：语义是"默认实例上的同名操作"，新代码请用实例方法 ─────────────
+export function registerLibraryItem(input: LibraryItemInput): () => void {
+  return blockManager.registerItem(input);
+}
+
 export function libraryItems(): LibraryItem[] {
-  return [
-    ...componentBlocks().map((type) => toComponentLibraryItem(type)),
-    ...BUILTIN_FRAGMENTS.map((fragment) =>
-      toLibraryItem(fragment, 'builtin', { category: fragment.group === 'nav' ? 'nav' : 'content' })
-    ),
-    ...getCustomFragments().map((fragment) => toLibraryItem(fragment, 'custom', { category: 'custom', removable: true })),
-    ...pluginItems.values()
-  ];
+  return blockManager.items();
 }
 
 export function libraryItemsByOrigin(origin: LibraryOrigin): LibraryItem[] {
-  return libraryItems().filter((item) => item.origin === origin);
+  return blockManager.itemsByOrigin(origin);
 }
 
 export function libraryItemsByCategory(category: string): LibraryItem[] {
-  return libraryItems().filter((item) => item.category === category);
+  return blockManager.itemsByCategory(category);
 }
 
 export function libraryItem(id: string): LibraryItem | null {
-  return libraryItems().find((item) => item.id === id) ?? null;
+  return blockManager.item(id);
 }

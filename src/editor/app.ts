@@ -37,13 +37,13 @@ import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
 import { expandFragment } from './fragments/expand';
 import { templateHtmlFromNode } from './fragments/fromNodes';
-import { blockManager, libraryItem, libraryItemsByCategory, registerLibraryItem, type BlockCategory, type LibraryItemInput } from './fragments/library';
+import { BlockManager, type BlockCategory, type LibraryItemInput } from './fragments/library';
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
 import { AssetManager } from './model/assets';
 import { createComponentRegistry, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
-import { registerDefaultComponents } from './model/defaultComponents';
+import { componentBlocks, registerDefaultComponents } from './model/defaultComponents';
 import { DeviceManager, type DeviceBreakpoint } from './model/devices';
 import { PageManager } from './model/pages';
 import {
@@ -337,6 +337,15 @@ export class EditorApp {
    */
   private readonly componentTable = createComponentRegistry();
 
+  /**
+   * 本编辑器自己的片段库分类与条目（GrapesJS `editor.Blocks` 的底层）。
+   * 条目里的组件块现算自本实例的 `componentTable`，插件条目也存在这里，
+   * 所以两个编辑器不再共享同一批分类与插件片段。
+   */
+  private readonly blockTable = new BlockManager(undefined, {
+    components: () => componentBlocks(this.componentTable)
+  });
+
   constructor(private readonly root: HTMLElement, project: Project, config: EditorConfig<EditorApp> = {}) {
     this.config = resolveEditorConfig<EditorApp>(config);
     // 内置元素类型与基础块灌进本实例的组件表（不能靠模块加载时的副作用，那是单例的）
@@ -505,7 +514,7 @@ export class EditorApp {
       getSelected: () => this.viewportId,
       setSelected: (id) => this.setApiViewport(id)
     });
-    this.Blocks = new BlockManagerApi(this.componentTable);
+    this.Blocks = new BlockManagerApi(this.componentTable, this.blockTable);
     this.Project = new ProjectManager({
       current: () => this.project,
       serialize: () => serializeProject(this.project),
@@ -562,16 +571,16 @@ export class EditorApp {
     this.rail = new RailView({
       t: (path, params) => this.t(path, params),
       root: () => this.root,
-      categories: () => blockManager.getCategories(),
-      itemsOf: (categoryId) => libraryItemsByCategory(categoryId),
+      categories: () => this.blockTable.getCategories(),
+      itemsOf: (categoryId) => this.blockTable.itemsByCategory(categoryId),
       fragmentCount: () => allFragments().length,
       panels: () => this.panelTable.getPanels(),
       activePanel: () => this.panelTable.getActivePanel(),
       customPaneHtml: (panel, pending) => this.customPanelHtml(panel, pending),
       slotHtml: () => this.slots.html('rail-group', this.slotContext('rail-group')),
       mountSlots: (container) => this.mountSlot('rail-group', container),
-      itemById: (id) => libraryItem(id),
-      categoryOpen: (id) => blockManager.getCategory(id)?.open ?? true,
+      itemById: (id) => this.blockTable.item(id),
+      categoryOpen: (id) => this.blockTable.getCategory(id)?.open ?? true,
       assets: () => this.Assets.list(),
       assetSrc: (id) => this.assetSrcById(id),
       assetUsageCount: (id) => this.assetUsage(id).count
@@ -803,7 +812,7 @@ export class EditorApp {
 
   /** 注册一个片段库条目（插件用）；`category` 可给分类 id 或 `{ id, label, open }`，不存在会自动建分类 */
   registerLibraryItem(input: LibraryItemInput): () => void {
-    const dispose = registerLibraryItem(input);
+    const dispose = this.blockTable.registerItem(input);
     this.renderRail();
     return () => {
       dispose();
@@ -813,25 +822,25 @@ export class EditorApp {
 
   /** 新增 / 更新一个片段库分类（GrapesJS `blockManager.add(id, { label, open })` 的对应物） */
   addBlockCategory(input: { id: string; label?: string; open?: boolean; order?: number }): BlockCategory {
-    const category = blockManager.addCategory(input);
+    const category = this.blockTable.addCategory(input);
     this.renderRail();
     return category;
   }
 
   removeBlockCategory(id: string): boolean {
-    const ok = blockManager.removeCategory(id);
+    const ok = this.blockTable.removeCategory(id);
     if (ok) this.renderRail();
     return ok;
   }
 
   /** 当前分类列表（含默认展开状态） */
   getBlockCategories(): BlockCategory[] {
-    return blockManager.getCategories();
+    return this.blockTable.getCategories();
   }
 
   /** 运行时设置某分类的展开状态（写回工程，和用户点三角一致） */
   setBlockCategoryOpen(id: string, open: boolean): void {
-    if (!blockManager.setCategoryOpen(id, open)) return;
+    if (!this.blockTable.setCategoryOpen(id, open)) return;
     this.project.libraryOpen = { ...(this.project.libraryOpen ?? {}), [id]: open };
     this.persist();
     this.renderRail();
@@ -929,7 +938,7 @@ export class EditorApp {
     if (ok) {
       const category = definition.block?.category;
       if (category && typeof category !== 'string') {
-        blockManager.addCategory({ id: category.id, label: category.label, open: category.open });
+        this.blockTable.addCategory({ id: category.id, label: category.label, open: category.open });
       }
       // 新类型可能命中现有节点：补打标后重绘
       for (const page of this.project.pages) this.componentTable.recognize(page.root);
@@ -1385,7 +1394,7 @@ export class EditorApp {
     for (const device of next.customDevices ?? []) this.deviceTable.add(device);
     for (const page of this.project.pages) this.componentTable.recognize(page.root);
     for (const [categoryId, open] of Object.entries(this.project.libraryOpen ?? {})) {
-      blockManager.setCategoryOpen(categoryId, open, { silent: true });
+      this.blockTable.setCategoryOpen(categoryId, open, { silent: true });
     }
     this.renderRail();
     this.selectedId = null;
@@ -1697,7 +1706,7 @@ export class EditorApp {
       for (const device of saved.customDevices ?? []) this.deviceTable.add(device);
       // 片段库分类折叠状态：静默灌入，等 render() 统一重绘
       for (const [categoryId, open] of Object.entries(saved.libraryOpen ?? {})) {
-        blockManager.setCategoryOpen(categoryId, open, { silent: true });
+        this.blockTable.setCategoryOpen(categoryId, open, { silent: true });
       }
       // 静默恢复不会触发重绘，这里补一次分类区刷新
       if (saved.libraryOpen) this.renderRail();
@@ -2903,10 +2912,10 @@ export class EditorApp {
 
   /** 折叠 / 展开片段库分类，并把状态写回工程（刷新后保持） */
   private toggleLibraryCategory(id: string): void {
-    const category = blockManager.getCategory(id);
+    const category = this.blockTable.getCategory(id);
     if (!category) return;
     const open = !category.open;
-    blockManager.setCategoryOpen(id, open);
+    this.blockTable.setCategoryOpen(id, open);
     this.project.libraryOpen = { ...(this.project.libraryOpen ?? {}), [id]: open };
     this.persist();
     this.renderRail();

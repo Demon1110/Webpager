@@ -124,4 +124,54 @@ describe('同页两个编辑器', () => {
     expect(a.getComponentTypes().some((type) => type.id === 'callout')).toBe(false);
     expect(b.getComponentTypes().some((type) => type.id === 'callout')).toBe(true);
   });
+
+  it('片段库分类各管各的：A 新建的分类不出现在 B', () => {
+    const a = mount('A');
+    const b = mount('B');
+    a.addBlockCategory({ id: 'promo', label: '促销' });
+
+    expect(a.getBlockCategories().some((category) => category.id === 'promo')).toBe(true);
+    expect(b.getBlockCategories().some((category) => category.id === 'promo')).toBe(false);
+    expect(a.removeBlockCategory('promo')).toBe(true);
+    expect(b.removeBlockCategory('basic')).toBe(false);
+  });
+
+  it('插件注册的库条目不会串到另一个编辑器的 Blocks 里', () => {
+    const a = mount('A');
+    const b = mount('B');
+    // 自造一个不和内置片段撞 id 的条目：库按 id 查找，撞了会先命中原有条目
+    const fragment = {
+      id: 'plugin-a-only',
+      name: 'A 的片段',
+      group: 'plugin',
+      scopeClass: 'wp-f-plugin-a-only',
+      version: '1.0.0',
+      params: [],
+      slots: [],
+      templateHtml: '<div>A only</div>',
+      styleCss: ''
+    };
+    a.registerLibraryItem({ id: fragment.id, label: 'A 的片段', category: 'plugin', fragment });
+
+    expect(a.Blocks.get(fragment.id)?.origin).toBe('plugin');
+    expect(b.Blocks.get(fragment.id)).toBeNull();
+    // 内置片段两份库都有，插件条目只属于 A
+    expect(b.Blocks.get('hero-banner')).not.toBeNull();
+  });
+
+  it('带 block 元数据的组件类型只进自己的片段库', () => {
+    const a = mount('A');
+    const b = mount('B');
+    a.registerComponentType({
+      id: 'promo-strip',
+      label: '促销条',
+      marker: { attr: 'data-promo' },
+      block: { label: '促销条', category: 'basic' }
+    });
+
+    const idsOfA = a.Blocks.getAll().map((item) => item.id);
+    const idsOfB = b.Blocks.getAll().map((item) => item.id);
+    expect(idsOfA).toContain('promo-strip');
+    expect(idsOfB).not.toContain('promo-strip');
+  });
 });
