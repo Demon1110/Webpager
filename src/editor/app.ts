@@ -520,6 +520,7 @@ export class EditorApp {
       },
       pathOf: (nodeId) => this.pathOf(nodeId),
       findNode: (nodeId) => this.nodeOf(nodeId),
+      rootInfo: () => ({ id: this.page().root.id, count: this.page().root.children?.length ?? 0 }),
       onDrop: (payload, target) => this.drop(payload, target),
       onDragStateChange: (active) => {
         this.canvas.dataset.dragging = String(active);
@@ -2428,9 +2429,10 @@ export class EditorApp {
       restricted: this.runtimeMode === 'restricted',
       ruleDecls: nodeRuleDeclMap(page.styles, this.project.globalStyles)
     };
-    this.canvas.innerHTML = page.root.children?.length
+    const renderedHtml = page.root.children?.length
       ? renderNode(page.root, ctx)
       : `<div class="wp-canvas-empty">${this.t('从左侧拖一个片段到这里开始搭建页面')}</div>`;
+    this.canvas.innerHTML = renderedHtml;
     this.runtime.replace(this.runtimeMode === 'restricted' ? [] : collectClassNames(page.root));
 
     // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本。

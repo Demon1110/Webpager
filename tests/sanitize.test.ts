@@ -46,10 +46,17 @@ describe('sanitizeHtml', () => {
     expect(result.html).toContain('<em>斜</em>');
   });
 
-  it('button 无链接转 span，并计数', () => {
+  it('button 无链接保留 button 语义，并补 type=button', () => {
     const result = sanitizeHtml('<button class="btn">按钮</button>');
-    expect(result.html).toContain('<span class="btn">');
-    expect(result.convertedButtons).toBe(1);
+    expect(result.html).toContain('<button class="btn" type="button">');
+    expect(result.html).not.toContain('<span');
+    expect(result.convertedButtons).toBe(0);
+  });
+
+  it('button 带不安全 data-href 只丢链接，仍保留 button', () => {
+    const result = sanitizeHtml('<button class="btn" data-href="javascript:alert(1)">按钮</button>');
+    expect(result.html).toContain('<button class="btn" type="button">');
+    expect(result.html).not.toContain('javascript:');
   });
 
   it('button 带安全 data-href 转 a', () => {

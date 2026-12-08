@@ -41,6 +41,16 @@ describe('renderNode', () => {
     expect(renderNode(node, ctxOf(project))).not.toContain('data-wp-id=');
   });
 
+  it('嵌套节点闭合标签合法：兄弟节点不会被浏览器嵌套进上一段', () => {
+    const project = createEmptyProject();
+    const child = createElementNode('div');
+    const parent = createElementNode('section', { children: [child] });
+    const html = renderNode(parent, { ...ctxOf(project), mode: 'editor' });
+    expect(html.endsWith(`</${child.tag}></${parent.tag}>`)).toBe(true);
+    expect(html).not.toContain('</</');
+    expect(html).not.toContain('<!--');
+  });
+
   it('覆盖类 CSS 按 nodeId 排序，字节稳定', () => {
     const overrides = new Map<string, string[]>([
       ['n_b', ['color: red;']],

@@ -24,6 +24,7 @@
   --wp-space-5: 24px;
   --wp-space-6: 32px;
 
+  --wp-radius-no: 0px;
   --wp-radius-sm: 6px;
   --wp-radius: 10px;
   --wp-radius-lg: 14px;
@@ -1203,7 +1204,7 @@ textarea {
 .wp-stage-scroll {
   flex: 1;
   min-height: 0;
-  padding: var(--wp-space-5);
+  padding: var(--wp-space-1);
   overflow: auto;
   overscroll-behavior: contain;
   display: flex;
@@ -1216,7 +1217,7 @@ textarea {
   max-width: 100%;
   background: var(--wp-color-bg, #fff);
   border: 1px solid var(--wp-border);
-  border-radius: var(--wp-radius-lg);
+  border-radius: var(--wp-radius-no);
   overflow: hidden;
   transition: max-width 200ms ease;
 }

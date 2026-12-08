@@ -100,7 +100,7 @@ describe('粘贴告警码', () => {
     expect(result.warnings).toHaveLength(0);
   });
 
-  it('粘贴建片段：剥离脚本 + 按钮转换 → lostInteraction 计数', () => {
+  it('粘贴建片段：剥离脚本，按钮保留语义不再计数', () => {
     const result = createFragmentFromHtml({
       name: '交互区块',
       group: 'content',
@@ -108,8 +108,8 @@ describe('粘贴告警码', () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.fragment.lostInteraction).toEqual({ scripts: 1, buttons: 1 });
-    expect(result.record.lostInteraction).toEqual({ scripts: 1, buttons: 1 });
+    expect(result.fragment.lostInteraction).toEqual({ scripts: 1, buttons: 0 });
+    expect(result.record.lostInteraction).toEqual({ scripts: 1, buttons: 0 });
   });
 
   it('无脚本无按钮 → 不带提示字段', () => {

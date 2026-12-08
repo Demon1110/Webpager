@@ -173,7 +173,7 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充；另存为片段时保留空占位
   const innerNav = navVariant && !keepNav ? navHtml(navVariant, ctx.nav) : '';
 
-  return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</</${tag}>`;
+  return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */

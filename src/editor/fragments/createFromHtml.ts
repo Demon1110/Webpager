@@ -169,7 +169,7 @@ export function createFragmentFromTemplate(input: {
   };
 }
 
-/** 粘贴通道丢掉的交互（§5.11）：脚本被剥离或按钮被转成 span/a 即算 */
+/** 粘贴通道丢掉的交互（§5.11）：脚本被剥离或按钮被转成链接即算 */
 export function lostInteractionOf(result: SanitizeResult): LostInteraction | undefined {
   const scripts = result.removedScripts;
   const buttons = result.convertedButtons;

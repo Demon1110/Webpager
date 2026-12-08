@@ -168,9 +168,9 @@ function cleanAttributes(
   el: Element,
   allowData: boolean,
   warnings?: SanitizeWarning[]
-): { removedAttrs: number; converted: 'span' | 'a' | null; node: Element } {
+): { removedAttrs: number; converted: 'a' | null; node: Element } {
   let removedAttrs = 0;
-  let converted: 'span' | 'a' | null = null;
+  let converted: 'a' | null = null;
   let current = el;
 
   for (const attr of [...el.attributes]) {
@@ -215,16 +215,12 @@ function cleanAttributes(
         warnings?.push({ code: 'W-BTN-HREF-DROP', detail: `${target}` });
         el.removeAttribute('data-href');
         el.removeAttribute('href');
-        converted = 'span';
       }
     } else {
-      const span = el.ownerDocument.createElement('span');
-      for (const attr of [...el.attributes]) span.setAttribute(attr.name, attr.value);
-      span.innerHTML = el.innerHTML;
-      el.replaceWith(span);
-      el = span;
-      converted = 'span';
+      // 保留 button 语义：只把没有行为的按钮降级成 span 会破坏导入片段的还原度，
+      // 也会让 title-font / rounded 这些按钮样式失去语义载体。强制 type=button 防止误触发表单提交。
     }
+    if (el.tagName.toLowerCase() === 'button' && !el.hasAttribute('type')) el.setAttribute('type', 'button');
   }
 
   return { removedAttrs, converted, node: current };

@@ -29,6 +29,7 @@ function makeController(onDrop = vi.fn()) {
     groupOf: () => 'inline',
     pathOf: () => ['root', 'n1'],
     findNode: (id) => (id === 'n1' ? node : null),
+    rootInfo: () => ({ id: 'root', count: 1 }),
     onDrop
   });
   controllers.push(controller);

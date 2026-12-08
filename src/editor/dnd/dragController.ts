@@ -31,6 +31,8 @@ export interface DragControllerOptions {
   groupOf: (nodeId: string) => string;
   pathOf: (nodeId: string) => string[] | null;
   findNode: (nodeId: string) => Node | null;
+  /** 页面根节点：拖到画布空白处（最后一个元素下方）时落到根末尾 */
+  rootInfo: () => { id: string; count: number };
   onDrop: (payload: DragPayload, target: DropTarget) => void;
   onDragStateChange?: (active: boolean) => void;
 }
@@ -125,8 +127,38 @@ export class DragController {
     if (this.ghost) this.ghost.style.transform = `translate3d(${event.clientX + 14}px, ${event.clientY + 12}px, 0)`;
     this.paintTrail(event.clientX, event.clientY);
     const hit = this.elementAt(event.clientX, event.clientY);
-    this.dropTarget = hit ? this.resolveTarget(hit, event.clientY) : null;
-    this.paintIndicator(hit);
+    const pointEl = document.elementFromPoint(event.clientX, event.clientY);
+    const inCanvas = !!pointEl && (pointEl === this.options.canvas || this.options.canvas.contains(pointEl));
+    // 页面最后一层的下沿：直接追加到页面根末尾。
+    // 否则命中的是最后一个 section 内部的 div，会在 section 里再套一层，永远到不了页面最后。
+    const root = this.options.rootInfo();
+    if (inCanvas && root.count > 0) {
+      const rootNode = this.options.findNode(root.id);
+      const lastId = rootNode?.kind === 'text' ? undefined : rootNode?.children?.at(-1)?.id;
+      const lastEl = lastId
+        ? document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(lastId)}"]`)
+        : null;
+      if (lastEl) {
+        const lastBox = lastEl.getBoundingClientRect();
+        if (event.clientY > lastBox.bottom - Math.min(lastBox.height * 0.2, 40)) {
+          this.dropTarget = { parentPath: [root.id], index: root.count };
+          this.paintIndicator(this.options.canvas);
+          return;
+        }
+      }
+    }
+    if (hit) {
+      this.dropTarget = this.resolveTarget(hit, event.clientY);
+      this.paintIndicator(hit);
+    } else if (inCanvas) {
+      // 画布空白处（最后一个元素下方的留白）：落到页面根末尾
+      const root = this.options.rootInfo();
+      this.dropTarget = { parentPath: [root.id], index: root.count };
+      this.paintIndicator(this.options.canvas);
+    } else {
+      this.dropTarget = null;
+      this.paintIndicator(null);
+    }
   }
 
   /** 计算容器 + 插入下标；落到片段实例的 slot 时校验组名与容量 */
@@ -138,6 +170,23 @@ export class DragController {
     if (!path) return null;
     const rect = hit.getBoundingClientRect();
     const insertAfter = clientY > rect.top + rect.height / 2;
+
+    // 拖动页面根下的整段：只按根的兄弟顺序重排，不钻进别的 section 内部
+    if (this.payload?.kind === 'node' && this.payload.nodeId) {
+      const root = this.options.rootInfo();
+      const rootNode = this.options.findNode(root.id);
+      const rootKids = rootNode && rootNode.kind !== 'text' ? (rootNode.children ?? []).filter((child) => child.kind !== 'text') : [];
+      const rootIndex = rootKids.findIndex((child) => child.id === this.payload!.nodeId);
+      if (rootIndex >= 0) {
+        const hitRoot = rootKids.find((child) => {
+          const el = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(child.id)}"]`);
+          return !!el && el.contains(hit);
+        });
+        if (!hitRoot || hitRoot.id === this.payload.nodeId) return null;
+        const targetIndex = rootKids.findIndex((child) => child.id === hitRoot.id);
+        return { parentPath: [root.id], index: targetIndex + (insertAfter ? 1 : 0) };
+      }
+    }
 
     // 片段实例：优先落到 slot；没有可用 slot 时按兄弟位置插入
     if (node.fragment) {
@@ -162,6 +211,17 @@ export class DragController {
       const emptyContainer = node.children?.length === 0 && !LEAF_TAGS.has(node.tag);
       if (emptyContainer) return { parentPath: path, index: 0 };
       return this.siblingTarget(nodeId, path, insertAfter) ?? { parentPath: path, index: 0 };
+    }
+
+    // 拖节点时，指针还在自己的子树里：不产生落点，避免把节点挪进自身
+    if (this.payload?.kind === 'node' && this.payload.nodeId && path.includes(this.payload.nodeId)) return null;
+
+    // 靠近上下边缘时按兄弟插到前/后，落在中间才进容器内部。
+    // 这样把片段拖到页面最底部（最后一段的下沿）是追加到它后面，而不是塞进它里面。
+    const edge = Math.min(rect.height * 0.2, 36);
+    if (clientY < rect.top + edge || clientY > rect.bottom - edge) {
+      const sibling = this.siblingTarget(nodeId, path, insertAfter);
+      if (sibling) return sibling;
     }
 
     // 容器：按子元素中点决定插到第几个兄弟之前，支持“插到任意两个子元素之间”
@@ -220,7 +280,7 @@ export class DragController {
     halo.style.cssText = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;`;
     const tag = document.createElement('span');
     tag.className = 'wp-drop-tag';
-    const tagName = parentEl.tagName ? parentEl.tagName.toLowerCase() : 'div';
+    const tagName = parentEl === this.options.canvas ? 'page' : parentEl.tagName ? parentEl.tagName.toLowerCase() : 'div';
     tag.textContent = target.slot ? `${tagName} · ${target.slot}` : tagName;
     halo.append(tag);
     document.body.append(halo);
