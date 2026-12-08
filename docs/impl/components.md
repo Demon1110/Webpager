@@ -70,6 +70,7 @@ editor.registerComponentType({
 
 - `category` 可给 id 或 `{ id, label, open }`，不存在时自动建分类；分类本身也可用 `editor.addBlockCategory()` / `removeBlockCategory()` 管理。
 - 内置 15 个基础块（`model/defaultComponents.ts`）：1 Column、2 Columns、3 Columns、2 Columns 3/7、Section、Divider、Heading、Text、Link、Link Box、Image、Image Box、Video、Map、Icon。它们不再是片段，插入时直接把 `templateHtml` 展开成普通节点。
+- 布局块的列容器带 `wp-col`。画布内 `.wp-canvas .wp-col:empty` 有 96px 最小高度 + 虚线框 + “拖入组件”提示，避免空 Columns 插进来后 0 高、看不见；该提示样式只在编辑器里生效，不影响导出站点。
 - 通用元素类型（`container/section/heading/text/link/image/video/...`）也在注册表里，保证粘贴来的普通 HTML 节点仍有拖拽 / 删除 / 复制能力；未注册的自定义标签则不能拖。
 - 命令：`editor.runCommand('component:insert', 'basic-2-columns')`，也接受 `{ type, containerId, index }`。
 

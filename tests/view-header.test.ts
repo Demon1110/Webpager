@@ -17,6 +17,8 @@ function headerHost(overrides: Partial<HeaderHost> = {}): HeaderHost & { calls: 
     canRedo: () => false,
     undo: () => calls.push('undo'),
     redo: () => calls.push('redo'),
+    canClearPage: () => true,
+    clearPage: () => calls.push('clear-page'),
     openPaste: () => calls.push('paste'),
     importJson: () => calls.push('import'),
     exportJson: () => calls.push('export-json'),
@@ -47,6 +49,7 @@ describe('HeaderView', () => {
       'wp-status',
       'wp-undo',
       'wp-redo',
+      'wp-clear-page',
       'wp-paste',
       'wp-import',
       'wp-save-json',
@@ -77,9 +80,10 @@ describe('HeaderView', () => {
     const host = headerHost();
     const { root } = mountHeader(host);
     (root.querySelector('#wp-undo') as HTMLButtonElement).click();
+    (root.querySelector('#wp-clear-page') as HTMLButtonElement).click();
     (root.querySelector('#wp-export') as HTMLButtonElement).click();
     (root.querySelector('#wp-paste') as HTMLButtonElement).click();
-    expect(host.calls).toEqual(['undo', 'export-site', 'paste']);
+    expect(host.calls).toEqual(['undo', 'clear-page', 'export-site', 'paste']);
 
     const name = root.querySelector('#wp-project-name') as HTMLInputElement;
     name.value = '  新名字  ';

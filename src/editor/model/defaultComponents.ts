@@ -42,7 +42,7 @@ const BASIC_BLOCKS: BasicBlock[] = [
     label: '1 Column',
     block: { category: 'basic', group: '布局', order: 0, icon: ICONS.oneColumn },
     templateHtml:
-      '<section class="px-6 py-12"><div class="mx-auto flex max-w-screen-lg flex-col gap-6"></div></section>',
+      '<section class="px-6 py-12"><div class="wp-col mx-auto flex max-w-screen-lg flex-col gap-6"></div></section>',
     capabilities: { droppable: true }
   },
   {
@@ -50,7 +50,7 @@ const BASIC_BLOCKS: BasicBlock[] = [
     label: '2 Columns',
     block: { category: 'basic', group: '布局', order: 1, icon: ICONS.twoColumns },
     templateHtml:
-      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-2"><div class="flex flex-col gap-4"></div><div class="flex flex-col gap-4"></div></div></section>',
+      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-2"><div class="wp-col flex flex-col gap-4"></div><div class="wp-col flex flex-col gap-4"></div></div></section>',
     capabilities: { droppable: true }
   },
   {
@@ -58,7 +58,7 @@ const BASIC_BLOCKS: BasicBlock[] = [
     label: '3 Columns',
     block: { category: 'basic', group: '布局', order: 2, icon: ICONS.threeColumns },
     templateHtml:
-      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-3"><div class="flex flex-col gap-4"></div><div class="flex flex-col gap-4"></div><div class="flex flex-col gap-4"></div></div></section>',
+      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-3"><div class="wp-col flex flex-col gap-4"></div><div class="wp-col flex flex-col gap-4"></div><div class="wp-col flex flex-col gap-4"></div></div></section>',
     capabilities: { droppable: true }
   },
   {
@@ -66,7 +66,7 @@ const BASIC_BLOCKS: BasicBlock[] = [
     label: '2 Columns 3/7',
     block: { category: 'basic', group: '布局', order: 3, icon: ICONS.columns37 },
     templateHtml:
-      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-7"><div class="flex flex-col gap-4 md:col-span-2"></div><div class="flex flex-col gap-4 md:col-span-5"></div></div></section>',
+      '<section class="px-6 py-12"><div class="mx-auto grid max-w-screen-lg grid-cols-1 gap-6 md:grid-cols-7"><div class="wp-col flex flex-col gap-4 md:col-span-2"></div><div class="wp-col flex flex-col gap-4 md:col-span-5"></div></div></section>',
     capabilities: { droppable: true }
   },
   {
@@ -74,7 +74,7 @@ const BASIC_BLOCKS: BasicBlock[] = [
     label: 'Section',
     block: { category: 'basic', group: '布局', order: 4, icon: ICONS.section },
     templateHtml:
-      '<section class="px-6 py-16"><div class="mx-auto flex max-w-screen-lg flex-col gap-6"></div></section>',
+      '<section class="px-6 py-16"><div class="wp-col mx-auto flex max-w-screen-lg flex-col gap-6"></div></section>',
     capabilities: { droppable: true }
   },
   {
@@ -200,5 +200,6 @@ export function componentBlocks(): ComponentTypeDefinition[] {
     .filter((type) => type.block)
     .sort((a, b) => (a.block?.order ?? 100) - (b.block?.order ?? 100));
 }
+
 
 

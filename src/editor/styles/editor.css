@@ -394,6 +394,20 @@ textarea {
   border-color: var(--wp-primary);
 }
 
+.wp-icon-btn--danger {
+  color: #b91c1c;
+}
+
+.wp-icon-btn--danger:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.wp-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .wp-icon {
   width: 16px;
   height: 16px;
@@ -2608,4 +2622,22 @@ body.wp-is-dragging * {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 空列在画布里给一个可见的落点，避免 Columns 插进来后整块 0 高 */
+.wp-canvas .wp-col:empty {
+  min-height: 96px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.wp-canvas .wp-col:empty::after {
+  content: "拖入组件";
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  font-size: 11px;
+  color: #94a3b8;
+  letter-spacing: 0.04em;
 }

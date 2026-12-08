@@ -244,7 +244,7 @@ export interface EditorPort {
 | **P0（已完成）** | `overrideClassOf` 归位，消灭 `model → render`；新增 `tests/architecture-rules.test.ts`（8 例：层次方向、禁止环、体积预算、扫描器自检） | `tsc` + 345 例全绿 |
 | **P1（已完成）** | `HistoryStack` + `EffectPipeline` + `applyHistoryEntry`，`commit()` 瘦身；`docs/impl/commit-pipeline.md` | 新增 `tests/kernel.test.ts` 14 例，共 360 例全绿；预算下调至 5416 |
 | **P2（已完成）** | 批 1–2 视图搬出：`ui/icons.ts`（图标常量）、`ui/header.ts`（`HeaderView` + `HeaderHost`）、`ui/pages.ts`（`PagesView` + `PagesHost` + `countNav`）；`app.ts` 只留组装与一行委托 | 新增 `tests/view-header.test.ts` 11 例，共 373 例全绿；`tsc` 与 `vite build` 干净；见 `docs/impl/view-split.md` |
-| P3 | 批 3–5 视图（`RailView` / `InspectorView` / `CanvasView`） | `app.ts` < 1500 行；预算再降 |
+| **P3（进行中）** | 批 1 已完成：`ui/rail.ts`（`RailView` + `RailHost`，含 `iconOf` / `ELEMENT_TAGS` / 搜索过滤）；批 2 已完成：`ui/canvas.ts`（`CanvasView` + `CanvasPayload`，明暗预览 / 断点档位 / 选中滚动 / 样式注入）；批 3 待做：`InspectorView` | 批 1+2：`app.ts` 5335 → 5130，`tests/view-rail.test.ts` 9 例 + `tests/view-canvas.test.ts` 8 例，共 392 例全绿 |
 | P4 | 画布按 patch 定向更新；`editor.batch(fn)`（批量改动只渲染一次） | 新增渲染次数断言（spy `innerHTML` setter） |
 | P5 | 注册表实例化（去 4 个单例）；CSS / i18n / runtime 拆分 | 多实例测试（同页两个编辑器互不干扰） |
 

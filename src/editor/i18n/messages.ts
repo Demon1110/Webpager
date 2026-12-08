@@ -12,6 +12,7 @@ const zhCN: Messages = {
   header: {
     undo: '撤销',
     redo: '重做',
+    clearPage: '清空页面内容',
     exportProject: '导出工程',
     exportSite: '导出站点',
     importProject: '导入工程',
@@ -91,6 +92,7 @@ const enUS: Messages = {
   header: {
     undo: 'Undo',
     redo: 'Redo',
+    clearPage: 'Clear page content',
     exportProject: 'Export project',
     exportSite: 'Export site',
     importProject: 'Import project',

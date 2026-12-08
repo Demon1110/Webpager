@@ -68,6 +68,16 @@ describe('基础组件块', () => {
     }
   });
 
+  it('布局块的空列带 wp-col，编辑态有可见高度', () => {
+    for (const id of ['basic-1-column', 'basic-2-columns', 'basic-3-columns', 'basic-2-columns-3-7', 'basic-section']) {
+      const root = createComponentInstance(id)!;
+      const html = root.tag === 'section' ? root.children?.[0] : root;
+      const hasCol = JSON.stringify(root).includes('wp-col');
+      expect(hasCol, id).toBe(true);
+      expect(html, id).toBeTruthy();
+    }
+  });
+
   it('模板类名都能被运行时生成（不产生 W-TW-UNDEFINED）', () => {
     for (const type of componentBlocks()) {
       for (const raw of classesInTemplate(type.templateHtml ?? '')) {

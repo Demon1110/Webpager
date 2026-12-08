@@ -152,6 +152,19 @@ describe('编辑器集成', () => {
     expect(findTyped(typed!, 'container')).not.toBeNull();
   });
 
+  it('顶栏清空按钮删掉当前页全部内容，并可撤销恢复', () => {
+    const app = mount();
+    app.runCommand('component:insert', 'basic-2-columns');
+    const page = app.currentProject().pages[0];
+    expect(page.root.children?.length).toBeGreaterThan(0);
+    const button = document.querySelector<HTMLButtonElement>('#wp-clear-page');
+    expect(button).not.toBeNull();
+    button!.click();
+    expect(app.currentProject().pages[0].root.children).toEqual([]);
+    expect(app.Undo.undo()).toBe(true);
+    expect(app.currentProject().pages[0].root.children?.length).toBeGreaterThan(0);
+  });
+
   it('组件能力关闭后，删除与复制被拦下', () => {
     const app = mount();
     componentTypes.register(

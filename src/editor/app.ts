@@ -37,7 +37,7 @@ import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
 import { expandFragment } from './fragments/expand';
 import { templateHtmlFromNode } from './fragments/fromNodes';
-import { blockManager, libraryItem, libraryItemsByCategory, registerLibraryItem, type BlockCategory, type LibraryItem, type LibraryItemInput } from './fragments/library';
+import { blockManager, libraryItem, libraryItemsByCategory, registerLibraryItem, type BlockCategory, type LibraryItemInput } from './fragments/library';
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
@@ -98,9 +98,11 @@ import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, regi
 import { baseCss, buildBaseCss } from './styles/base';
 import { groupKey, parseUtilityClass } from './tailwind/parseUtilityClass';
 import { generateUtilityCss, mountTailwindRuntime, ruleForClass, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { CanvasView, type CanvasPayload } from './ui/canvas';
 import { HeaderView } from './ui/header';
 import { PagesView } from './ui/pages';
 import { panelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
+import { RailView } from './ui/rail';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { validate } from './validate/validators';
 
@@ -139,9 +141,6 @@ function hasTailwindClasses(project: Project): boolean {
   };
   return project.pages.some((page) => visit(page.root));
 }
-
-/** 左侧"任意元素"快捷标签：插入的是空节点，不是预设组件 */
-const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
 /**
  * 画布尺寸档：`auto` 自适应 + 设备管理器里的每一档。
@@ -316,6 +315,10 @@ export class EditorApp {
   private readonly header: HeaderView;
   /** 页面视图：页面页签 + 导航编辑器 */
   private readonly pagesView: PagesView;
+  /** 左栏视图：图标条 / 片段库 / 素材库 / 元素栅格 / 搜索 */
+  private readonly rail: RailView;
+  /** 画布视图：HTML 落 DOM、明暗预览、断点标记、选中态滚动 */
+  private readonly canvasView: CanvasView;
   /** 画布上的悬浮工具条（GrapesJS 式），常驻 body，随选中节点定位 */
   private floatBar: HTMLElement | null = null;
   private floatMenu: HTMLElement | null = null;
@@ -519,6 +522,8 @@ export class EditorApp {
       canRedo: () => this.history.canRedo,
       undo: () => this.undo(),
       redo: () => this.redo(),
+      canClearPage: () => (this.page().root.children?.length ?? 0) > 0,
+      clearPage: () => this.clearPage(),
       openPaste: () => this.openPasteDialog(),
       importJson: () => this.must<HTMLInputElement>('#wp-file-json').click(),
       exportJson: () => {
@@ -538,9 +543,54 @@ export class EditorApp {
       commitNav: (mutate) => this.commitSnapshot('nav', mutate, true),
       toast: (text) => this.toast(text)
     });
+    this.rail = new RailView({
+      t: (path, params) => this.t(path, params),
+      root: () => this.root,
+      categories: () => blockManager.getCategories(),
+      itemsOf: (categoryId) => libraryItemsByCategory(categoryId),
+      fragmentCount: () => allFragments().length,
+      panels: () => panelManager.getPanels(),
+      activePanel: () => panelManager.getActivePanel(),
+      customPaneHtml: (panel, pending) => this.customPanelHtml(panel, pending),
+      slotHtml: () => this.slots.html('rail-group', this.slotContext('rail-group')),
+      mountSlots: (container) => this.mountSlot('rail-group', container),
+      itemById: (id) => libraryItem(id),
+      categoryOpen: (id) => blockManager.getCategory(id)?.open ?? true,
+      assets: () => this.Assets.list(),
+      assetSrc: (id) => this.assetSrcById(id),
+      assetUsageCount: (id) => this.assetUsage(id).count
+    });
     this.root.innerHTML = this.shell();
     this.canvas = this.must<HTMLElement>('#wp-canvas');
     this.inspector = this.must<HTMLElement>('#wp-inspector');
+    this.canvasView = new CanvasView({
+      t: (path, params) => this.t(path, params),
+      root: () => this.root,
+      payload: () => this.canvasPayload(),
+      emptyHint: () => `<div class="wp-canvas-empty">${this.t('从左侧拖一个片段到这里开始搭建页面')}</div>`,
+      applyRuntimeClasses: (names) => this.runtime.replace(names),
+      selectedId: () => this.selectedId,
+      revealedId: () => this.revealedId,
+      markRevealed: (id) => {
+        this.revealedId = id;
+      },
+      scheme: () => this.theme().scheme,
+      previewDark: () => this.previewDark,
+      frame: () => {
+        const preset = viewportPresets().find((item) => item.id === this.viewportId);
+        return {
+          id: this.viewportId,
+          width: preset?.width ?? this.viewport,
+          height: preset?.height ?? 0,
+          media: deviceManager.get(this.viewportId)?.media ?? ''
+        };
+      },
+      afterRender: () => {
+        this.header.updateHistory();
+        this.renderPages();
+        this.refreshSpots('frame');
+      }
+    });
     this.header.mount(this.root);
 
     this.baseText = buildBaseCss(this.project.theme);
@@ -1894,6 +1944,26 @@ export class EditorApp {
     this.runEffects('重做', this.selectedPageId, 0, 'full', false);
   }
 
+  /** 一键清空当前页面的全部内容（保留页面本身，可撤销） */
+  private clearPage(): void {
+    const root = this.page().root;
+    const kids = root.children ?? [];
+    if (!kids.length) {
+      this.toast(this.t('页面已经是空的'));
+      return;
+    }
+    const patches: Patch[] = kids.map((child, index) => ({
+      op: 'remove',
+      path: [root.id, child.id],
+      before: child,
+      index
+    }));
+    this.commit(this.t('清空页面内容'), patches);
+    this.selectedId = null;
+    this.render();
+    this.toast(this.t('已清空页面内容，可撤销恢复'));
+  }
+
   private applyHistory(entry: HistoryEntry, direction: 'undo' | 'redo'): void {
     this.project = applyHistoryEntry(this.project, entry, direction);
     if (entry.kind === 'pages' && !this.project.pages.some((page) => page.id === this.selectedPageId)) {
@@ -2247,9 +2317,7 @@ export class EditorApp {
    * 只有「带媒体条件」的设备才落档位标记；`auto` / 无媒体条件的设备 = 自适应档。
    */
   private applyViewportBreakpoint(): void {
-    const device = deviceManager.get(this.viewportId);
-    if (device && device.media.trim() !== '') this.canvas.dataset.wpBp = device.id;
-    else delete this.canvas.dataset.wpBp;
+    this.canvasView.applyBreakpoint();
   }
 
   /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度都来自设备） */
@@ -2285,12 +2353,7 @@ export class EditorApp {
 
   /** 把当前档位的宽 / 高落到画布框上（`0` = 自适应 / 跟随内容） */
   private applyViewportSize(): void {
-    const preset = viewportPresets().find((item) => item.id === this.viewportId);
-    const frame = this.root.querySelector<HTMLElement>('#wp-canvas-frame');
-    if (!frame) return;
-    const width = preset?.width ?? this.viewport;
-    frame.style.maxWidth = width > 0 ? `${width}px` : '100%';
-    frame.style.minHeight = preset?.height ? `${preset.height}px` : '';
+    this.canvasView.applyFrameSize();
   }
 
   /** 设备表变了（注册 / 删除 / 改宽高）：顶栏分段控件重绘，当前档位按 id 保留 */
@@ -2313,18 +2376,7 @@ export class EditorApp {
    * 所以编辑者的系统深浅不会污染站点设定。
    */
   private applyCanvasScheme(): void {
-    const scheme = this.theme().scheme;
-    const systemDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false;
-    const dark =
-      scheme === 'dark' ? true
-        : scheme === 'light' ? false
-          : scheme === 'switch' ? this.previewDark
-            : systemDark;
-    this.canvas.classList.toggle('dark', dark);
-    this.canvas.classList.toggle('light', !dark);
-    this.canvas.dataset.wpScheme = dark ? 'dark' : 'light';
+    this.canvasView.applyScheme();
   }
 
   /** 画布上点切换按钮：只改预览，不动工程主题，也不入撤销栈 */
@@ -2452,10 +2504,16 @@ export class EditorApp {
     }
   }
 
+  /**
+   * 画布重绘。DOM 侧全在 `CanvasView`，这里只负责把"页面节点树"翻译成
+   * 渲染上下文与统计数字——谁懂 `renderNode`、谁懂 Tailwind 运行时，谁去算。
+   */
   private renderCanvas(): void {
     this.applyBaseCss();
-    this.applyCanvasScheme();
-    this.applyViewportBreakpoint();
+    this.canvasView.render();
+  }
+
+  private canvasPayload(): CanvasPayload {
     const page = this.page();
     const overrides = new Map<string, string[]>();
     const ctx: RenderContext = {
@@ -2467,62 +2525,18 @@ export class EditorApp {
       restricted: this.runtimeMode === 'restricted',
       ruleDecls: nodeRuleDeclMap(page.styles, this.project.globalStyles)
     };
-    const renderedHtml = page.root.children?.length
-      ? renderNode(page.root, ctx)
-      : `<div class="wp-canvas-empty">${this.t('从左侧拖一个片段到这里开始搭建页面')}</div>`;
-    this.canvas.innerHTML = renderedHtml;
-    this.runtime.replace(this.runtimeMode === 'restricted' ? [] : collectClassNames(page.root));
-
-    // 覆盖类（意图 + CSS 属性面板）注入画布，与导出的 css/site.css 同一份文本。
-    // 断点隐藏只在导出时落媒体查询；画布按当前预览档用 `data-wp-hidden` + editor.css 规则，
-    // 否则媒体查询会跟着浏览器窗口宽度走，与 375/768/1024/1280 的档位选择对不上。
-    const overrideCss = buildOverrideCss(overrides);
-    let overrideStyle = document.getElementById('wp-overrides') as HTMLStyleElement | null;
-    if (!overrideStyle) {
-      overrideStyle = document.createElement('style');
-      overrideStyle.id = 'wp-overrides';
-      document.head.appendChild(overrideStyle);
-    }
-    if (overrideStyle.textContent !== overrideCss) overrideStyle.textContent = overrideCss;
-
-    // 本页样式集里"通用选择器规则"（`.hero` / `section > h1`）直接注入画布，
-    // 与导出时 `css/pages/<page>.css` 是同一份文本
-    let pageStyle = document.getElementById('wp-page-styles') as HTMLStyleElement | null;
-    if (!pageStyle) {
-      pageStyle = document.createElement('style');
-      pageStyle.id = 'wp-page-styles';
-      document.head.appendChild(pageStyle);
-    }
-    const pageCss = genericRulesCss(page.styles);
-    if (pageStyle.textContent !== pageCss) pageStyle.textContent = pageCss;
-
-    if (this.selectedId) {
-      const el = this.canvas.querySelector<HTMLElement>(`[data-wp-id="${cssEscape(this.selectedId)}"]`);
-      el?.classList.add('wp-selected');
-      // 选中变化时把节点带进可视区（只滚画布这一栏，不动窗口与其它栏）
-      if (el && this.revealedId !== this.selectedId) {
-        const scroller = el.closest<HTMLElement>('.wp-stage-scroll');
-        if (scroller) {
-          const box = el.getBoundingClientRect();
-          const view = scroller.getBoundingClientRect();
-          if (box.top < view.top + 8 || box.bottom > view.bottom - 8) {
-            scroller.scrollTop += box.top - view.top - 24;
-          }
-        }
-        this.revealedId = this.selectedId;
+    return {
+      html: page.root.children?.length ? renderNode(page.root, ctx) : '',
+      classNames: this.runtimeMode === 'restricted' ? [] : collectClassNames(page.root),
+      overrideCss: buildOverrideCss(overrides),
+      pageCss: genericRulesCss(page.styles),
+      stats: {
+        nodes: countNodes(page.root),
+        classTotal: this.runtime.size,
+        classActive: this.runtime.resolved,
+        unresolved: this.runtime.unresolved()
       }
-    }
-
-    this.must<HTMLElement>('#wp-canvas-meta').textContent = `${this.t('节点数', { count: countNodes(page.root) })}`;
-    const classMeta = this.must<HTMLElement>('#wp-class-meta');
-    const missing = this.runtime.unresolved();
-    classMeta.textContent = `${this.t('类名生效数', { count: this.runtime.size, active: this.runtime.resolved })}`;
-    classMeta.title = missing.length
-      ? `以下类名没有生成规则（拼写不对或运行时未支持）：\n${missing.slice(0, 30).join('\n')}${missing.length > 30 ? `\n… 共 ${missing.length} 个` : ''}`
-      : '画布内所有类名都已生成规则';
-    this.header.updateHistory();
-    this.renderPages();
-    this.refreshSpots('frame');
+    };
   }
 
   // ---------- 画布悬浮工具条（GrapesJS 式选中工具条） ----------
@@ -2732,174 +2746,7 @@ export class EditorApp {
 
   private renderRail(): void {
     if (this.lifecycle.is('destroyed')) return;
-    const host = this.must<HTMLElement>('#wp-frag-list');
-
-    const card = (item: LibraryItem) => {
-      if (item.kind === 'component') return tile(item);
-      return `
-      <div class="wp-frag" data-fragment="${item.id}" role="button" tabindex="0" title="${escapeAttr(this.t('拖到画布或点击插入'))}">
-        <span class="wp-frag-thumb">${item.icon ?? iconOf(item.group)}</span>
-        <span class="wp-frag-body">
-          <span class="wp-frag-name">${escapeHtml(this.t(item.label))}</span>
-          <span class="wp-frag-meta">${escapeHtml(this.t(item.group))} · ${this.t('片段参数数', { count: item.fragment?.params.length ?? 0 })}${
-            item.fragment?.slots.length ? ` · ${this.t('片段插槽数', { count: item.fragment.slots.length })}` : ''
-          }</span>
-        </span>
-        ${item.removable ? `<button class="wp-frag-del" type="button" data-frag-del="${item.id}" aria-label="${escapeAttr(this.t('删除片段'))} ${escapeAttr(item.label)}">×</button>` : ''}
-      </div>`;
-    };
-
-    const tile = (item: LibraryItem) => `
-      <div class="${item.kind === 'component' ? 'wp-comp' : 'wp-frag'} ${item.kind === 'component' ? 'wp-comp--block' : ''}"
-        ${item.kind === 'component' ? `data-component="${item.componentType}"` : `data-fragment="${item.id}"`}
-        data-cat="${escapeAttr(item.group)}" role="button" tabindex="0"
-        aria-label="${escapeAttr(this.t(item.label))}" title="${escapeAttr(this.t('点击插入或拖到画布'))}">
-        <span class="${item.kind === 'component' ? 'wp-comp-ico' : 'wp-frag-thumb'}">${item.icon ?? iconOf(item.group)}</span>
-        <span class="${item.kind === 'component' ? 'wp-comp-name' : 'wp-frag-name'}">${escapeHtml(this.t(item.label))}</span>
-      </div>`;
-
-    const categories = blockManager.getCategories();
-
-    const categoriesHtml = categories
-      .map((category) => {
-        const catItems = libraryItemsByCategory(category.id);
-        // 「插件提供」只在真有插件条目时出现；「自建片段」始终出现（空态给导入提示）
-        if (!catItems.length && category.id !== 'custom') return '';
-        const body =
-          category.id === 'basic'
-            ? `<div class="wp-comp-grid">${catItems.map(tile).join('')}</div>`
-            : catItems.length
-              ? catItems.map(card).join('')
-              : `<p class="wp-frag-empty">${this.t('把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。')}</p>`;
-        return `
-      <section class="wp-rail-sec" data-filterable="1" data-cat-section="${escapeAttr(category.id)}">
-        <button class="wp-rail-group wp-rail-toggle" type="button" data-cat-toggle="${escapeAttr(
-          category.id
-        )}" aria-expanded="${category.open}" aria-controls="wp-cat-${escapeAttr(category.id)}" title="${escapeAttr(
-          this.t('展开或收起分类')
-        )}">
-          <span class="wp-rail-tri" aria-hidden="true">▾</span>
-          <span class="wp-rail-label">${escapeHtml(this.t(category.label))}</span>
-          <span class="wp-chip">${catItems.length}</span>
-        </button>
-        <div class="wp-rail-body" id="wp-cat-${escapeAttr(category.id)}"${category.open ? '' : ' hidden'}>
-          ${body}
-        </div>
-      </section>`;
-      })
-      .join('');
-
-    const elementsHtml = `<section class="wp-rail-sec" data-element-sec="1">
-        <div class="wp-rail-group">${this.t('任意元素')} <span class="wp-chip">HTML</span></div>
-        <div class="wp-el-grid">
-          ${ELEMENT_TAGS.map((tag) => `<button class="wp-el" type="button" data-element="${tag}" title="${escapeAttr(this.t('插入 &lt;${tag}&gt;'))}">&lt;${tag}&gt;</button>`).join('')}
-        </div>
-        <div class="wp-el-add">
-          <input class="wp-input" id="wp-el-tag" placeholder="${escapeAttr(this.t('任意标签，如 figure'))}" aria-label="${escapeAttr(this.t('标签名'))}">
-          <button class="wp-btn" type="button" id="wp-el-insert">${this.t('插入')}</button>
-        </div>
-        <p class="wp-frag-empty">${this.t('插入的是空节点，样式与属性都在右侧面板里配——任何元素都是可拖拽的节点。')}</p>
-      </section>`;
-
-    // 面板按 PanelManager 组装：左侧图标条 + 只渲染当前激活面板（片段 / 素材 / 元素互不混排）
-    const visiblePanels = panelManager.getPanels().filter((panel) => panel.visible);
-    const activePanel = panelManager.getActivePanel();
-    const pendingNodes: Array<{ panelId: string; node: HTMLElement }> = [];
-
-    let paneHtml = '';
-    if (activePanel?.id === 'library') paneHtml = categoriesHtml;
-    else if (activePanel?.id === 'assets') paneHtml = this.assetsPanelHtml();
-    else if (activePanel?.id === 'elements') paneHtml = elementsHtml;
-    else if (activePanel) paneHtml = this.customPanelHtml(activePanel, pendingNodes);
-
-    const tabsHtml = visiblePanels
-      .map((panel) => {
-        const active = panel.id === activePanel?.id;
-        return `<button class="wp-rail-tab${active ? ' is-active' : ''}" type="button" role="tab" data-panel-tab="${escapeAttr(
-          panel.id
-        )}" aria-selected="${active}" aria-controls="wp-frag-list" aria-label="${escapeAttr(this.t(panel.label))}" title="${escapeAttr(
-          this.t(panel.label)
-        )}">
-          <span class="wp-rail-tab-ico" aria-hidden="true">${
-            panel.icon ? panel.icon : `<span class="wp-rail-tab-dot">${escapeHtml(this.t(panel.label).slice(0, 1))}</span>`
-          }</span>
-          <span class="wp-rail-tab-tip" role="tooltip">${escapeHtml(this.t(panel.label))}</span>
-        </button>`;
-      })
-      .join('');
-
-    const tabs = this.must<HTMLElement>('#wp-rail-tabs');
-    tabs.innerHTML = tabsHtml;
-
-    const title = this.root.querySelector<HTMLElement>('#wp-panel-title');
-    if (title) title.textContent = activePanel ? this.t(activePanel.label) : this.t('rail.title');
-    const count = this.root.querySelector<HTMLElement>('#wp-frag-count');
-    if (count) {
-      count.textContent =
-        activePanel?.id === 'library'
-          ? this.t('片段数', { count: allFragments().length })
-          : activePanel?.id === 'assets'
-            ? `${this.Assets.length}`
-            : activePanel?.id === 'elements'
-              ? 'HTML'
-              : '';
-    }
-    const libraryActive = activePanel?.id === 'library';
-    const search = this.root.querySelector<HTMLInputElement>('#wp-search');
-    if (search) search.hidden = !libraryActive;
-    const paste = this.root.querySelector<HTMLElement>('#wp-rail-paste');
-    if (paste) paste.hidden = !libraryActive;
-
-    host.innerHTML = `
-      ${activePanel ? `<section class="wp-rail-sec wp-rail-pane" data-panel="${escapeAttr(activePanel.id)}">${paneHtml}</section>` : ''}
-      ${libraryActive ? this.slots.html('rail-group', this.slotContext('rail-group')) : ''}`;
-
-    for (const { panelId, node } of pendingNodes) {
-      const slotEl = host.querySelector<HTMLElement>(`[data-panel-custom="${cssEscape(panelId)}"]`);
-      if (slotEl) {
-        slotEl.append(node);
-      }
-    }
-    if (libraryActive) this.mountSlot('rail-group', host);
-    if (libraryActive && search?.value) this.applyFragFilter(search.value);
-  }
-
-  /** 素材库面板：上传 + 缩略图列表，点缩略图插图片，× 删除（被引用时拒删） */
-  private assetsPanelHtml(): string {
-    const assets = this.Assets.list();
-    const tiles = assets
-      .map((asset) => {
-        const src = this.assetSrcById(asset.id);
-        const usage = this.assetUsage(asset.id).count;
-        const sizeKb = Math.max(1, Math.round(asset.bytes / 1024));
-        const dims = asset.width && asset.height ? `${asset.width}×${asset.height}` : 'SVG';
-        return `<div class="wp-asset" data-asset="${escapeAttr(asset.id)}" role="button" tabindex="0" title="${escapeAttr(
-          this.t('点击插入图片')
-        )}">
-          <span class="wp-asset-thumb">${
-            src
-              ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(asset.alt)}" loading="lazy">`
-              : `<span class="wp-asset-ph" aria-hidden="true">▧</span>`
-          }</span>
-          <span class="wp-asset-info">
-            <span class="wp-asset-name">${escapeHtml(asset.fileName)}</span>
-            <span class="wp-asset-meta">${dims} · ${sizeKb} KB${usage ? ` · ${this.t('引用数', { count: usage })}` : ''}</span>
-          </span>
-          <button class="wp-frag-del" type="button" data-asset-del="${escapeAttr(asset.id)}" aria-label="${escapeAttr(
-            this.t('删除素材')
-          )}" title="${escapeAttr(this.t('删除素材'))}">×</button>
-        </div>`;
-      })
-      .join('');
-
-    return `
-      <div class="wp-rail-group">${this.t('素材库')} <span class="wp-chip">${assets.length}</span></div>
-      <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-asset-upload">＋ ${this.t('上传图片')}</button>
-      ${
-        assets.length
-          ? `<div class="wp-asset-grid">${tiles}</div>`
-          : `<p class="wp-frag-empty">${this.t('还没有素材。上传一张图片，点缩略图即可插入画布。')}</p>`
-      }`;
+    this.rail.render();
   }
 
   /** 插件 / 宿主自定义面板：按钮列 + `render` 返回的自定义内容 */
@@ -2970,30 +2817,7 @@ export class EditorApp {
   }
 
   private applyFragFilter(raw: string): void {
-    const keyword = raw.trim().toLowerCase();
-    for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment], [data-component]')) {
-      const id = card.dataset.fragment ?? card.dataset.component!;
-      const item = libraryItem(id);
-      const haystack = `${item?.searchText ?? ''} ${card.dataset.cat ?? ''}`.toLowerCase();
-      const hit = !keyword || haystack.includes(keyword);
-      card.style.display = hit ? '' : 'none';
-    }
-    // 分类标题与整段在小类无命中时一并收起，避免留下空壳；搜索时强制展开命中分类
-    for (const label of this.root.querySelectorAll<HTMLElement>('[data-cat-label]')) {
-      const category = label.dataset.catLabel!;
-      const visible = [...this.root.querySelectorAll<HTMLElement>(`[data-cat="${category}"]`)].some((tile) => tile.style.display !== 'none');
-      label.style.display = visible ? '' : 'none';
-    }
-    for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec[data-filterable="1"]')) {
-      const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment], [data-component]')].some((card) => card.style.display !== 'none');
-      const toggle = section.querySelector<HTMLElement>('[data-cat-toggle]');
-      const body = section.querySelector<HTMLElement>('.wp-rail-body');
-      const category = toggle?.dataset.catToggle;
-      const open = keyword ? visible : !!category && (blockManager.getCategory(category)?.open ?? true);
-      section.hidden = keyword ? !visible : false;
-      if (body) body.hidden = !open;
-      if (toggle) toggle.setAttribute('aria-expanded', String(open && visible));
-    }
+    this.rail.filter(raw);
   }
 
   private countFragmentUsage(fragmentId: string): number {
@@ -5203,22 +5027,6 @@ export class EditorApp {
 }
 
 // ---------- 工具 ----------
-
-function iconOf(group: string): string {
-  const paths: Record<string, string> = {
-    nav: '<path d="M4 6h16M4 12h10M4 18h7"/>',
-    content: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="9" height="6" rx="1.5"/>',
-    media: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 15 3-3 3 3 2-2 2 2"/>',
-    布局: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M12 12v8"/>',
-    文字: '<path d="M4 6h16M9 6v12M15 12h5M15 18h5"/>',
-    按钮: '<rect x="3" y="8" width="18" height="8" rx="4"/><path d="M9 12h6"/>',
-    链接: '<path d="M9 15l6-6"/><path d="M8 12 6 14a3 3 0 0 0 4 4l2-2"/><path d="M16 12l2-2a3 3 0 0 0-4-4l-2 2"/>',
-    图片: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m5 17 4-4 3 3 2-2 4 4"/>',
-    视频: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
-    表单: '<rect x="3" y="6" width="18" height="5" rx="1.5"/><rect x="3" y="14" width="18" height="5" rx="1.5"/>'
-  };
-  return `<svg class="wp-icon" viewBox="0 0 24 24">${paths[group] ?? paths.content}</svg>`;
-}
 
 /* ------------------------------------------------------------ 站点主题面板 */
 

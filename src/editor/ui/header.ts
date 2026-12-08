@@ -7,7 +7,7 @@
  * - `app.ts` 里只剩 `new HeaderView({...})` 一处组装。
  *
  * DOM 契约（`id` 与原来完全一致，插件与测试都按它找元素）：
- * `#wp-project-name` `#wp-undo` `#wp-redo` `#wp-paste` `#wp-import`
+ * `#wp-project-name` `#wp-undo` `#wp-redo` `#wp-clear-page` `#wp-paste` `#wp-import`
  * `#wp-save-json` `#wp-fingerprint` `#wp-export` `#wp-status` `#wp-header-slot`
  */
 import { escapeAttr, escapeHtml } from '../util/escape';
@@ -22,6 +22,9 @@ export interface HeaderHost {
   canRedo(): boolean;
   undo(): void;
   redo(): void;
+  canClearPage(): boolean;
+  /** 清空当前页面的全部内容（仍保留页面本身）；可撤销 */
+  clearPage(): void;
   openPaste(): void;
   /** 打开工程 JSON 的文件选择框（真正的文件输入仍在 app 里） */
   importJson(): void;
@@ -39,6 +42,7 @@ export class HeaderView {
     status: HTMLElement;
     undo: HTMLButtonElement;
     redo: HTMLButtonElement;
+    clear: HTMLButtonElement;
     paste: HTMLButtonElement;
     import: HTMLButtonElement;
     saveJson: HTMLButtonElement;
@@ -65,6 +69,9 @@ export class HeaderView {
         <button id="wp-redo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(t('header.redo'))}" title="${escapeAttr(
           t('header.redo')
         )} ⇧⌘Z">${ICON.redo}</button>
+        <button id="wp-clear-page" class="wp-icon-btn wp-icon-btn--danger" type="button" aria-label="${escapeAttr(
+          t('header.clearPage')
+        )}" title="${escapeAttr(t('header.clearPage'))}">${ICON.trash}</button>
         <button id="wp-paste" class="wp-btn" type="button">${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}</button>
         <button id="wp-import" class="wp-btn" type="button">${ICON.upload} ${escapeHtml(t('header.importProject'))}</button>
         <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} ${escapeHtml(t('header.exportProject'))}</button>
@@ -89,6 +96,7 @@ export class HeaderView {
       status: q<HTMLElement>('#wp-status'),
       undo: q<HTMLButtonElement>('#wp-undo'),
       redo: q<HTMLButtonElement>('#wp-redo'),
+      clear: q<HTMLButtonElement>('#wp-clear-page'),
       paste: q<HTMLButtonElement>('#wp-paste'),
       import: q<HTMLButtonElement>('#wp-import'),
       saveJson: q<HTMLButtonElement>('#wp-save-json'),
@@ -103,6 +111,7 @@ export class HeaderView {
     });
     refs.undo.addEventListener('click', () => this.host.undo());
     refs.redo.addEventListener('click', () => this.host.redo());
+    refs.clear.addEventListener('click', () => this.host.clearPage());
     refs.paste.addEventListener('click', () => this.host.openPaste());
     refs.import.addEventListener('click', () => this.host.importJson());
     refs.saveJson.addEventListener('click', () => this.host.exportJson());
@@ -117,6 +126,7 @@ export class HeaderView {
     if (!this.refs) return;
     this.refs.undo.disabled = !this.host.canUndo();
     this.refs.redo.disabled = !this.host.canRedo();
+    this.refs.clear.disabled = !this.host.canClearPage();
   }
 
   setStatus(text: string, tone?: StatusTone): void {
@@ -138,7 +148,8 @@ export class HeaderView {
     refs.fingerprint.innerHTML = `${ICON.target} ${escapeHtml(t('几何指纹'))}`;
     for (const [button, key] of [
       [refs.undo, 'header.undo'],
-      [refs.redo, 'header.redo']
+      [refs.redo, 'header.redo'],
+      [refs.clear, 'header.clearPage']
     ] as const) {
       button.setAttribute('aria-label', t(key));
       button.title = t(key);

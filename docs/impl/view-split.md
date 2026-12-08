@@ -1,4 +1,4 @@
-# 视图拆分：`HeaderView` / `PagesView`
+# 视图拆分：`HeaderView` / `PagesView` / `RailView`
 
 P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图不再认识 `EditorApp`**：视图只依赖一个窄端口，因此能脱离整个编辑器单测，也让 `app.ts` 从"渲染 + 绑定 + 业务"三合一退回到"只做组装"。
 
@@ -10,16 +10,22 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 
 这是同一思路（依赖倒置）的更精确版本，报告的 `EditorPort` 概念在 P3 搬 `InspectorView` 时再评估是否需要一个聚合层。
 
-## 两个视图
+## 三个视图
 
 | 文件 | 行数 | 职责 | 端口 |
 | --- | --- | --- | --- |
 | `ui/icons.ts` | 17 | 7 个内联 SVG 常量 + `IconName` 类型 | — |
 | `ui/header.ts` | 158 | 顶栏骨架、撤销/重做可用态、状态文本、按语言重挂文案、工程名同步 | `HeaderHost` |
 | `ui/pages.ts` | 171 | 页面页签、导航编辑器 HTML、导航交互绑定、`countNav` | `PagesHost` |
+| `ui/rail.ts` | 308 | 左栏图标条、片段库分类与卡片、素材库、元素栅格、搜索过滤、`iconOf` | `RailHost`（15 成员） |
+| `ui/canvas.ts` | 168 | 画布：HTML 落 DOM、样式注入、明暗预览、断点标记、选中态滚动、统计文案 | `CanvasHost`（12 成员 + 一次 `payload()`） |
 
 `HeaderView` 的公开方法：`html()` / `mount(root)` / `updateHistory()` / `setStatus(text, tone?)` / `relabel()` / `remount()` / `syncName(name)`。
 `PagesView` 的公开方法：`renderTabs(root)` / `navEditorHtml()` / `bindNav(inspector)`。
+`RailView` 的公开方法：`render()` / `filter(keyword)`。
+`CanvasView` 的公开方法：`render()` / `applyScheme()` / `applyBreakpoint()` / `applyFrameSize()`。
+
+`RailView` 的端口偏宽（15 个成员），是因为左栏本来就是"四份数据的汇总视图"：片段库、素材、面板注册表、插槽。这里刻意**不做**"把数据整理也搬进视图"——`libraryItemsByCategory` / `assetUsage` / `customPanelHtml` 都留在宿主，视图只接收算好的数据。这样组件库那条线（`model/defaultComponents.ts`、`fragments/registry.ts`）继续调整时，改的是宿主一侧，不会撞进视图。
 
 ## DOM 契约（未变）
 
@@ -37,7 +43,22 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 - `renderCanvas()` 里手写 `undoBtn.disabled = ...` 改为 `this.header.updateHistory()`。
 - `setLocale()` 改为 `this.header.relabel()` + `setStatus` + `render()`。
 
-**留在 app 里的**：`iconOf(group)`（片段库渲染用，属 P3）、真实的 `<input type=file>`（视图只发意图，文件输入归宿主）。
+**留在 app 里的**：真实的 `<input type=file>`（视图只发意图，文件输入归宿主）、`customPanelHtml`（要构造带 `editor: this` 的 `PanelRenderContext`）、`libraryItemsByCategory` / `assetUsage`（数据口径归宿主）。
+
+### P3 批 1：左栏
+
+- 构造顺序同上：`new RailView({...})` 也在 `shell()` 之前，因为左栏骨架里有 `#wp-frag-list` / `#wp-rail-tabs` 这些容器，但要等 `innerHTML` 之后才能查。
+- `renderRail()` 收成三行：`destroyed` 守卫 + `this.rail.render()`；`applyFragFilter(raw)` 收成一行 `this.rail.filter(raw)`——两个方法名保留，19 个调用点一处未改。
+- `iconOf` 与 `ELEMENT_TAGS` 一起搬进 `ui/rail.ts`（都是纯展示常量，放 app 里没有理由）。
+- 顺带把"插件自定义面板返回 DOM 节点"的挂载留在宿主：视图只负责把 `data-panel-custom` 占位渲染出来，节点由宿主 append。
+
+### P3 批 2：画布
+
+- 画布视图的端口用了**一次 `payload()` 拉全部数据**，而不是 `pageHtml()` / `classNames()` / `overrideCss()` / `pageCss()` / `stats()` 五个 getter。原因很实：这五样都由同一次 `renderNode` + 同一份 `overrides` Map 派生，拆成五个方法等于让宿主在同一帧里重复构造渲染上下文。`CanvasPayload` 一起交出去，视图一次用完。
+- 原 `renderCanvas()` 里 ~70 行 DOM 细节（`innerHTML`、两个 `<style>` 的按需建与去重写、`wp-selected` 与滚动定位、两个 meta 文案）全部搬进 `ui/canvas.ts`。
+- 留在 `app.ts` 的只剩 `canvasPayload()`：搭 `RenderContext`、算 `buildOverrideCss` / `genericRulesCss` / `countNodes` / 运行时统计。这些是"懂节点树"和"懂 Tailwind 运行时"的活，不该进视图。
+- `applyCanvasScheme` / `applyViewportBreakpoint` / `applyViewportSize` 三个方法保留为一行动词委托——它们各有 2–4 个调用点，改调用点没有收益。
+- 顺手修掉一处隐性重复：原来 `renderCanvas` 先 `applyViewportBreakpoint`、而 `selectViewport` 又调 `applyViewportSize` + `applyViewportBreakpoint`，两条路径各自补一遍；现在 `applyBreakpoint()` 内部统一带上 `applyFrameSize()`，只有一条路。
 
 ## 测试
 
@@ -46,11 +67,23 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 - 顶栏 6 例：id 契约齐全、mount 后按 host 置灰、点击只走回调、`setStatus` 的 tone 不留脏属性、`relabel` 重写文案但不动工程名且不重建骨架、骨架缺元素时 `mount` 立刻抛错。
 - 页面栏 5 例：`countNav` 递归计数、页签选中态与点击、删除导航项时**原地改数组**（宿主拿到的引用不变）、超过 8 条只提示不写入、空态提示。
 
+`tests/view-rail.test.ts`，9 例：
+
+- 片段库面板：磁贴 / 详细卡 / 删除按钮 / 空分类不输出 / 收起态带 `hidden` / 插槽被挂载一次。
+- 非片段库面板隐藏搜索与粘贴按钮，计数位换成 `HTML`。
+- 元素面板标签齐全、素材面板空态与"800×600 · 2 KB"元信息。
+- 插件面板内容节点按 `panelId` 落位，图标条过滤掉不可见面板。
+- 无激活面板时不出空面板壳，且不挂 `rail-group` 插槽。
+- 搜索三态：命中（分类段展开）、全不命中（整段隐藏）、清空（恢复工程里的收起态）。
+- 骨架缺容器抛错、`iconOf` 未知分组回退。
+
+`tests/view-canvas.test.ts`，8 例：HTML 落 DOM、空页占位、样式标签只建一次、选中态加类且同一次选中不重复滚动、统计与未解析类名进 `title`、三种固定配色模式、档位标记与画布框宽高、骨架缺失抛错。
+
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 38 文件 373 例全绿；`npx vite build` 通过（84 modules / 346.41 kB / gzip 118.56 kB）。
-- `LINE_BUDGET['editor/app.ts']`：5416 → 5335。
+- `npx tsc --noEmit` 干净；`npx vitest run` 40 文件 392 例全绿；`npx vite build` 通过（85 modules / 348.68 kB / gzip 119.01 kB）。
+- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1 后）→ 5130（P3 批 2 后）。
 
-行数只降了 81，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。
+P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。
 
 顺带一个信号：P0 新增的架构守门测试在 P2 期间真的抓到过一次新增的 `editor/model/defaultComponents.ts → editor/fragments/expand.ts` 反向依赖。规则不是装饰。

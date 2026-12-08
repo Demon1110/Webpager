@@ -76,11 +76,21 @@ editor.effects.use({
 现在统一走 `undo-state` effect——历史栈为空时按钮保持禁用。这是修正，不是回归：
 原来那个状态下点撤销什么也不会发生。
 
+## 顶栏「清空页面内容」
+
+`#wp-clear-page`（垃圾桶图标）位于撤销 / 重做右侧，调用 `HeaderHost.clearPage()`。
+
+- 只删除当前页根节点的全部子节点，页面本身、页面标题、站点导航与主题都不动。
+- 一次 `commit('清空页面内容', patches)` 发出 N 条 `remove`，每条都带 `before` 节点与
+  `index`；逆命令因此能还原原顺序，**整次清空是一条历史记录，可一次撤销**。
+- 清空后 `selectedId = null` 并重绘，检查器不会指向已删除节点；页面为空时按钮置灰。
+- 验收截图：`docs/impl/clear-page.png`（清空后画布空态、撤销可用、清空按钮置灰）。
+
 ## 验证
 
 ```
 npx tsc --noEmit      # 通过
-npx vitest run        # 37 文件 / 360 例全绿（基线 346 + kernel 14）
+npx vitest run        # 40 文件 / 392 例全绿
 ```
 
 `app.ts` 净减 7 行，但 `commit` 段从 ~45 行降到 ~30 行，
