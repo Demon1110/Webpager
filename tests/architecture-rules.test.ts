@@ -145,9 +145,15 @@ describe('文件体积预算', () => {
     // ui/inspector-sections/ 后降回 4840；P5 设备表实例化 +13（字段、`breakpointLabel`、注释）
     'editor/app.ts': 4780,
     'editor/styles/editor.css': 2572,
-    'editor/tailwind/runtime.ts': 1189,
-    // 文案表按 key 一行一条，功能新增文案会线性上涨；这里跟实测走，等 P5 拆分包时再压
-    'editor/i18n/en-ui.ts': 867,
+    // P5 批 3 之后：取值刻度 / 整类规则 / 变体表搬进同目录，runtime.ts 只留解析与生成
+    'editor/tailwind/runtime.ts': 548,
+    'editor/tailwind/exact.ts': 382,
+    'editor/tailwind/scales.ts': 222,
+    'editor/tailwind/variants.ts': 63,
+    // P5 批 3 把 867 行的文案表按主题拆进 i18n/en/；en-ui.ts 只剩合并列表
+    'editor/i18n/en-ui.ts': 40,
+    'editor/i18n/en/elements.ts': 330,
+    'editor/i18n/en/shell.ts': 275,
     'editor/model/theme.ts': 709
   };
 

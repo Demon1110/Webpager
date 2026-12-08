@@ -226,4 +226,4 @@ npx vite build        # 通过
 ## P5 还剩什么
 
 - ~~CSS 属性面板从 `app.ts` 搬进 `ui/inspector-sections/`~~ —— 已随批 3 完成，详见 `docs/impl/view-split.md` 的「P5 批 3」一节（做法是给控件注册表套一层 `controlBody / controlBind` 端口，注册表签名未改）；
-- `i18n/en-ui.ts`（867 行）与 `tailwind/runtime.ts`（1189 行）按功能切块，这两处是纯文件体积问题，不涉及依赖方向。
+- ~~`i18n/en-ui.ts`（867 行）与 `tailwind/runtime.ts`（1189 行）按功能切块~~ —— 已随 P6 完成，见 `docs/impl/p6-file-splits.md`。P5 到此收口。

@@ -107,6 +107,8 @@ HTML 由模板字符串拼，绑定靠 `this.must<HTMLInputElement>('#wp-project
 
 这些是「无脑可拆」的部分，但**不解决结构问题**，属于顺手活，放在 P1/P2 之后。
 
+**结果（已完成）**：`en-ui.ts` 与 `tailwind/runtime.ts` 已拆，见 `docs/impl/p6-file-splits.md`。`editor.css` 与 `theme.ts` 判断为不值得拆——前者拆开要改注入方式与加载顺序，后者大半是只读预设数据，导航成本本来就低。
+
 ## 四、目标架构
 
 ```
@@ -246,7 +248,8 @@ export interface EditorPort {
 | **P2（已完成）** | 批 1–2 视图搬出：`ui/icons.ts`（图标常量）、`ui/header.ts`（`HeaderView` + `HeaderHost`）、`ui/pages.ts`（`PagesView` + `PagesHost` + `countNav`）；`app.ts` 只留组装与一行委托 | 新增 `tests/view-header.test.ts` 11 例，共 373 例全绿；`tsc` 与 `vite build` 干净；见 `docs/impl/view-split.md` |
 | **P3（已完成）** | 批 1：`ui/rail.ts`；批 2：`ui/canvas.ts`；批 3：`ui/inspector.ts`（外壳 + 页签 + 元素面板模板）；批 3b：`ui/inspector-sections/`（类名 / 属性 / 文字三段连同绑定）。CSS 属性面板留给 P5，因为它依赖吃 `EditorApp` 的样式控件注册表 | `app.ts` 5335 → 4840（含 P4 加的 50 行）；`view-rail` 9 + `view-canvas` 12 + `view-inspector` 12 + `inspector-sections` 14 例，共 429 例全绿 |
 | **P4（已完成）** | `editor.batch(fn)` 合并渲染（不合并历史）；画布「结构没变就不重写 DOM」——选中态/统计变化不再重建子树。原计划的节点级 diff **刻意不做**，理由见下 | 新增 `tests/batch.test.ts` 5 例 + `view-canvas` 四例；`app.ts` 4929 → 4980（batch 基础设施约 50 行，预算随实测上调一次，3b 后降回 4840） |
-| **P5（进行中）** | 批 1：设备表 / 面板表改成编辑器实例，`RenderContext` 可注入设备表，新增 `tests/multi-instance.test.ts`；批 2a：`componentTypes` 实例化（`createComponentRegistry` + `registerDefaultComponents`，`RenderContext.components` 与 `expandFragment / htmlToNodes / createComponentInstance / BlockManagerApi` 全部接受注册表）；批 2b：`blockManager` 补成"分类 + 条目"完整实例（`pluginItems` 内聚，组件块从本实例组件表投影），`Blocks` 门面注入两张表；批 3：CSS 属性面板下沉到 `ui/inspector-sections/css.ts`（`controlBody` / `controlBind` 窄端口，控件注册表签名未改）；剩下 i18n / tailwind runtime 两处纯体积拆分 | 批 1 + 2a + 2b + 3：同页两编辑器互不干扰（11 例），共 455 例全绿，`tsc` / `vite build` 通过；`app.ts` 4779 行，预算从 5416 降到 4780 |
+| **P5（已完成）** | 批 1：设备表 / 面板表改成编辑器实例，`RenderContext` 可注入设备表，新增 `tests/multi-instance.test.ts`；批 2a：`componentTypes` 实例化（`createComponentRegistry` + `registerDefaultComponents`，`RenderContext.components` 与 `expandFragment / htmlToNodes / createComponentInstance / BlockManagerApi` 全部接受注册表）；批 2b：`blockManager` 补成"分类 + 条目"完整实例（`pluginItems` 内聚，组件块从本实例组件表投影），`Blocks` 门面注入两张表；批 3：CSS 属性面板下沉到 `ui/inspector-sections/css.ts`（`controlBody` / `controlBind` 窄端口，控件注册表签名未改）；剩下 i18n / tailwind runtime 两处纯体积拆分 | 批 1 + 2a + 2b + 3：同页两编辑器互不干扰（11 例），共 455 例全绿，`tsc` / `vite build` 通过；`app.ts` 4779 行，预算从 5416 降到 4780 |
+| **P6（已完成）** | `i18n/en-ui.ts` 867 → 35 行（8 次追加式 `Object.assign` 换成 `i18n/en/` 七个主题文件 + 一份显式合并列表）；`tailwind/runtime.ts` 1188 → 547 行（刻度表 `scales.ts`、整类规则 `exact.ts`、变体表 `variants.ts` 分出去）。`editor.css` 与 `theme.ts` 判断为不值得拆，理由写在文档里 | 数据搬家逐键比对（767 条文案、698 条工具类条目零差异）；见 `docs/impl/p6-file-splits.md` |
 
 P4 的 `editor.batch()` 是顺手的高性价比项：现在插件循环插入 10 个节点会触发 10 次全量 `render()`，合并成一次即可，接口只需 `editor.batch(() => {...})`。
 
