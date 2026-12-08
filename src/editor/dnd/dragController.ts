@@ -19,6 +19,10 @@ export interface DragPayload {
   kind: 'fragment' | 'node';
   fragmentId?: string;
   nodeId?: string;
+  /** 拖动时跟随光标的名称（缺省由节点标签 / 片段推导） */
+  label?: string;
+  /** 跟随光标的图标 HTML（片段卡片缩略图） */
+  icon?: string;
 }
 
 export interface DragControllerOptions {
@@ -39,19 +43,72 @@ const LEAF_TAGS = new Set(['img', 'video', 'audio', 'input', 'textarea', 'select
 export class DragController {
   private payload: DragPayload | null = null;
   private indicator: HTMLElement | null = null;
+  private highlight: HTMLElement | null = null;
+  private ghost: HTMLElement | null = null;
   private dropTarget: DropTarget | null = null;
+  private armed = false;
+  private startX = 0;
+  private startY = 0;
+  private lastTrailAt = 0;
 
   constructor(private readonly options: DragControllerOptions) {
     this.onPointerMove = this.onPointerMove.bind(this);
     this.onPointerUp = this.onPointerUp.bind(this);
+    this.onPointerCancel = this.onPointerCancel.bind(this);
   }
 
   start(event: PointerEvent, payload: DragPayload): void {
     this.payload = payload;
-    this.options.onDragStateChange?.(true);
+    this.armed = false;
+    this.startX = event.clientX;
+    this.startY = event.clientY;
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
-    this.onPointerMove(event);
+    window.addEventListener('pointercancel', this.onPointerCancel);
+  }
+
+  /** 超过 4px 才算拖动，避免点击片段时光标闪一下拖拽态 */
+  private arm(): void {
+    if (this.armed) return;
+    this.armed = true;
+    document.body.classList.add('wp-is-dragging');
+    this.ghost = document.createElement('div');
+    this.ghost.className = 'wp-drag-ghost';
+    const icon = document.createElement('span');
+    icon.className = 'wp-drag-ghost-ico';
+    icon.innerHTML = this.payload?.icon ?? '';
+    const name = document.createElement('span');
+    name.className = 'wp-drag-ghost-name';
+    name.textContent = this.ghostLabel();
+    this.ghost.append(icon, name);
+    document.body.append(this.ghost);
+    this.options.onDragStateChange?.(true);
+  }
+
+  private ghostLabel(): string {
+    if (this.payload?.label) return this.payload.label;
+    if (this.payload?.kind === 'fragment' && this.payload.fragmentId) {
+      return getFragment(this.payload.fragmentId)?.name ?? '片段';
+    }
+    if (this.payload?.nodeId) {
+      const node = this.options.findNode(this.payload.nodeId);
+      if (node?.kind === 'element') return node.tag;
+      if (node?.kind === 'text') return '文本';
+    }
+    return '拖动';
+  }
+
+  /** 光标周围留一点呼吸感的轨迹点，快速移动时连成一条淡色尾迹 */
+  private paintTrail(x: number, y: number): void {
+    const now = performance.now();
+    if (!this.armed || now - this.lastTrailAt < 45) return;
+    this.lastTrailAt = now;
+    const dot = document.createElement('span');
+    dot.className = 'wp-drag-trail';
+    dot.style.left = `${x - 3}px`;
+    dot.style.top = `${y - 3}px`;
+    document.body.append(dot);
+    window.setTimeout(() => dot.remove(), 520);
   }
 
   private elementAt(x: number, y: number): HTMLElement | null {
@@ -61,6 +118,12 @@ export class DragController {
 
   private onPointerMove(event: PointerEvent): void {
     if (!this.payload) return;
+    if (!this.armed) {
+      if (Math.hypot(event.clientX - this.startX, event.clientY - this.startY) < 4) return;
+      this.arm();
+    }
+    if (this.ghost) this.ghost.style.transform = `translate3d(${event.clientX + 14}px, ${event.clientY + 12}px, 0)`;
+    this.paintTrail(event.clientX, event.clientY);
     const hit = this.elementAt(event.clientX, event.clientY);
     this.dropTarget = hit ? this.resolveTarget(hit, event.clientY) : null;
     this.paintIndicator(hit);
@@ -129,52 +192,96 @@ export class DragController {
     return { parentPath, index: index + (insertAfter ? 1 : 0), slot };
   }
 
+  /** 落点所在容器：跳过 slot 段，取最近的真实节点元素 */
+  private parentElement(hit: HTMLElement, target: DropTarget): HTMLElement {
+    const segments = target.parentPath.filter((segment) => !segment.startsWith('slot:'));
+    const id = segments.at(-1);
+    if (id) {
+      const el = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(id)}"]`);
+      if (el) return el;
+    }
+    return hit;
+  }
+
   private paintIndicator(hit: HTMLElement | null): void {
     this.indicator?.remove();
+    this.indicator = null;
+    this.highlight?.remove();
+    this.highlight = null;
     const target = this.dropTarget;
     if (!hit || !target) return;
-    let box = hit.getBoundingClientRect();
-    let y = box.top + box.height / 2;
 
-    // 插到容器内部/两个兄弟之间时，把线画在真正落点上
-    const parentId = target.parentPath.at(-1);
-    if (parentId && parentId !== hit.dataset.wpId) {
-      const parentEl = document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(parentId)}"]`);
-      const kids = parentEl
-        ? Array.from(parentEl.children).filter((child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId)
-        : [];
-      if (parentEl && kids.length > 0) {
-        const index = Math.max(0, Math.min(target.index, kids.length));
-        box = parentEl.getBoundingClientRect();
-        y = index < kids.length ? kids[index].getBoundingClientRect().top : kids[kids.length - 1].getBoundingClientRect().bottom;
-      }
+    const parentEl = this.parentElement(hit, target);
+    const box = parentEl.getBoundingClientRect();
+
+    // 目标层高亮：整块容器描边 + 左上角标签（像 GrapesJS 的 drop 目标提示）
+    const halo = document.createElement('div');
+    halo.className = 'wp-drop-highlight';
+    halo.style.cssText = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;`;
+    const tag = document.createElement('span');
+    tag.className = 'wp-drop-tag';
+    const tagName = parentEl.tagName ? parentEl.tagName.toLowerCase() : 'div';
+    tag.textContent = target.slot ? `${tagName} · ${target.slot}` : tagName;
+    halo.append(tag);
+    document.body.append(halo);
+    this.highlight = halo;
+
+    // 插入位置：容器内有子元素时画在两个兄弟之间，空容器贴顶部
+    const kids = Array.from(parentEl.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId
+    );
+    let y = box.top + 6;
+    if (kids.length > 0) {
+      const index = Math.max(0, Math.min(target.index, kids.length));
+      y = index < kids.length ? kids[index].getBoundingClientRect().top : kids[kids.length - 1].getBoundingClientRect().bottom;
+    } else if (target.index > 0) {
+      y = box.bottom - 6;
     }
 
     const line = document.createElement('div');
     line.id = INDICATOR_ID;
-    line.style.cssText = `position:fixed;left:${box.left + 4}px;width:${Math.max(0, box.width - 8)}px;height:2px;background:#0d9488;z-index:9999;pointer-events:none;border-radius:2px;box-shadow:0 0 0 1px rgba(13,148,136,.25);`;
-    line.style.top = `${y}px`;
+    line.className = 'wp-drop-line';
+    line.style.cssText = `left:${box.left + 6}px;width:${Math.max(0, box.width - 12)}px;top:${y}px;`;
+    const start = document.createElement('span');
+    start.className = 'wp-drop-dot';
+    const end = document.createElement('span');
+    end.className = 'wp-drop-dot wp-drop-dot--end';
+    line.append(start, end);
     document.body.append(line);
     this.indicator = line;
   }
 
   private onPointerUp(): void {
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    const payload = this.payload;
+    const payload = this.armed ? this.payload : null;
     const target = this.dropTarget;
-    this.payload = null;
-    this.dropTarget = null;
-    this.indicator?.remove();
-    this.indicator = null;
-    this.options.onDragStateChange?.(false);
+    this.cleanup();
     if (payload && target) this.options.onDrop(payload, target);
   }
 
-  dispose(): void {
+  private onPointerCancel(): void {
+    this.cleanup();
+  }
+
+  private cleanup(): void {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
+    const wasArmed = this.armed;
+    this.payload = null;
+    this.dropTarget = null;
+    this.armed = false;
     this.indicator?.remove();
+    this.indicator = null;
+    this.highlight?.remove();
+    this.highlight = null;
+    this.ghost?.remove();
+    this.ghost = null;
+    document.body.classList.remove('wp-is-dragging');
+    if (wasArmed) this.options.onDragStateChange?.(false);
+  }
+
+  dispose(): void {
+    this.cleanup();
   }
 }
 

@@ -755,6 +755,22 @@ export class EditorApp {
     return panelManager.getActivePanel();
   }
 
+  /**
+   * 新增一个左侧「分类」（= 图标条上的一个新 tab）。内部与 `addPanel` 同一套注册表：
+   * 传 `icon` / `render` / `buttons` 即可，创建后默认只加图标，不抢当前面板。
+   */
+  addPanelCategory(input: RailPanelInput): RailPanel {
+    return panelManager.addPanel(input);
+  }
+
+  removePanelCategory(id: string): boolean {
+    return panelManager.removePanel(id);
+  }
+
+  getPanelCategories(): RailPanel[] {
+    return panelManager.getPanels();
+  }
+
   /** 面板加按钮（GrapesJS `panel.get('buttons').add({...})`）：命令优先，其次 `onClick` */
   addPanelButton(panelId: string, button: PanelButton): PanelButton | null {
     return panelManager.addButton(panelId, button);
@@ -1326,7 +1342,12 @@ export class EditorApp {
       if (!card) return;
       const fragmentId = card.dataset.fragment!;
       event.preventDefault();
-      this.drag.start(event, { kind: 'fragment', fragmentId });
+      this.drag.start(event, {
+        kind: 'fragment',
+        fragmentId,
+        label: card.querySelector<HTMLElement>('.wp-frag-name, .wp-comp-name')?.textContent?.trim() || undefined,
+        icon: card.querySelector<HTMLElement>('.wp-frag-thumb, .wp-comp-ico')?.innerHTML
+      });
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
@@ -2652,11 +2673,13 @@ export class EditorApp {
         const active = panel.id === activePanel?.id;
         return `<button class="wp-rail-tab${active ? ' is-active' : ''}" type="button" role="tab" data-panel-tab="${escapeAttr(
           panel.id
-        )}" aria-selected="${active}" aria-controls="wp-frag-list" title="${escapeAttr(this.t(panel.label))}">
+        )}" aria-selected="${active}" aria-controls="wp-frag-list" aria-label="${escapeAttr(this.t(panel.label))}" title="${escapeAttr(
+          this.t(panel.label)
+        )}">
           <span class="wp-rail-tab-ico" aria-hidden="true">${
             panel.icon ? panel.icon : `<span class="wp-rail-tab-dot">${escapeHtml(this.t(panel.label).slice(0, 1))}</span>`
           }</span>
-          <span class="wp-rail-tab-name">${escapeHtml(this.t(panel.label))}</span>
+          <span class="wp-rail-tab-tip" role="tooltip">${escapeHtml(this.t(panel.label))}</span>
         </button>`;
       })
       .join('');

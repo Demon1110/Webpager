@@ -1,13 +1,13 @@
 # 左侧面板（Panels）
 
-参考 GrapesJS 的 `Panels` 模块（https://grapesjs.com/docs/api/panels.html）：最左栏不是「所有卡片上下堆叠」，而是**一条图标 dock + 一块内容区**，点图标切换布局；片段、素材、元素各不相同，互不混排。
+参考 GrapesJS 的 `Panels` 模块（https://grapesjs.com/docs/api/panels.html）：最左栏不是「所有卡片上下堆叠」，而是**一条只显示图标的窄 dock + 一块内容区**，点图标切换布局；片段、素材、元素各不相同，互不混排。图标不显示文字，悬停 / 聚焦时在右侧弹出名称气泡（同时保留原生 `title`）。
 
 ## 与 GrapesJS 的对照
 
 | GrapesJS | 这里 |
 | --- | --- |
 | 左侧 icon dock，点图标切面板 | `#wp-rail-tabs` 竖排 tab，`editor.setActivePanel(id)` 切换 |
-| `editor.Panels.addPanel({ id, buttons, visible })` | `editor.addPanel({ id, label, icon, visible, order, buttons, render })` |
+| `editor.Panels.addPanel({ id, buttons, visible })` | `editor.addPanel({ id, label, icon, visible, order, buttons, render })`；`addPanelCategory` 同义（新增一个左侧分类 = 新增一个图标 tab） |
 | `editor.Panels.getPanels()` / `getPanel(id)` | `editor.getPanels()` / `editor.getPanel(id)` |
 | 当前激活项 | `editor.getActivePanel()`（不可见 / 被删时自动回落第一块可见面板） |
 | `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置三块返回 `false`） |
@@ -22,6 +22,7 @@
   - `assets` 素材库：上传、缩略图、点击插图、删除保护；
   - `elements` 任意元素：标签网格 + 自定义标签插入。
 - 内容区同一时刻只渲染当前激活面板；`#wp-frag-list` 容器稳定存在，拖拽 / 点击委托不会因切换而失效。
+- 分类 API：`addPanelCategory / removePanelCategory / getPanelCategories` 与 `addPanel / removePanel / getPanels` 同一套注册表；`icon` 为 SVG 或字符，缺省用标签首字作圆点。
 - 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
 - 插件面板：`order` 控制 tab 顺序（内置 `library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
 - 面板属于运行时注册，和插件方块一样不写进工程文件（工程里只存分类折叠状态）。
@@ -29,23 +30,18 @@
 ## 用法
 
 ```ts
-// 面板 + 按钮（命令走命令注册表，state 自动同步高亮）
-editor.addPanel({
+// 新增分类（= 新增一个左侧图标 tab）；addPanel 与 addPanelCategory 等价
+editor.addPanelCategory({
   id: 'marketing',
   label: '营销工具',
   icon: '<svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>',
   order: 20,
-  buttons: [
-    { id: 'grid', label: '栅格检查', command: 'view:grid', icon: '▦' },
-    { id: 'copy', label: '复制页', onClick: (app) => console.log('clicked', app) }
-  ]
+  buttons: [{ id: 'grid', label: '栅格检查', command: 'view:grid' }]
 });
 
-// 新增 tab 后切过去显示（addPanel 只加 tab，不抢当前面板）
+// 新增 tab 后切过去显示（注册时只加图标，不抢当前面板）
 editor.setActivePanel('marketing');
-editor.addPanelButton('marketing', { id: 'extra', label: '额外按钮' });
-editor.setPanelButtonActive('marketing', 'extra', true);
-editor.setPanelVisible('marketing', false);
+editor.removePanelCategory('marketing');
 ```
 
 - 按钮点击顺序：有 `command` → `editor.runCommand(command)`（失败 toast 提示命令未注册 / 执行失败）；否则调用 `onClick(editor)`，异常被隔离并打印控制台。

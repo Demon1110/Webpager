@@ -100,6 +100,24 @@ describe('左栏面板渲染', () => {
     expect(host.querySelector<HTMLInputElement>('#wp-search')!.hidden).toBe(false);
   });
 
+  it('addPanelCategory 新增分类：只多一个图标 tab，切过去才渲染', () => {
+    const { app, host } = mount();
+    const panel = app.addPanelCategory({
+      id: 'cat-marketing',
+      label: '营销工具',
+      icon: '<svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>',
+      render: () => '<p data-cat-body="1">营销分类</p>'
+    });
+    expect(panel.builtin).toBe(false);
+    const tab = host.querySelector<HTMLElement>('[data-panel-tab="cat-marketing"]');
+    expect(tab).not.toBeNull();
+    expect(tab!.getAttribute('title')).toBe('营销工具');
+    expect(tab!.querySelector('.wp-rail-tab-tip')?.textContent).toBe('营销工具');
+    expect(host.querySelector('[data-panel="cat-marketing"]')).toBeNull();
+    app.setActivePanel('cat-marketing');
+    expect(host.querySelector('[data-panel="cat-marketing"] [data-cat-body="1"]')).not.toBeNull();
+  });
+
   it('插件 addPanel 后出现 tab，切到该面板才渲染按钮与自定义内容', () => {
     const { app, host } = mount();
     app.addPanel({

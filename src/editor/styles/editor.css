@@ -417,9 +417,11 @@ textarea {
   border-right: 1px solid var(--wp-border);
 }
 
-/* 左侧图标条：一条竖排 tab，切一块面板内容 */
+/* 左侧图标条：一条竖排 tab，只显示图标，悬停出名称气泡 */
 .wp-rail-tabs {
-  flex: 0 0 46px;
+  position: relative;
+  z-index: 3;
+  flex: 0 0 40px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -427,17 +429,15 @@ textarea {
   padding: 10px 0;
   background: #f7fbfa;
   border-right: 1px solid var(--wp-border-soft);
-  overflow-y: auto;
+  overflow: visible;
 }
 
 .wp-rail-tab {
   position: relative;
-  width: 38px;
-  padding: 6px 0 5px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -446,15 +446,28 @@ textarea {
   transition: background 150ms ease, color 150ms ease;
 }
 
-.wp-rail-tab:hover {
+.wp-rail-tab:hover,
+.wp-rail-tab:focus-visible {
   background: #fff;
   color: var(--wp-fg);
+  outline: none;
 }
 
 .wp-rail-tab.is-active {
   background: #fff;
   color: var(--wp-primary);
-  box-shadow: inset 3px 0 0 var(--wp-primary), 0 1px 2px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.wp-rail-tab.is-active::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--wp-primary);
 }
 
 .wp-rail-tab-ico svg {
@@ -477,13 +490,32 @@ textarea {
   font-weight: 700;
 }
 
-.wp-rail-tab-name {
-  font-size: 10px;
-  line-height: 1.2;
-  max-width: 40px;
+/* 悬停气泡：替代被隐藏的文字标签 */
+.wp-rail-tab-tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-2px);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--wp-fg);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms ease, transform 120ms ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+
+.wp-rail-tab:hover .wp-rail-tab-tip,
+.wp-rail-tab:focus-visible .wp-rail-tab-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%) translateX(0);
 }
 
 .wp-rail-main {
@@ -492,7 +524,7 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: var(--wp-space-3);
-  padding: var(--wp-space-4) calc(var(--wp-space-4) - 4px) var(--wp-space-4) var(--wp-space-3);
+  padding: var(--wp-space-4) 12px var(--wp-space-4) 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1212,6 +1244,11 @@ textarea {
 
 .wp-canvas[data-dragging='true'] [data-wp-id] {
   outline-color: var(--wp-accent);
+}
+
+/* 拖动中只保留统一的落点高亮，隐藏逐层 hover 虚线，避免两套边框打架 */
+.wp-canvas[data-dragging='true'] [data-wp-id]:hover {
+  outline: none;
 }
 
 .wp-canvas-empty {
@@ -2342,4 +2379,125 @@ textarea {
 .wp-device-add #wp-device-media,
 .wp-device-add #wp-device-add {
   grid-column: 1 / -1;
+}
+
+/* ------------------------------------------------------------ 拖拽视觉反馈 */
+body.wp-is-dragging,
+body.wp-is-dragging * {
+  cursor: grabbing !important;
+}
+
+.wp-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 200px;
+  padding: 7px 11px 7px 8px;
+  border: 1px solid rgba(13, 148, 136, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  color: var(--wp-fg);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wp-drag-ghost-ico {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--wp-primary);
+}
+
+.wp-drag-ghost-ico svg {
+  width: 18px;
+  height: 18px;
+}
+
+.wp-drag-ghost-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wp-drag-trail {
+  position: fixed;
+  z-index: 9996;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wp-primary);
+  pointer-events: none;
+  animation: wp-trail-fade 500ms ease-out forwards;
+}
+
+@keyframes wp-trail-fade {
+  from {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+.wp-drop-highlight {
+  position: fixed;
+  z-index: 9997;
+  border: 1.5px solid var(--wp-primary);
+  border-radius: 3px;
+  background: rgba(13, 148, 136, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(13, 148, 136, 0.12);
+  pointer-events: none;
+}
+
+.wp-drop-tag {
+  position: absolute;
+  left: -1.5px;
+  top: -12px;
+  padding: 1px 6px;
+  border-radius: 3px 3px 3px 0;
+  background: var(--wp-primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.wp-drop-line {
+  position: fixed;
+  z-index: 9999;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  background: var(--wp-primary);
+  box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.18), 0 1px 4px rgba(13, 148, 136, 0.28);
+  pointer-events: none;
+}
+
+.wp-drop-dot {
+  position: absolute;
+  left: -3px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--wp-primary);
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.wp-drop-dot--end {
+  left: auto;
+  right: -3px;
 }
