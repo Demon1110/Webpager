@@ -9,6 +9,7 @@
  * - class → `classList`，style → `inlineStyle`，其余属性进 `attrs`（危险属性剔除）
  * - 根节点记 `sourceFragmentId`，仅用于导出时收集片段脚本与样式溯源
  */
+import { componentTypes } from '../model/components';
 import { createElementNode, createTextNode } from '../model/project';
 import type { ElementNode, FragmentManifest, Node, PropValue } from '../model/types';
 import { applyScopeClass, renderFragment } from './template';
@@ -46,7 +47,8 @@ function cleanAttrs(el: Element): Record<string, string> {
     const name = attr.name.toLowerCase();
     if (name === 'class' || name === 'style') continue;
     // data-wp-nav 是导航装配占位，必须保留（导航项来自工程 nav，不落到节点树里）
-    if (name === 'data-wp-nav') {
+    // 组件类型的识别标记（data-wp-carousel 等）也要保留，否则粘贴/展开后就认不回来
+    if (name === 'data-wp-nav' || componentTypes.isMarkerAttr(name)) {
       out[name] = attr.value;
       continue;
     }
@@ -145,5 +147,7 @@ export function expandFragment(
   else root = createElementNode('div', { children: nodes });
 
   root.sourceFragmentId = input.id;
+  // 展开即打标：模板里的 data-wp-* 标记对应已注册组件类型时，挂上 componentType
+  componentTypes.recognize(root);
   return root;
 }

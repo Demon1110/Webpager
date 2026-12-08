@@ -45,6 +45,8 @@ export interface EditorChangeOptions {
 }
 
 export interface EditorConfig<E = unknown> {
+  /** 启动时注册的自定义设备（宽 / 高 / 媒体条件），与运行时 `editor.registerDevice` 等价 */
+  devices?: import('../model/devices').DeviceBreakpoint[];
   /** 界面语言（`zh-CN` / `en-US` …）；缺省 `zh-CN`，缺失的键自动回退 */
   locale?: string;
   /** 追加 / 覆盖文案包：`{ 'en-US': { header: { undo: 'Undo' } } }` */
@@ -68,6 +70,7 @@ export interface EditorConfig<E = unknown> {
 }
 
 export interface ResolvedEditorConfig<E = unknown> {
+  devices: import('../model/devices').DeviceBreakpoint[];
   locale: string;
   messages: Record<string, Messages>;
   plugins: PluginEntry<E>[];
@@ -100,6 +103,7 @@ export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
 
 export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): ResolvedEditorConfig<E> {
   return {
+    devices: config.devices ?? [],
     locale: config.locale ?? 'zh-CN',
     messages: config.messages ?? {},
     plugins: config.plugins ?? [],

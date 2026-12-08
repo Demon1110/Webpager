@@ -2,6 +2,18 @@
  * 编辑器外壳（三栏工作台）：片段库 / 画布 / 检查器。
  * 所有写操作都过 `applyCommand()`；画布是节点树的投影，不反向读 DOM。
  */
+import { BlockManagerApi } from './api/blocks';
+import { CanvasManager } from './api/canvas';
+import { CommandsApi } from './api/commands';
+import { DeviceFacade } from './api/devices';
+import { ModalManager } from './api/modal';
+import { NodeManager } from './api/nodes';
+import { ProjectManager } from './api/project';
+import { SelectionManager } from './api/selection';
+import { StyleRuleManager } from './api/styles';
+import { ThemeManager } from './api/theme';
+import { TraitManager } from './api/traits';
+import { UndoManager } from './api/undo';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, type SpotReason } from './canvas/spots';
@@ -22,21 +34,22 @@ import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
 import { expandFragment } from './fragments/expand';
 import { templateHtmlFromNode } from './fragments/fromNodes';
-import { libraryItem, libraryItems, registerLibraryItem, type LibraryItem, type LibraryItemInput } from './fragments/library';
+import { blockManager, libraryItem, libraryItemsByCategory, registerLibraryItem, type BlockCategory, type LibraryItem, type LibraryItemInput } from './fragments/library';
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
-import { deviceOf, devices, registerDevice, type DeviceBreakpoint } from './model/devices';
+import { AssetManager } from './model/assets';
+import { componentTypes, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
+import { deviceManager, deviceOf, devices, registerDevice, type DeviceBreakpoint } from './model/devices';
+import { PageManager } from './model/pages';
 import {
     bumpSanitizeStats,
     cloneSubtree,
     createElementNode,
     createEmptyProject,
-    createPageNode,
     findNode,
     newNavItemId,
     newNodeId,
-    newPageId,
     pathOf,
     resolvePath
 } from './model/project';
@@ -73,7 +86,8 @@ import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
 import { probeTailwindRuntime, type RuntimeMode } from './runtime/probe';
-import { downloadProject, importProject, projectFileName } from './storage/projectIO';
+import type { ImportResult } from './storage/projectIO';
+import { downloadProject, importProject, projectFileName, serializeProject } from './storage/projectIO';
 import { ProjectStore } from './storage/projectStore';
 import { attrFieldsFor, BOOLEAN_ATTRS, groupTraits, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
 import { classifyToken, mergeClassTokens, removeClassToken } from './style/classTokens';
@@ -82,6 +96,7 @@ import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, regi
 import { baseCss, buildBaseCss } from './styles/base';
 import { groupKey, parseUtilityClass } from './tailwind/parseUtilityClass';
 import { generateUtilityCss, mountTailwindRuntime, ruleForClass, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { panelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { validate } from './validate/validators';
 
@@ -124,13 +139,29 @@ function hasTailwindClasses(project: Project): boolean {
 /** 左侧"任意元素"快捷标签：插入的是空节点，不是预设组件 */
 const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
-const VIEWPORT_PRESETS = [
-  { label: '自适应', value: 0 },
-  { label: '375', value: 375 },
-  { label: '768', value: 768 },
-  { label: '1024', value: 1024 },
-  { label: '1280', value: 1280 }
-];
+/**
+ * 画布尺寸档：`auto` 自适应 + 设备管理器里的每一档。
+ * 不再写死 375/768/1024/1280 —— 宿主 / 插件注册的设备会自动出现在顶栏。
+ */
+interface ViewportPreset {
+  id: string;
+  label: string;
+  width: number;
+  height?: number;
+}
+
+function viewportPresets(): ViewportPreset[] {
+  return [
+    { id: 'auto', label: '自适应', width: 0 },
+    ...deviceManager.getAll().map((device) => ({
+      id: device.id,
+      label: device.label,
+      width: device.width,
+      height: device.height && device.height > 0 ? device.height : undefined
+    }))
+  ];
+}
+
 
 /** 撤销栈条目。`mergeKey` + `at` 用于把连续同类操作合成一步（见 `commit` 的 mergeWindowMs） */
 type HistoryEntry =
@@ -163,6 +194,14 @@ export interface EditorEventMap extends Record<string, unknown[]> {
   'editor:destroy': [EditorApp];
   'editor:error': [{ context: string; error: Error }];
   'editor:plugin-error': [{ context: string; error: Error }];
+  /** 节点进入 / 离开节点树（提交补丁后广播，撤销重做同样触发） */
+  'editor:node-inserted': [{ node: Node; componentType: string | null; pageId: string }];
+  'editor:node-removed': [{ node: Node; componentType: string | null; pageId: string }];
+  /** 页面增删改与切换（`Pages` API 与界面操作共用同一组出口） */
+  'editor:page-added': [{ page: Page; pageId: string }];
+  'editor:page-removed': [{ page: Page; pageId: string }];
+  'editor:page-updated': [{ page: Page; pageId: string }];
+  'editor:page-selected': [{ pageId: string; previous: string | null }];
   /** 命令状态变化：界面按钮据此切高亮（`type: 'run' | 'stop' | 'state'`） */
   'command:state': [{ type: string; id: string; active: boolean }];
 }
@@ -176,6 +215,34 @@ export class EditorApp {
   readonly i18n: I18n;
   /** 事件总线：内部模块与插件共用 */
   readonly events: EventBus<EditorEventMap> = new EventBus<EditorEventMap>();
+  /** 页面管理器（GrapesJS `editor.Pages` 的对应物）：增删改查 + 切换，全部带撤销 */
+  readonly Pages: PageManager;
+  /** 素材库（GrapesJS `Assets` 的对应物）：上传 / 列表 / 删除 / 插入图片 */
+  readonly Assets: AssetManager;
+  /** 撤销管理器（GrapesJS `UndoManager`）：状态 / undo / redo / clear / onChange */
+  readonly Undo: UndoManager;
+  /** 选中管理器（GrapesJS `select / getSelected`） */
+  readonly Selection: SelectionManager;
+  /** 画布 / 视口（GrapesJS `Canvas`）：取画布、切设备、量尺寸、重绘 */
+  readonly Canvas: CanvasManager;
+  /** 通用弹窗（GrapesJS `Modal`）：`open({ title, content, actions })` */
+  readonly Modal: ModalManager;
+  /** 站点主题（Global Styles）：按路径读写 + 预设 */
+  readonly Theme: ThemeManager;
+  /** 页面 / 全局样式集（GrapesJS `CssComposer` 的一部分） */
+  readonly Styles: StyleRuleManager;
+  /** Trait 字段注册表 + 节点属性读写 */
+  readonly Traits: TraitManager;
+  /** 节点树读写（GrapesJS `Components` 的树操作） */
+  readonly Nodes: NodeManager;
+  /** 设备 / 预览档（GrapesJS `Devices`） */
+  readonly Devices: DeviceFacade;
+  /** 片段库查询（GrapesJS `Blocks`） */
+  readonly Blocks: BlockManagerApi;
+  /** 工程数据无头导入导出（GrapesJS `getProjectData / loadProjectData`） */
+  readonly Project: ProjectManager;
+  /** 命令门面：`editor.Commands.run(id, args)` 不用自己传 editor */
+  readonly Commands: CommandsApi<EditorApp>;
   /** 命令注册表：插件注册动作，界面按 id 调用 */
   readonly commands: CommandRegistry<EditorApp> = new CommandRegistry<EditorApp>();
   /** 快捷键注册表：`'⌘+z, ctrl+z'` 多绑定，handler 可直接写命令 id */
@@ -221,8 +288,13 @@ export class EditorApp {
   /** 存档编排：后端可换（IndexedDB / localStorage / 远端 / 宿主自定义），带防抖与降级 */
   private readonly store: ProjectStore<Project>;
   private readonly assetBytes = new Map<string, Uint8Array>();
+  /** 资产字节 → object URL 缓存（画布与素材库缩略图共用，删素材 / 销毁时 revoke） */
+  private readonly assetUrls = new Map<string, string>();
   private readonly drag: DragController;
   private viewport = 0;
+  /** 当前画布尺寸档：`auto` 或设备管理器里的设备 id */
+  private viewportId = 'auto';
+
   /** 正在抓外链图，避免导出按钮连点重复下载 */
   private localizing = false;
   /** `withSilent` 的嵌套深度：>0 时提交不入撤销栈 */
@@ -233,6 +305,9 @@ export class EditorApp {
     : false;
   /** 受限模式（§6.3）：Tailwind 运行时探针失败后置 `restricted`，意图全落覆盖类 */
   private runtimeMode: RuntimeMode = 'normal';
+  /** 设备表变更订阅的注销函数 */
+  private offDevices: () => void = () => undefined;
+  private offPanels: () => void = () => undefined;
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
@@ -264,7 +339,167 @@ export class EditorApp {
     this.changes = new ChangeCoalescer((change) => this.events.emit('editor:change', change), this.config.change);
     this.project = project;
     this.selectedPageId = project.pages[0].id;
+    this.Assets = new AssetManager({
+      getAssets: () => this.project.assets,
+      commit: (mutate) => {
+        mutate(this.project.assets);
+        this.persist();
+        this.renderRail();
+      },
+      setBytes: (id, bytes) => this.assetBytes.set(id, bytes),
+      getBytes: (id) => this.assetBytes.get(id) ?? null,
+      dropBytes: (id) => this.dropAssetBytes(id),
+      insertNode: (id) => this.insertAssetNode(id),
+      usage: (id) => this.assetUsage(id),
+      notify: (text) => this.toast(text),
+      refresh: () => {
+        this.renderRail();
+        this.renderCanvas();
+      }
+    });
+    this.Assets.bindPreview((id) => this.assetSrcById(id));
+    this.Undo = new UndoManager({
+      canUndo: () => this.history.length > 0,
+      canRedo: () => this.future.length > 0,
+      depth: () => ({ undo: this.history.length, redo: this.future.length }),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      clear: () => {
+        this.history = [];
+        this.future = [];
+        this.renderHistoryButtons();
+      }
+    });
+    this.Selection = new SelectionManager({
+      get: () => this.selectedId,
+      set: (nodeId) => {
+        if (nodeId === null) {
+          if (this.selectedId === null) return true;
+          this.selectedId = null;
+          this.revealedId = null;
+          this.render();
+          return true;
+        }
+        if (nodeId === this.page().root.id || !this.nodeOf(nodeId)) return false;
+        this.selectedId = nodeId;
+        this.revealedId = null;
+        this.render();
+        return true;
+      }
+    });
+    this.Canvas = new CanvasManager({
+      frame: () => this.canvas,
+      device: () => this.viewportId,
+      setDevice: (id) => this.setApiViewport(id),
+      refresh: () => this.renderCanvas(),
+      size: () => {
+        const rect = this.canvas.getBoundingClientRect();
+        return { width: Math.round(rect.width), height: Math.round(rect.height) };
+      }
+    });
+    this.Modal = new ModalManager();
+    this.Theme = new ThemeManager({
+      get: () => normalizeTheme(this.project.theme),
+      commit: (mutate) => this.commitTheme(mutate),
+      reset: () => this.commitTheme(() => structuredClone(DEFAULT_THEME))
+    });
+    this.Styles = new StyleRuleManager({
+      pageRules: () => this.page().styles ?? [],
+      globalRules: () => this.project.globalStyles ?? [],
+      commit: (label, next) => this.commitStyles(label, next)
+    });
+    this.Traits = new TraitManager({
+      getAttr: (nodeId, key) => {
+        const node = this.nodeOf(nodeId);
+        return node && node.kind === 'element' ? node.attrs[key] ?? null : null;
+      },
+      setAttr: (nodeId, key, value) => {
+        const node = this.nodeOf(nodeId);
+        if (!node || node.kind !== 'element' || !isValidAttrName(key)) return false;
+        this.updateNode(nodeId, (clone) => {
+          const next = { ...clone.attrs };
+          if (value === false) delete next[key];
+          else if (value === true) next[key] = BOOLEAN_ATTRS.has(key) ? '' : 'true';
+          else next[key] = String(value);
+          clone.attrs = next;
+        });
+        return true;
+      },
+      removeAttr: (nodeId, key) => {
+        const node = this.nodeOf(nodeId);
+        if (!node || node.kind !== 'element' || !(key in node.attrs)) return false;
+        this.updateNode(nodeId, (clone) => {
+          const next = { ...clone.attrs };
+          delete next[key];
+          clone.attrs = next;
+        });
+        return true;
+      }
+    });
+    this.Nodes = new NodeManager({
+      root: () => this.page().root,
+      get: (id) => this.nodeOf(id),
+      pathOf: (id) => this.pathOf(id),
+      locationOf: (id) => {
+        const location = this.locationOf(id);
+        return location ? { parentId: location.parentId, index: location.index, slot: location.slot } : null;
+      },
+      insert: (node, parentId, slot, index) => this.insertApiNode(node, parentId, slot, index),
+      remove: (id) => this.removeApiNode(id),
+      update: (id, mutate) => {
+        const node = this.nodeOf(id);
+        if (!node || node.kind !== 'element') return false;
+        this.updateNode(id, mutate);
+        return true;
+      },
+      move: (id, parentId, slot, index) => this.moveApiNode(id, parentId, slot, index),
+      clone: (node) => cloneSubtree(node)
+    });
+    this.Devices = new DeviceFacade({
+      getAll: () => deviceManager.getAll(),
+      add: (device) => {
+        const dispose = registerDevice(device);
+        this.persistCustomDevices();
+        return () => {
+          dispose();
+          this.persistCustomDevices();
+        };
+      },
+      update: (id, patch) => {
+        const ok = deviceManager.update(id, patch);
+        if (ok) this.persistCustomDevices();
+        return ok;
+      },
+      remove: (id) => {
+        const ok = deviceManager.remove(id);
+        if (ok) this.persistCustomDevices();
+        return ok;
+      },
+      breakpoints: () => deviceManager.breakpoints(),
+      onChange: (listener) => deviceManager.onChange(listener),
+      getSelected: () => this.viewportId,
+      setSelected: (id) => this.setApiViewport(id)
+    });
+    this.Blocks = new BlockManagerApi();
+    this.Project = new ProjectManager({
+      current: () => this.project,
+      serialize: () => serializeProject(this.project),
+      importRaw: (raw) => this.validateApiProject(raw),
+      validate: (project) => this.validateApiProject(project),
+      apply: (project) => this.applyProject(project),
+      download: () => ({ blob: downloadProject(this.project), fileName: projectFileName(this.project) })
+    });
+    this.Commands = new CommandsApi<EditorApp>({ registry: this.commands, editor: this });
+    this.Pages = new PageManager({
+      getPages: () => this.project.pages,
+      getSelectedId: () => this.selectedPageId,
+      commit: (mutate) => this.commitSnapshot('pages', () => mutate(this.project.pages)),
+      selectPage: (id) => this.selectPage(id),
+      emit: (type, payload) => this.events.emit(type, payload)
+    });
     setCustomFragments(loadCustomFragments());
+    // 宿主配置里的自定义设备先注册，顶栏分段控件才能带上它们（必须在 shell 之前）
+    for (const device of this.config.devices) registerDevice(device);
     this.root.innerHTML = this.shell();
     this.canvas = this.must<HTMLElement>('#wp-canvas');
     this.inspector = this.must<HTMLElement>('#wp-inspector');
@@ -292,11 +527,19 @@ export class EditorApp {
     });
 
     this.bindChrome();
+    // 设备表是全局单例：注册 / 删除 / 改宽高后，顶栏尺寸控件与检查器一起刷新
+    this.offDevices = deviceManager.onChange(() => this.refreshViewportPresets());
+    // 面板是运行时注册：插件 addPanel / addButton 后左栏自动重绘
+    this.offPanels = panelManager.onChange(() => this.renderRail());
     registerBuiltinControls(this.styleControls);
     this.registerBuiltinSpots();
     this.registerBuiltinCommands();
     this.registerBuiltinKeymaps();
     this.commands.onEvent((event) => this.events.emit('command:state', event));
+    // 命令状态变化时刷新面板按钮高亮（只在真有命令按钮时重绘）
+    this.events.on('command:state', () => {
+      if (panelManager.getPanels().some((panel) => panel.buttons.some((button) => button.command))) this.renderRail();
+    });
     this.applyFeatureFlags();
     this.lifecycle.advance('init');
     this.events.emit('editor:init', this);
@@ -356,6 +599,47 @@ export class EditorApp {
     return this.config;
   }
 
+  /** 当前编辑器状态快照（插件 / 宿主调试与条件判断用） */
+  getState(): {
+    projectName: string;
+    runtimeMode: RuntimeMode;
+    pageId: string;
+    pagePath: string;
+    selectedId: string | null;
+    selectedTag: string | null;
+    device: string;
+    nodeCount: number;
+    pageCount: number;
+    canUndo: boolean;
+    canRedo: boolean;
+    undoDepth: number;
+    redoDepth: number;
+    modalOpen: boolean;
+  } {
+    const selected = this.selectedId ? this.nodeOf(this.selectedId) : null;
+    return {
+      projectName: this.project.name,
+      runtimeMode: this.runtimeMode,
+      pageId: this.page().id,
+      pagePath: this.page().path,
+      selectedId: this.selectedId,
+      selectedTag: selected && selected.kind === 'element' ? selected.tag : null,
+      device: this.viewportId,
+      nodeCount: this.Nodes.getAll().length,
+      pageCount: this.project.pages.length,
+      canUndo: this.history.length > 0,
+      canRedo: this.future.length > 0,
+      undoDepth: this.history.length,
+      redoDepth: this.future.length,
+      modalOpen: this.Modal.isOpen()
+    };
+  }
+
+  /** 运行时改组件类型能力（`draggable / copyable / removable / styleable / layerable`） */
+  setComponentCapabilities(typeId: string, patch: Partial<ComponentCapabilities>): boolean {
+    return componentTypes.updateCapabilities(typeId, patch);
+  }
+
   getPluginRecords(): PluginRecord[] {
     return this.plugins.list();
   }
@@ -387,14 +671,22 @@ export class EditorApp {
     if (options.refresh !== false && this.selectedId) this.renderInspector();
   }
 
-  /** 注册断点档（插件用）：导出媒体查询与面板勾选项自动带上 */
+  /** 注册设备（插件 / 宿主用）：顶栏尺寸档、隐藏档勾选、导出媒体查询自动带上；可带自定义宽高 */
   registerDevice(device: DeviceBreakpoint): () => void {
     const dispose = registerDevice(device);
-    if (this.selectedId) this.renderInspector();
-    return dispose;
+    this.refreshViewportPresets();
+    return () => {
+      dispose();
+      this.refreshViewportPresets();
+    };
   }
 
-  /** 注册一个片段库条目（插件用）；返回取消注册 */
+  /** 当前设备表（含内置种子档与自定义档），宽高与媒体条件都在里面 */
+  getDevices(): DeviceBreakpoint[] {
+    return devices();
+  }
+
+  /** 注册一个片段库条目（插件用）；`category` 可给分类 id 或 `{ id, label, open }`，不存在会自动建分类 */
   registerLibraryItem(input: LibraryItemInput): () => void {
     const dispose = registerLibraryItem(input);
     this.renderRail();
@@ -402,6 +694,116 @@ export class EditorApp {
       dispose();
       this.renderRail();
     };
+  }
+
+  /** 新增 / 更新一个片段库分类（GrapesJS `blockManager.add(id, { label, open })` 的对应物） */
+  addBlockCategory(input: { id: string; label?: string; open?: boolean; order?: number }): BlockCategory {
+    const category = blockManager.addCategory(input);
+    this.renderRail();
+    return category;
+  }
+
+  removeBlockCategory(id: string): boolean {
+    const ok = blockManager.removeCategory(id);
+    if (ok) this.renderRail();
+    return ok;
+  }
+
+  /** 当前分类列表（含默认展开状态） */
+  getBlockCategories(): BlockCategory[] {
+    return blockManager.getCategories();
+  }
+
+  /** 运行时设置某分类的展开状态（写回工程，和用户点三角一致） */
+  setBlockCategoryOpen(id: string, open: boolean): void {
+    if (!blockManager.setCategoryOpen(id, open)) return;
+    this.project.libraryOpen = { ...(this.project.libraryOpen ?? {}), [id]: open };
+    this.persist();
+    this.renderRail();
+  }
+
+  /**
+   * 新增 / 更新左栏面板（对应 GrapesJS `editor.Panels.addPanel({ id, label, visible, buttons })`）。
+   * 传 `render` 就自带 HTML；只传 `buttons` 就渲染成按钮列。内置 `library` / `elements` 不可删除。
+   */
+  addPanel(input: RailPanelInput): RailPanel {
+    return panelManager.addPanel(input);
+  }
+
+  removePanel(id: string): boolean {
+    return panelManager.removePanel(id);
+  }
+
+  getPanels(): RailPanel[] {
+    return panelManager.getPanels();
+  }
+
+  getPanel(id: string): RailPanel | null {
+    return panelManager.getPanel(id);
+  }
+
+  setPanelVisible(id: string, visible: boolean): boolean {
+    return panelManager.setPanelVisible(id, visible);
+  }
+
+  /** 左侧图标条切换：同一时刻只显示一块面板内容（片段 / 素材 / 插件面板各自独立） */
+  setActivePanel(id: string): boolean {
+    return panelManager.setActivePanel(id);
+  }
+
+  getActivePanel(): RailPanel | null {
+    return panelManager.getActivePanel();
+  }
+
+  /** 面板加按钮（GrapesJS `panel.get('buttons').add({...})`）：命令优先，其次 `onClick` */
+  addPanelButton(panelId: string, button: PanelButton): PanelButton | null {
+    return panelManager.addButton(panelId, button);
+  }
+
+  removePanelButton(panelId: string, buttonId: string): boolean {
+    return panelManager.removeButton(panelId, buttonId);
+  }
+
+  getPanelButton(panelId: string, buttonId: string): PanelButton | null {
+    return panelManager.getButton(panelId, buttonId);
+  }
+
+  /** 手动切按钮高亮；有 `command` 的按钮渲染时以命令 `isActive()` 为准 */
+  setPanelButtonActive(panelId: string, buttonId: string, active: boolean): boolean {
+    return panelManager.setButtonActive(panelId, buttonId, active);
+  }
+
+  /** GrapesJS 风格入口：`editor.Keymaps.add / get / getAll / update / remove`，与 `editor.keymaps` 同一实例 */
+  get Keymaps(): KeymapRegistry<EditorApp> {
+    return this.keymaps;
+  }
+
+  /**
+   * 注册组件类型（GrapesJS `Components.addType` 的对应物）：标记识别、默认属性、
+   * 能力开关、生命周期钩子，全部作用在普通节点上，不引入第二套结构。
+   */  registerComponentType(definition: ComponentTypeDefinition, options: { override?: boolean } = {}): boolean {
+    const ok = componentTypes.register(definition, options);
+    if (ok) {
+      // 新类型可能命中现有节点：补打标后重绘
+      for (const page of this.project.pages) componentTypes.recognize(page.root);
+      this.render();
+    }
+    return ok;
+  }
+
+  unregisterComponentType(id: string): boolean {
+    return componentTypes.unregister(id);
+  }
+
+  /** 已注册的组件类型（插件可据此判断是否已有同名类型） */
+  getComponentTypes(): ComponentTypeDefinition[] {
+    return componentTypes.list();
+  }
+
+  /** 节点当前识别到的类型（没有则 null） */
+  componentTypeOf(nodeId: string): ComponentTypeDefinition | null {
+    const node = this.nodeOf(nodeId);
+    return node?.kind === 'element' ? componentTypes.resolve(node) : null;
   }
 
   /** 给某标签（或 `*`）追加 trait 字段，面板下次渲染即生效 */
@@ -566,6 +968,8 @@ export class EditorApp {
   /** 释放资源；销毁后不再响应渲染与事件 */
   destroy(): void {
     if (this.lifecycle.is('destroyed')) return;
+    this.offDevices();
+    this.offPanels();
     void this.plugins.runHook('destroy');
     for (const callback of [...this.destroyCallbacks].reverse()) {
       try {
@@ -575,6 +979,8 @@ export class EditorApp {
       }
     }
     this.destroyCallbacks.length = 0;
+    for (const url of this.assetUrls.values()) URL.revokeObjectURL(url);
+    this.assetUrls.clear();
     this.lifecycle.advance('destroyed');
     this.events.emit('editor:destroy', this);
     // 丢弃挂起的编辑器变更（此时插件已拿到 destroy，不该再收到 change）
@@ -742,6 +1148,97 @@ export class EditorApp {
     return pathOf(this.page().root, id);
   }
 
+  // ---------- 公开 API 的宿主实现 ----------
+
+  private renderHistoryButtons(): void {
+    this.undoBtn.disabled = this.history.length === 0;
+    this.redoBtn.disabled = this.future.length === 0;
+  }
+
+  /** 自定义设备落盘（内置档不写） */
+  private persistCustomDevices(): void {
+    this.project.customDevices = deviceManager
+      .getAll()
+      .filter((device) => !device.builtin)
+      .map((device) => ({ ...device }));
+    this.persist();
+  }
+
+  private setApiViewport(id: string): boolean {
+    if (id !== 'auto' && !deviceManager.get(id)) return false;
+    this.selectViewport(id);
+    return true;
+  }
+
+  private insertApiNode(node: Node, parentId: string, slot: string | undefined, index: number | undefined): boolean {
+    const parentPath = this.pathOf(parentId);
+    if (!parentPath) return false;
+    this.commit('插入节点', [{ op: 'insert', path: parentPath, slot, index, after: node }]);
+    this.render();
+    return true;
+  }
+
+  private removeApiNode(id: string): boolean {
+    if (id === this.page().root.id || !this.nodeOf(id)) return false;
+    this.removeNode(id);
+    return true;
+  }
+
+  private moveApiNode(id: string, parentId: string, slot: string | undefined, index: number | undefined): boolean {
+    const node = this.nodeOf(id);
+    const location = this.locationOf(id);
+    const targetPath = this.pathOf(parentId);
+    if (!node || !location || !targetPath || id === parentId) return false;
+    if (findNode(node, parentId)) return false; // 不能把节点拖进自己的子树
+    this.commit('移动节点', [
+      {
+        op: 'move',
+        path: targetPath,
+        slot,
+        fromSlot: location.slot,
+        index,
+        before: { parentId: location.parentId, index: location.index }
+      }
+    ]);
+    this.render();
+    return true;
+  }
+
+  /** 校验（JSON 字符串或工程对象），受限模式顺带挡住含 Tailwind 类的工程 */
+  private validateApiProject(input: string | Project): ImportResult {
+    const result = typeof input === 'string' ? importProject(input) : importProject(serializeProject(input));
+    if (!result.ok) return result;
+    if (this.runtimeMode === 'restricted' && hasTailwindClasses(result.project)) {
+      return {
+        ok: false,
+        code: 'E-RESTRICTED',
+        message: '受限模式不接受含 Tailwind 类的工程：导出不产出 utilities.css，页面会掉样式'
+      };
+    }
+    return result;
+  }
+
+  /** 整体换工程（导入 / 插件 loadProjectData 共用），返回被展开的旧实例数 */
+  private applyProject(next: Project): number {
+    this.project = next;
+    for (const device of next.customDevices ?? []) registerDevice(device);
+    for (const page of this.project.pages) componentTypes.recognize(page.root);
+    for (const [categoryId, open] of Object.entries(this.project.libraryOpen ?? {})) {
+      blockManager.setCategoryOpen(categoryId, open, { silent: true });
+    }
+    this.renderRail();
+    this.selectedId = null;
+    this.history = [];
+    this.future = [];
+    const nameInput = this.root.querySelector<HTMLInputElement>('#wp-project-name');
+    if (nameInput) nameInput.value = this.project.name;
+    const migrated = this.expandLegacyInstances();
+    this.persist();
+    this.render();
+    this.Undo.notify();
+    return migrated;
+  }
+
   private must<T extends Element>(selector: string): T {
     const el = this.root.querySelector<T>(selector);
     if (!el) throw new Error(`missing ${selector}`);
@@ -776,19 +1273,22 @@ export class EditorApp {
     </div>
 
     <aside class="wp-rail">
-      <h2 class="wp-rail-title">${this.t('rail.title')} <span class="wp-rail-hint" id="wp-frag-count"></span></h2>
-      <input id="wp-search" class="wp-search" type="search" placeholder="${this.t('rail.searchPlaceholder')}" aria-label="${this.t('rail.search')}">
-      <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-rail-paste">＋ ${this.t('rail.paste')}</button>
-      <div id="wp-frag-list" class="wp-frag-list"></div>
+      <nav class="wp-rail-tabs" id="wp-rail-tabs" role="tablist" aria-orientation="vertical" aria-label="${escapeAttr(
+        this.t('rail.panelsAria')
+      )}"></nav>
+      <div class="wp-rail-main">
+        <h2 class="wp-rail-title"><span id="wp-panel-title">${escapeHtml(this.t('rail.title'))}</span> <span class="wp-rail-hint" id="wp-frag-count"></span></h2>
+        <input id="wp-search" class="wp-search" type="search" placeholder="${this.t('rail.searchPlaceholder')}" aria-label="${this.t('rail.search')}">
+        <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-rail-paste">＋ ${this.t('rail.paste')}</button>
+        <div id="wp-frag-list" class="wp-frag-list"></div>
+      </div>
     </aside>
 
     <main class="wp-stage">
       <div class="wp-stage-bar">
         <div class="wp-pages" id="wp-pages" role="tablist" aria-label="${escapeAttr(this.t('页面'))}"></div>
-        <div class="wp-seg" role="group" aria-label="${escapeAttr(this.t('画布宽度'))}">
-          ${VIEWPORT_PRESETS.map(
-            (preset) => `<button type="button" data-viewport="${preset.value}" aria-pressed="${preset.value === 0}">${preset.label}</button>`
-          ).join('')}
+        <div class="wp-seg" id="wp-viewport-seg" role="group" aria-label="${escapeAttr(this.t('画布宽度'))}">
+          ${this.viewportPresetsHtml()}
         </div>
         <span class="wp-stage-bar-spacer"></span>
         <span class="wp-chip" id="wp-canvas-meta">${this.t('节点数', { count: 0 })}</span>
@@ -803,7 +1303,8 @@ export class EditorApp {
 
     <aside class="wp-inspector" id="wp-inspector"></aside>
     <input id="wp-file-json" type="file" accept=".json,application/json" hidden>
-    <input id="wp-file-image" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>`;
+    <input id="wp-file-image" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+    <input id="wp-file-asset" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple hidden>`;
   }
 
   private bindChrome(): void {
@@ -829,10 +1330,38 @@ export class EditorApp {
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
+      const panelBtn = target.closest<HTMLElement>('[data-panel-btn]');
+      if (panelBtn) {
+        event.preventDefault();
+        const [panelId, buttonId] = panelBtn.dataset.panelBtn!.split('::');
+        this.runPanelButton(panelId, buttonId);
+        return;
+      }
+      const toggle = target.closest<HTMLElement>('[data-cat-toggle]');
+      if (toggle) {
+        event.preventDefault();
+        this.toggleLibraryCategory(toggle.dataset.catToggle!);
+        return;
+      }
       const del = target.closest<HTMLElement>('[data-frag-del]');
       if (del) {
         event.stopPropagation();
         this.deleteCustomFragment(del.dataset.fragDel!);
+        return;
+      }
+      const assetDel = target.closest<HTMLElement>('[data-asset-del]');
+      if (assetDel) {
+        event.stopPropagation();
+        this.removeAsset(assetDel.dataset.assetDel!);
+        return;
+      }
+      if (target.closest('#wp-asset-upload')) {
+        this.must<HTMLInputElement>('#wp-file-asset').click();
+        return;
+      }
+      const assetTile = target.closest<HTMLElement>('[data-asset]');
+      if (assetTile) {
+        this.Assets.insert(assetTile.dataset.asset!);
         return;
       }
       const card = target.closest<HTMLElement>('[data-fragment]');
@@ -851,6 +1380,12 @@ export class EditorApp {
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
+      const asset = (event.target as HTMLElement).closest<HTMLElement>('[data-asset]');
+      if (asset) {
+        event.preventDefault();
+        this.Assets.insert(asset.dataset.asset!);
+        return;
+      }
       const card = (event.target as HTMLElement).closest<HTMLElement>('[data-fragment]');
       if (!card) return;
       event.preventDefault();
@@ -859,22 +1394,17 @@ export class EditorApp {
 
     this.must<HTMLButtonElement>('#wp-paste').addEventListener('click', () => this.openPasteDialog());
     this.must<HTMLButtonElement>('#wp-rail-paste').addEventListener('click', () => this.openPasteDialog());
+    this.must<HTMLElement>('#wp-rail-tabs').addEventListener('click', (event) => {
+      const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-panel-tab]');
+      if (!tab) return;
+      panelManager.setActivePanel(tab.dataset.panelTab!);
+    });
 
     this.must<HTMLInputElement>('#wp-search').addEventListener('input', (event) => {
       this.applyFragFilter((event.target as HTMLInputElement).value);
     });
 
-    this.root.querySelectorAll<HTMLElement>('[data-viewport]').forEach((button) => {
-      button.addEventListener('click', () => {
-        this.viewport = Number(button.dataset.viewport);
-        for (const sibling of this.root.querySelectorAll<HTMLElement>('[data-viewport]')) {
-          sibling.setAttribute('aria-pressed', String(sibling === button));
-        }
-        const frame = this.must<HTMLElement>('#wp-canvas-frame');
-        frame.style.maxWidth = this.viewport ? `${this.viewport}px` : '100%';
-        this.applyViewportBreakpoint();
-      });
-    });
+    this.bindViewportButtons();
 
     this.canvas.addEventListener('click', (event) => {
       // 明暗切换按钮：只切画布预览，不参与选中
@@ -910,6 +1440,10 @@ export class EditorApp {
         this.toast('该图层已锁定，先在右侧「图层」里解锁');
         return;
       }
+      if (!componentTypes.can(targetNode, 'draggable')) {
+        this.toast('这个组件类型不允许拖动');
+        return;
+      }
       event.preventDefault();
       this.selectedId = target.dataset.wpId!;
       this.drag.start(event, { kind: 'node', nodeId: target.dataset.wpId! });
@@ -928,32 +1462,26 @@ export class EditorApp {
       const file = jsonInput.files?.[0];
       jsonInput.value = '';
       if (!file) return;
-      const result = importProject(await file.text());
+      const raw = await file.text();
+      const result = this.validateApiProject(raw);
       if (!result.ok) {
+        if (result.code === 'E-RESTRICTED') {
+          this.drawer(
+            this.t('导入被拒绝'),
+            [
+              {
+                title: 'restricted',
+                body: this.t('受限模式不接受含 Tailwind 类的工程：这些类在导出时不产出 utilities.css，页面会掉样式。请换一个不含 Tailwind 类的工程，或在运行时恢复后重试。'),
+                tone: 'error'
+              }
+            ]
+          );
+          return;
+        }
         this.drawer('导入失败', [{ title: result.code, body: result.message, tone: 'error' }]);
         return;
       }
-      if (this.runtimeMode === 'restricted' && hasTailwindClasses(result.project)) {
-        this.drawer(
-          this.t('导入被拒绝'),
-          [
-            {
-              title: 'restricted',
-              body: this.t('受限模式不接受含 Tailwind 类的工程：这些类在导出时不产出 utilities.css，页面会掉样式。请换一个不含 Tailwind 类的工程，或在运行时恢复后重试。'),
-              tone: 'error'
-            }
-          ]
-        );
-        return;
-      }
-      this.project = result.project;
-      this.selectedId = null;
-      this.history = [];
-      this.future = [];
-      this.must<HTMLInputElement>('#wp-project-name').value = this.project.name;
-      const migrated = this.expandLegacyInstances();
-      this.persist();
-      this.render();
+      const migrated = this.applyProject(result.project);
       this.toast(migrated > 0 ? this.t('工程已导入，{count} 个旧片段实例已展开为可编辑节点', { count: migrated }) : '工程已导入');
     });
 
@@ -967,6 +1495,28 @@ export class EditorApp {
         this.addAsset(imported.meta, imported.blob);
       } catch (error) {
         this.drawer('图片导入失败', [{ title: String(error), body: '单图上限 20MB，位图统一转 webp。', tone: 'error' }]);
+      }
+    });
+
+    const assetInput = this.must<HTMLInputElement>('#wp-file-asset');
+    assetInput.addEventListener('change', async () => {
+      const files = [...(assetInput.files ?? [])];
+      assetInput.value = '';
+      if (!files.length) return;
+      let added = 0;
+      for (const file of files) {
+        try {
+          const imported = file.type === 'image/svg+xml' ? importSvgFile(file) : await importBitmapFile(file);
+          this.Assets.add(imported);
+          added += 1;
+        } catch (error) {
+          this.toast(`「${file.name}」导入失败：${String(error)}`);
+        }
+      }
+      if (added) {
+        this.persist();
+        this.renderRail();
+        this.toast(this.t('已加入素材库', { count: added }));
       }
     });
 
@@ -988,6 +1538,16 @@ export class EditorApp {
     const saved = await this.store.load();
     if (saved) {
       this.project = saved;
+      // 组件类型识别：老工程 / 外部导入的节点按标记补 componentType 与默认属性
+      for (const page of this.project.pages) componentTypes.recognize(page.root);
+      // 工程里存的自定义设备先注册，顶栏尺寸档与检查器才能跟上
+      for (const device of saved.customDevices ?? []) registerDevice(device);
+      // 片段库分类折叠状态：静默灌入，等 render() 统一重绘
+      for (const [categoryId, open] of Object.entries(saved.libraryOpen ?? {})) {
+        blockManager.setCategoryOpen(categoryId, open, { silent: true });
+      }
+      // 静默恢复不会触发重绘，这里补一次分类区刷新
+      if (saved.libraryOpen) this.renderRail();
       this.must<HTMLInputElement>('#wp-project-name').value = saved.name;
       // 插件状态与工程一起回来：先全部 clear 再灌入，避免上一次会话的残留
       this.plugins.applyState(saved.plugins);
@@ -1127,6 +1687,8 @@ export class EditorApp {
     const command: Command = { id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, label, patches: filled };
     const result = applyCommand(this.project, command, pageId);
     this.project = result.project;
+    // 组件类型生命周期：插入 / 删除的子树逐节点广播（撤销重做同样走这里）
+    this.notifyNodeLifecycle(pageId, filled);
 
     const silent = options.silent === true || this.silentDepth > 0;
     if (!silent) {
@@ -1154,11 +1716,33 @@ export class EditorApp {
     if (keepInspector) this.renderCanvas();
     else this.render();
     this.changes.push({ label, pageId, patches: filled.length });
+    this.Undo.notify();
+  }
+
+  /** 组件类型生命周期：把 insert / remove 补丁里的子树逐节点广播，并跑类型的 onInsert / onRemove */
+  private notifyNodeLifecycle(pageId: string, patches: Patch[]): void {
+    for (const patch of patches) {
+      const snapshot = patch.op === 'insert' ? patch.after : patch.op === 'remove' ? patch.before : null;
+      if (!snapshot || !('kind' in snapshot)) continue;
+      const hook = patch.op === 'insert' ? 'insert' : 'remove';
+      const visit = (node: Node) => {
+        if (node.kind !== 'element') return;
+        const componentType = componentTypes.resolve(node)?.id ?? node.componentType ?? null;
+        this.events.emit(hook === 'insert' ? 'editor:node-inserted' : 'editor:node-removed', {
+          node,
+          componentType,
+          pageId
+        });
+        componentTypes.runHook(node, hook, this);
+        for (const child of node.children ?? []) visit(child);
+        for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
+      };
+      visit(snapshot);
+    }
   }
 
   /**
-   * 静默执行一段程序化改动：里面的 `commit()` 不进撤销栈（迁移、批量导入、本地化都走这里）。
-   * 仍然落盘、仍然广播 change，所以插件看到的节点数是对的。
+   * 静默执行一段程序化改动：里面的 `commit()` 不进撤销栈（迁移、批量导入、本地化都走这里）。   * 仍然落盘、仍然广播 change，所以插件看到的节点数是对的。
    */
   private withSilent<T>(fn: () => T): T {
     this.silentDepth += 1;
@@ -1190,6 +1774,7 @@ export class EditorApp {
     if (keepInspector) this.renderCanvas();
     else this.render();
     this.changes.push({ label: `保存${kind === 'nav' ? '导航' : '页面'}`, pageId: this.selectedPageId, patches: 0 });
+    this.Undo.notify();
   }
 
   /**
@@ -1212,6 +1797,7 @@ export class EditorApp {
     this.undoBtn.disabled = false;
     this.redoBtn.disabled = true;
     this.changes.push({ label: '修改站点主题', pageId: this.selectedPageId, patches: 0 });
+    this.Undo.notify();
   }
 
   private undo(): void {
@@ -1223,6 +1809,7 @@ export class EditorApp {
     this.render();
     // 撤销也广播一次 change：插件不必自己监听 render 才能跟上节点数
     this.changes.push({ label: '撤销', pageId: this.selectedPageId, patches: 0 });
+    this.Undo.notify();
   }
 
   private redo(): void {
@@ -1233,6 +1820,7 @@ export class EditorApp {
     this.persist();
     this.render();
     this.changes.push({ label: '重做', pageId: this.selectedPageId, patches: 0 });
+    this.Undo.notify();
   }
 
   private applyHistory(entry: HistoryEntry, direction: 'undo' | 'redo'): void {
@@ -1380,6 +1968,10 @@ export class EditorApp {
     const location = this.locationOf(nodeId);
     const node = this.nodeOf(nodeId);
     if (!path || !location || !node) return;
+    if (!componentTypes.can(node, 'removable')) {
+      this.toast('这个组件类型不允许删除');
+      return;
+    }
     this.commit('删除节点', [{ op: 'remove', path, slot: location.slot, index: location.index, before: structuredClone(node) }]);
     this.selectedId = null;
     this.render();
@@ -1401,22 +1993,63 @@ export class EditorApp {
   }
 
   private addAsset(meta: AssetMeta, blob: Blob | null): void {
-    this.project.assets[meta.id] = meta;
-    if (blob) {
-      void blob.arrayBuffer().then((buffer) => this.assetBytes.set(meta.id, new Uint8Array(buffer)));
+    this.Assets.register(meta, blob);
+    this.insertAssetNode(meta.id);
+    this.toast('图片已加入素材');
+  }
+
+  /** 单张图片的 object URL（缓存；没有字节时退回外链地址） */
+  private assetSrcById(id: string): string {
+    const asset = this.project.assets[id];
+    if (!asset) return '';
+    const cached = this.assetUrls.get(id);
+    if (cached) return cached;
+    const bytes = this.assetBytes.get(id);
+    if (!bytes || !bytes.byteLength) return asset.sourceUrl ?? '';
+    const url = URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: asset.mime }));
+    this.assetUrls.set(id, url);
+    return url;
+  }
+
+  private dropAssetBytes(id: string): void {
+    this.assetBytes.delete(id);
+    const url = this.assetUrls.get(id);
+    if (url) {
+      URL.revokeObjectURL(url);
+      this.assetUrls.delete(id);
     }
+  }
+
+  /** 素材被哪些节点引用（跨全部页面，含插槽） */
+  private assetUsage(id: string): { count: number; nodeIds: string[] } {
+    const nodeIds: string[] = [];
+    const visit = (node: Node) => {
+      if (node.kind !== 'element') return;
+      if (node.assetId === id) nodeIds.push(node.id);
+      for (const child of node.children ?? []) visit(child);
+      for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
+    };
+    for (const page of this.project.pages) visit(page.root);
+    return { count: nodeIds.length, nodeIds: nodeIds.slice(0, 20) };
+  }
+
+  /** 把已入库的素材插成 `<img>` 节点（选中节点的内部，否则页面根末尾） */
+  private insertAssetNode(id: string): boolean {
+    const asset = this.project.assets[id];
+    if (!asset) return false;
     const parent = this.selectedId && this.nodeOf(this.selectedId)?.kind === 'element' ? this.selectedId : this.page().root.id;
     const image = createElementNode('img', {
-      attrs: { src: '', alt: meta.alt },
+      attrs: { src: '', alt: asset.alt },
       classList: ['w-full', 'object-cover'],
-      assetId: meta.id,
+      assetId: asset.id,
       children: []
     });
     const path = this.pathOf(parent);
-    if (path) this.commit('插入图片', [{ op: 'insert', path, after: image }]);
+    if (!path) return false;
+    this.commit('插入图片', [{ op: 'insert', path, after: image }]);
     this.selectedId = image.id;
     this.render();
-    this.toast('图片已加入素材');
+    return true;
   }
 
   // ---------- 渲染 ----------
@@ -1436,6 +2069,7 @@ export class EditorApp {
       });
     }
     this.events.emit('editor:render', { pageId: this.selectedPageId, selectedId: this.selectedId });
+    this.Selection.notifyIfChanged();
   }
 
   /**
@@ -1444,11 +2078,67 @@ export class EditorApp {
    * 所以把当前档写到画布上，由 editor.css 的 `[data-wp-bp] [data-wp-hidden~=档]` 规则生效。
    * 自适应档不抑制任何内容：设计态要能看到全部节点。
    */
+  /**
+   * 画布档位 → `data-wp-bp`：档位来自设备管理器，不再靠宽度反查写死的映射表。
+   * 只有「带媒体条件」的设备才落档位标记；`auto` / 无媒体条件的设备 = 自适应档。
+   */
   private applyViewportBreakpoint(): void {
-    const byWidth: Record<number, Breakpoint> = { 375: 'sm', 768: 'md', 1024: 'lg', 1280: 'xl' };
-    const breakpoint = byWidth[this.viewport];
-    if (breakpoint) this.canvas.dataset.wpBp = breakpoint;
+    const device = deviceManager.get(this.viewportId);
+    if (device && device.media.trim() !== '') this.canvas.dataset.wpBp = device.id;
     else delete this.canvas.dataset.wpBp;
+  }
+
+  /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度都来自设备） */
+  private viewportPresetsHtml(): string {
+    return viewportPresets()
+      .map(
+        (preset) =>
+          `<button type="button" data-viewport="${escapeAttr(preset.id)}"${
+            preset.height ? ` title="${escapeAttr(`${preset.width}×${preset.height}`)}"` : ''
+          } aria-pressed="${preset.id === this.viewportId}">${escapeHtml(preset.label)}</button>`
+      )
+      .join('');
+  }
+
+  /** 绑定尺寸按钮（顶栏重建后要重新绑） */
+  private bindViewportButtons(): void {
+    this.root.querySelectorAll<HTMLElement>('[data-viewport]').forEach((button) => {
+      button.addEventListener('click', () => this.selectViewport(button.dataset.viewport ?? 'auto'));
+    });
+  }
+
+  /** 切画布尺寸：尺寸来设备表，`data-wp-bp` 跟设备 id；高度有值就固定，否则跟内容 */
+  private selectViewport(id: string): void {
+    const preset = viewportPresets().find((item) => item.id === id) ?? viewportPresets()[0];
+    this.viewportId = preset.id;
+    this.viewport = preset.width;
+    for (const sibling of this.root.querySelectorAll<HTMLElement>('[data-viewport]')) {
+      sibling.setAttribute('aria-pressed', String(sibling.dataset.viewport === preset.id));
+    }
+    this.applyViewportSize();
+    this.applyViewportBreakpoint();
+  }
+
+  /** 把当前档位的宽 / 高落到画布框上（`0` = 自适应 / 跟随内容） */
+  private applyViewportSize(): void {
+    const preset = viewportPresets().find((item) => item.id === this.viewportId);
+    const frame = this.root.querySelector<HTMLElement>('#wp-canvas-frame');
+    if (!frame) return;
+    const width = preset?.width ?? this.viewport;
+    frame.style.maxWidth = width > 0 ? `${width}px` : '100%';
+    frame.style.minHeight = preset?.height ? `${preset.height}px` : '';
+  }
+
+  /** 设备表变了（注册 / 删除 / 改宽高）：顶栏分段控件重绘，当前档位按 id 保留 */
+  private refreshViewportPresets(): void {
+    const seg = this.root.querySelector<HTMLElement>('#wp-viewport-seg');
+    if (seg) {
+      const keep = this.viewportId;
+      seg.innerHTML = this.viewportPresetsHtml();
+      this.bindViewportButtons();
+      this.selectViewport(viewportPresets().some((item) => item.id === keep) ? keep : 'auto');
+    }
+    this.renderInspector();
   }
 
   /**
@@ -1608,6 +2298,7 @@ export class EditorApp {
       mode: 'editor',
       nav: this.project.nav,
       assets: this.project.assets,
+      resolveAssetSrc: (asset) => this.assetSrcById(asset.id),
       overrides,
       restricted: this.runtimeMode === 'restricted',
       ruleDecls: nodeRuleDeclMap(page.styles, this.project.globalStyles)
@@ -1715,6 +2406,11 @@ export class EditorApp {
     bar.addEventListener('pointerdown', (event) => {
       const move = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action="move"]');
       if (!move || !this.selectedId) return;
+      const node = this.nodeOf(this.selectedId);
+      if (!componentTypes.can(node, 'draggable')) {
+        this.toast('这个组件类型不允许拖动');
+        return;
+      }
       event.preventDefault();
       this.drag.start(event, { kind: 'node', nodeId: this.selectedId });
     });
@@ -1837,9 +2533,7 @@ export class EditorApp {
     else if (action === 'down') this.nudge(nodeId, 1);
     else if (action === 'duplicate') this.duplicateNode(nodeId);
     else if (action === 'delete') this.removeNode(nodeId);
-  }
-
-  private positionFloatBar(): void {
+  }  private positionFloatBar(): void {
     const bar = this.ensureFloatBar();
     if (!this.selectedId) this.hideFloatMenu();
     const el = this.selectedId
@@ -1872,12 +2566,8 @@ export class EditorApp {
   // ---------- 片段库（内置 + 自建） ----------
 
   private renderRail(): void {
+    if (this.lifecycle.is('destroyed')) return;
     const host = this.must<HTMLElement>('#wp-frag-list');
-    const items = libraryItems();
-    const basic = items.filter((item) => item.origin === 'basic');
-    const builtin = items.filter((item) => item.origin === 'builtin');
-    const custom = items.filter((item) => item.origin === 'custom');
-    const plugin = items.filter((item) => item.origin === 'plugin');
 
     const card = (item: LibraryItem) => `
       <div class="wp-frag" data-fragment="${item.id}" role="button" tabindex="0" title="${escapeAttr(this.t('拖到画布或点击插入'))}">
@@ -1897,48 +2587,44 @@ export class EditorApp {
         <span class="wp-comp-name">${escapeHtml(this.t(item.label))}</span>
       </div>`;
 
-    const categories = [...new Set(basic.map((item) => item.group))];
+    const categories = blockManager.getCategories();
 
-    host.innerHTML = `
-      <section class="wp-rail-sec" data-filterable="1">
-        <div class="wp-rail-group">${this.t('基础组件')} <span class="wp-chip">${basic.length}</span></div>
-        <div class="wp-comp-grid">
-          ${categories
-            .map(
-              (category) => `
-            <div class="wp-comp-cat" data-cat-label="${escapeAttr(category)}">${escapeHtml(category)}</div>
-            ${basic.filter((item) => item.group === category).map(tile).join('')}`
-            )
-            .join('')}
+    const categoriesHtml = categories
+      .map((category) => {
+        const catItems = libraryItemsByCategory(category.id);
+        // 「插件提供」只在真有插件条目时出现；「自建片段」始终出现（空态给导入提示）
+        if (!catItems.length && category.id !== 'custom') return '';
+        const body =
+          category.id === 'basic'
+            ? `<div class="wp-comp-grid">${[...new Set(catItems.map((item) => item.group))]
+                .map(
+                  (group) => `
+              <div class="wp-comp-cat" data-cat-label="${escapeAttr(group)}">${escapeHtml(this.t(group))}</div>
+              ${catItems.filter((item) => item.group === group).map(tile).join('')}`
+                )
+                .join('')}</div>`
+            : catItems.length
+              ? catItems.map(card).join('')
+              : `<p class="wp-frag-empty">${this.t('把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。')}</p>`;
+        return `
+      <section class="wp-rail-sec" data-filterable="1" data-cat-section="${escapeAttr(category.id)}">
+        <button class="wp-rail-group wp-rail-toggle" type="button" data-cat-toggle="${escapeAttr(
+          category.id
+        )}" aria-expanded="${category.open}" aria-controls="wp-cat-${escapeAttr(category.id)}" title="${escapeAttr(
+          this.t('展开或收起分类')
+        )}">
+          <span class="wp-rail-tri" aria-hidden="true">▾</span>
+          <span class="wp-rail-label">${escapeHtml(this.t(category.label))}</span>
+          <span class="wp-chip">${catItems.length}</span>
+        </button>
+        <div class="wp-rail-body" id="wp-cat-${escapeAttr(category.id)}"${category.open ? '' : ' hidden'}>
+          ${body}
         </div>
-      </section>
+      </section>`;
+      })
+      .join('');
 
-      <section class="wp-rail-sec" data-filterable="1">
-        <div class="wp-rail-group">${this.t('内置片段')} <span class="wp-chip">${builtin.length}</span></div>
-        ${builtin.map(card).join('')}
-      </section>
-
-      <section class="wp-rail-sec" data-filterable="1">
-        <div class="wp-rail-group">${this.t('自建片段')} <span class="wp-chip">${custom.length}</span></div>
-        ${
-          custom.length
-            ? custom.map(card).join('')
-            : `<p class="wp-frag-empty">${this.t('把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。')}</p>`
-        }
-      </section>
-
-      ${
-        plugin.length
-          ? `<section class="wp-rail-sec" data-filterable="1">
-        <div class="wp-rail-group">${this.t('插件提供')} <span class="wp-chip">${plugin.length}</span></div>
-        ${plugin.map(card).join('')}
-      </section>`
-          : ''
-      }
-
-      ${this.slots.html('rail-group', this.slotContext('rail-group'))}
-
-      <section class="wp-rail-sec" data-element-sec="1">
+    const elementsHtml = `<section class="wp-rail-sec" data-element-sec="1">
         <div class="wp-rail-group">${this.t('任意元素')} <span class="wp-chip">HTML</span></div>
         <div class="wp-el-grid">
           ${ELEMENT_TAGS.map((tag) => `<button class="wp-el" type="button" data-element="${tag}" title="${escapeAttr(this.t('插入 &lt;${tag}&gt;'))}">&lt;${tag}&gt;</button>`).join('')}
@@ -1950,10 +2636,170 @@ export class EditorApp {
         <p class="wp-frag-empty">${this.t('插入的是空节点，样式与属性都在右侧面板里配——任何元素都是可拖拽的节点。')}</p>
       </section>`;
 
-    this.mountSlot('rail-group', host);
-    this.must<HTMLElement>('#wp-frag-count').textContent = `${this.t('片段数', { count: allFragments().length })}`;
+    // 面板按 PanelManager 组装：左侧图标条 + 只渲染当前激活面板（片段 / 素材 / 元素互不混排）
+    const visiblePanels = panelManager.getPanels().filter((panel) => panel.visible);
+    const activePanel = panelManager.getActivePanel();
+    const pendingNodes: Array<{ panelId: string; node: HTMLElement }> = [];
+
+    let paneHtml = '';
+    if (activePanel?.id === 'library') paneHtml = categoriesHtml;
+    else if (activePanel?.id === 'assets') paneHtml = this.assetsPanelHtml();
+    else if (activePanel?.id === 'elements') paneHtml = elementsHtml;
+    else if (activePanel) paneHtml = this.customPanelHtml(activePanel, pendingNodes);
+
+    const tabsHtml = visiblePanels
+      .map((panel) => {
+        const active = panel.id === activePanel?.id;
+        return `<button class="wp-rail-tab${active ? ' is-active' : ''}" type="button" role="tab" data-panel-tab="${escapeAttr(
+          panel.id
+        )}" aria-selected="${active}" aria-controls="wp-frag-list" title="${escapeAttr(this.t(panel.label))}">
+          <span class="wp-rail-tab-ico" aria-hidden="true">${
+            panel.icon ? panel.icon : `<span class="wp-rail-tab-dot">${escapeHtml(this.t(panel.label).slice(0, 1))}</span>`
+          }</span>
+          <span class="wp-rail-tab-name">${escapeHtml(this.t(panel.label))}</span>
+        </button>`;
+      })
+      .join('');
+
+    const tabs = this.must<HTMLElement>('#wp-rail-tabs');
+    tabs.innerHTML = tabsHtml;
+
+    const title = this.root.querySelector<HTMLElement>('#wp-panel-title');
+    if (title) title.textContent = activePanel ? this.t(activePanel.label) : this.t('rail.title');
+    const count = this.root.querySelector<HTMLElement>('#wp-frag-count');
+    if (count) {
+      count.textContent =
+        activePanel?.id === 'library'
+          ? this.t('片段数', { count: allFragments().length })
+          : activePanel?.id === 'assets'
+            ? `${this.Assets.length}`
+            : activePanel?.id === 'elements'
+              ? 'HTML'
+              : '';
+    }
+    const libraryActive = activePanel?.id === 'library';
     const search = this.root.querySelector<HTMLInputElement>('#wp-search');
-    if (search?.value) this.applyFragFilter(search.value);
+    if (search) search.hidden = !libraryActive;
+    const paste = this.root.querySelector<HTMLElement>('#wp-rail-paste');
+    if (paste) paste.hidden = !libraryActive;
+
+    host.innerHTML = `
+      ${activePanel ? `<section class="wp-rail-sec wp-rail-pane" data-panel="${escapeAttr(activePanel.id)}">${paneHtml}</section>` : ''}
+      ${libraryActive ? this.slots.html('rail-group', this.slotContext('rail-group')) : ''}`;
+
+    for (const { panelId, node } of pendingNodes) {
+      const slotEl = host.querySelector<HTMLElement>(`[data-panel-custom="${cssEscape(panelId)}"]`);
+      if (slotEl) {
+        slotEl.append(node);
+      }
+    }
+    if (libraryActive) this.mountSlot('rail-group', host);
+    if (libraryActive && search?.value) this.applyFragFilter(search.value);
+  }
+
+  /** 素材库面板：上传 + 缩略图列表，点缩略图插图片，× 删除（被引用时拒删） */
+  private assetsPanelHtml(): string {
+    const assets = this.Assets.list();
+    const tiles = assets
+      .map((asset) => {
+        const src = this.assetSrcById(asset.id);
+        const usage = this.assetUsage(asset.id).count;
+        const sizeKb = Math.max(1, Math.round(asset.bytes / 1024));
+        const dims = asset.width && asset.height ? `${asset.width}×${asset.height}` : 'SVG';
+        return `<div class="wp-asset" data-asset="${escapeAttr(asset.id)}" role="button" tabindex="0" title="${escapeAttr(
+          this.t('点击插入图片')
+        )}">
+          <span class="wp-asset-thumb">${
+            src
+              ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(asset.alt)}" loading="lazy">`
+              : `<span class="wp-asset-ph" aria-hidden="true">▧</span>`
+          }</span>
+          <span class="wp-asset-info">
+            <span class="wp-asset-name">${escapeHtml(asset.fileName)}</span>
+            <span class="wp-asset-meta">${dims} · ${sizeKb} KB${usage ? ` · ${this.t('引用数', { count: usage })}` : ''}</span>
+          </span>
+          <button class="wp-frag-del" type="button" data-asset-del="${escapeAttr(asset.id)}" aria-label="${escapeAttr(
+            this.t('删除素材')
+          )}" title="${escapeAttr(this.t('删除素材'))}">×</button>
+        </div>`;
+      })
+      .join('');
+
+    return `
+      <div class="wp-rail-group">${this.t('素材库')} <span class="wp-chip">${assets.length}</span></div>
+      <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-asset-upload">＋ ${this.t('上传图片')}</button>
+      ${
+        assets.length
+          ? `<div class="wp-asset-grid">${tiles}</div>`
+          : `<p class="wp-frag-empty">${this.t('还没有素材。上传一张图片，点缩略图即可插入画布。')}</p>`
+      }`;
+  }
+
+  /** 插件 / 宿主自定义面板：按钮列 + `render` 返回的自定义内容 */
+  private customPanelHtml(panel: RailPanel, pendingNodes: Array<{ panelId: string; node: HTMLElement }>): string {
+    const ctx: PanelRenderContext = {
+      editor: this,
+      t: (key: string) => this.t(key),
+      escapeHtml
+    };
+    const buttons = panel.buttons
+      .map((button) => {
+        const active =
+          button.active ?? (button.command ? this.commands.isActive(button.command, this) : false);
+        const attrs = Object.entries(button.attributes ?? {})
+          .map(([key, value]) => `${escapeAttr(key)}="${escapeAttr(value)}"`)
+          .join(' ');
+        return `<button class="wp-btn wp-btn--ghost wp-panel-btn" type="button" data-panel-btn="${escapeAttr(
+          panel.id
+        )}::${escapeAttr(button.id)}" aria-pressed="${active}" title="${escapeAttr(button.title ?? button.label)}"${
+          attrs ? ` ${attrs}` : ''
+        }>${button.icon ? `<span aria-hidden="true">${escapeHtml(button.icon)}</span>` : ''}${escapeHtml(
+          this.t(button.label)
+        )}</button>`;
+      })
+      .join('');
+
+    let custom = '';
+    if (panel.render) {
+      const out = panel.render(ctx);
+      if (typeof out === 'string') custom = out;
+      else pendingNodes.push({ panelId: panel.id, node: out });
+    }
+
+    return `<section class="wp-rail-sec" data-panel="${escapeAttr(panel.id)}">
+        ${buttons ? `<div class="wp-panel-btns">${buttons}</div>` : ''}
+        ${custom || panel.render ? `<div class="wp-panel-custom" data-panel-custom="${escapeAttr(panel.id)}">${custom}</div>` : ''}
+      </section>`;
+  }
+
+  /** 面板按钮点击：优先走命令注册表，其次走插件回调 */
+  private runPanelButton(panelId: string, buttonId: string): void {
+    const panel = panelManager.getPanel(panelId);
+    const button = panelManager.getButton(panelId, buttonId);
+    if (!panel || !button) return;
+    if (button.command) {
+      const result = this.runCommand(button.command);
+      if (!result.ok) this.toast(result.missing ? `未注册的命令：${button.command}` : '命令执行失败');
+    } else {
+      try {
+        button.onClick?.(this);
+      } catch (error) {
+        console.error(`[webpager] 面板按钮 ${panelId}/${buttonId} 执行失败`, error);
+        this.toast('面板按钮执行失败，详见控制台');
+      }
+    }
+    this.renderRail();
+  }
+
+  /** 折叠 / 展开片段库分类，并把状态写回工程（刷新后保持） */
+  private toggleLibraryCategory(id: string): void {
+    const category = blockManager.getCategory(id);
+    if (!category) return;
+    const open = !category.open;
+    blockManager.setCategoryOpen(id, open);
+    this.project.libraryOpen = { ...(this.project.libraryOpen ?? {}), [id]: open };
+    this.persist();
+    this.renderRail();
   }
 
   private applyFragFilter(raw: string): void {
@@ -1964,7 +2810,7 @@ export class EditorApp {
       const hit = !keyword || haystack.includes(keyword);
       card.style.display = hit ? '' : 'none';
     }
-    // 分类标题与整段在小类无命中时一并收起，避免留下空壳
+    // 分类标题与整段在小类无命中时一并收起，避免留下空壳；搜索时强制展开命中分类
     for (const label of this.root.querySelectorAll<HTMLElement>('[data-cat-label]')) {
       const category = label.dataset.catLabel!;
       const visible = [...this.root.querySelectorAll<HTMLElement>(`[data-cat="${category}"]`)].some((tile) => tile.style.display !== 'none');
@@ -1972,7 +2818,13 @@ export class EditorApp {
     }
     for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec[data-filterable="1"]')) {
       const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment]')].some((card) => card.style.display !== 'none');
-      section.style.display = visible ? '' : 'none';
+      const toggle = section.querySelector<HTMLElement>('[data-cat-toggle]');
+      const body = section.querySelector<HTMLElement>('.wp-rail-body');
+      const category = toggle?.dataset.catToggle;
+      const open = keyword ? visible : !!category && (blockManager.getCategory(category)?.open ?? true);
+      section.hidden = keyword ? !visible : false;
+      if (body) body.hidden = !open;
+      if (toggle) toggle.setAttribute('aria-expanded', String(open && visible));
     }
   }
 
@@ -1986,6 +2838,20 @@ export class EditorApp {
     };
     for (const page of this.project.pages) visit(page.root);
     return total;
+  }
+
+  private removeAsset(assetId: string): boolean {
+    const usage = this.assetUsage(assetId);
+    if (usage.count > 0) {
+      this.toast(this.t('还有 {count} 处引用，先删掉这些图片节点', { count: usage.count }));
+      return false;
+    }
+    if (!this.Assets.remove(assetId)) {
+      this.toast(this.t('素材不存在或删除失败'));
+      return false;
+    }
+    this.toast(this.t('素材已删除'));
+    return true;
   }
 
   private deleteCustomFragment(fragmentId: string): void {
@@ -2237,59 +3103,35 @@ export class EditorApp {
           )}<span class="wp-page-path">${escapeHtml(page.path)}</span></button>`
       )
       .join('');
-    const add = this.project.pages.length < 3
-      ? `<button class="wp-page-add" type="button" id="wp-add-page" title="${escapeAttr(this.t('新增页面（最多 3 个）'))}">＋</button>`
-      : '';
+    const add = `<button class="wp-page-add" type="button" id="wp-add-page" title="${escapeAttr(this.t('新增页面'))}">＋</button>`;
     host.innerHTML = tabs + add;
 
     for (const button of host.querySelectorAll<HTMLElement>('[data-page]')) {
-      button.addEventListener('click', () => {
-        this.selectedPageId = button.dataset.page!;
-        this.selectedId = null;
-        this.render();
-      });
+      button.addEventListener('click', () => this.Pages.select(button.dataset.page!));
     }
     host.querySelector('#wp-add-page')?.addEventListener('click', () => this.addPage());
   }
 
-  private addPage(): void {
-    if (this.project.pages.length >= 3) return;
-    const index = this.project.pages.length + 1;
-    let path = `/page-${index}.html`;
-    const used = new Set(this.project.pages.map((page) => page.path));
-    let suffix = index;
-    while (used.has(path)) {
-      suffix += 1;
-      path = `/page-${suffix}.html`;
-    }
-    const page: Page = {
-      id: newPageId(),
-      title: `页面 ${index}`,
-      path,
-      meta: {},
-      root: createPageNode([])
-    };
-    this.commitSnapshot('pages', () => {
-      this.project.pages.push(page);
-    });
-    this.selectedPageId = page.id;
+  private selectPage(id: string): void {
+    if (!this.project.pages.some((page) => page.id === id)) return;
+    const previous = this.selectedPageId;
+    this.selectedPageId = id;
+    // 切页后旧页面上的选中节点不再有效
+    this.selectedId = null;
     this.render();
+    if (previous !== id) this.events.emit('editor:page-selected', { pageId: id, previous });
+  }
+
+  private addPage(): void {
+    this.Pages.add();
   }
 
   private removePage(pageId: string): void {
-    if (this.project.pages.length <= 1) return;
-    this.commitSnapshot('pages', () => {
-      this.project.pages = this.project.pages.filter((page) => page.id !== pageId);
-    });
+    this.Pages.remove(pageId);
   }
 
   private updatePage(pageId: string, patch: Partial<Pick<Page, 'title' | 'path'>>): void {
-    this.commitSnapshot('pages', () => {
-      const page = this.project.pages.find((item) => item.id === pageId);
-      if (!page) return;
-      if (patch.title !== undefined) page.title = patch.title;
-      if (patch.path !== undefined) page.path = patch.path.trim() === '' ? page.path : patch.path.trim();
-    });
+    this.Pages.update(pageId, patch);
   }
 
   private navRow(item: NavItem, depth: number): string {
@@ -2443,7 +3285,56 @@ export class EditorApp {
         }
       </div>
       ${this.styleSetPanelHtml()}
+      ${this.devicesPanelHtml()}
     </div></details>`;
+  }
+
+  /**
+   * 设备管理器面板：列出内置种子与自定义设备（宽 / 高 / 媒体条件），
+   * 自定义档可改宽高、删除；新增走“id + 标签 + 宽 + 高 + 媒体条件”一行表单。
+   */
+  private devicesPanelHtml(): string {
+    const rows = deviceManager
+      .getAll()
+      .map((device) => {
+        const cover = device.width > 0 ? `${device.width}${device.height ? `×${device.height}` : ''}` : '自适应';
+        if (device.builtin) {
+          return `<div class="wp-device-row"><span class="wp-device-name">${escapeHtml(device.label)}<code>${escapeHtml(
+            device.id
+          )}</code></span><span class="wp-device-cover">${escapeHtml(cover)}</span></div>`;
+        }
+        return `<div class="wp-device-row" data-device="${escapeAttr(device.id)}">
+          <span class="wp-device-name">${escapeHtml(device.label)}<code>${escapeHtml(device.id)}</code></span>
+          <input class="wp-input wp-device-width" type="number" min="0" step="1" value="${device.width}" title="${escapeAttr(
+            this.t('宽度（px，0 = 自适应）')
+          )}">
+          <input class="wp-input wp-device-height" type="number" min="0" step="1" value="${device.height ?? 0}" title="${escapeAttr(
+            this.t('高度（px，0 = 跟随内容）')
+          )}">
+          <button class="wp-icon-btn wp-icon-btn--danger" type="button" data-device-remove="${escapeAttr(
+            device.id
+          )}" aria-label="${escapeAttr(this.t('删除设备'))}">✕</button>
+        </div>`;
+      })
+      .join('');
+    return `<details class="wp-section"><summary>${this.t('设备管理器')}<span class="wp-chip">${deviceManager.getAll().length}</span></summary>
+      <div class="wp-section-body">
+        ${rows}
+        <div class="wp-device-add">
+          <input class="wp-input" id="wp-device-id" maxlength="12" placeholder="${escapeAttr(this.t('id，如 2xl'))}">
+          <input class="wp-input" id="wp-device-label" maxlength="12" placeholder="${escapeAttr(this.t('标签'))}">
+          <input class="wp-input" id="wp-device-width-new" type="number" min="0" step="1" placeholder="${escapeAttr(
+            this.t('宽')
+          )}">
+          <input class="wp-input" id="wp-device-height-new" type="number" min="0" step="1" placeholder="${escapeAttr(
+            this.t('高（可空）')
+          )}">
+          <input class="wp-input" id="wp-device-media" placeholder="${escapeAttr(this.t('媒体条件，如 (min-width: 1536px)'))}">
+          <button class="wp-btn" type="button" id="wp-device-add">${this.t('添加')}</button>
+        </div>
+        <span class="wp-empty-hint">${this.t('自定义设备的宽高决定顶栏预览档；媒体条件为空时只当纯预览尺寸，不进隐藏档与导出媒体查询。')}</span>
+      </div>
+    </details>`;
   }
 
   // ---------- 站点主题（全局样式） ----------
@@ -3280,13 +4171,14 @@ export class EditorApp {
               node.hidden?.length ? ` · ${node.hidden.map(bpLabel).join(' / ')}` : ''
             }</summary><div class="wp-section-body">
               <div class="wp-bp-grid">
-                ${devices().map(
+                ${deviceManager.breakpoints().map(
                   (device) => `<label class="wp-bp-item"><input type="checkbox" data-hidden="${escapeAttr(device.id)}" ${
                     node.hidden?.includes(device.id) ? 'checked' : ''
                   }><span>${escapeHtml(`${device.label} ${device.width}`)}</span></label>`
                 ).join('')}
               </div>
-              <span class="wp-empty-hint">勾选后在对应档隐藏：${devices()
+              <span class="wp-empty-hint">勾选后在对应档隐藏：${deviceManager
+                .breakpoints()
                 .map((device) => `${escapeHtml(device.id)} ${escapeHtml(device.range)}`)
                 .join(' · ')}。画布切到该档即可预览，“自适应”档显示全部节点。</span>
               ${
@@ -3388,6 +4280,71 @@ export class EditorApp {
     this.bindInspector(node, fragment);
   }
 
+  /** 把设备管理器里的自定义档同步进工程（随 .wp.json 走，重开后顶栏仍在） */
+  private syncCustomDevices(): void {
+    const custom = deviceManager.getAll().filter((device) => !device.builtin);
+    if (custom.length > 0) this.project.customDevices = custom;
+    else delete this.project.customDevices;
+    this.persist();
+  }
+
+  /** 设备面板：改自定义档宽高、删除、新增（新增后可立刻在顶栏切过去） */
+  private bindDevicePanel(): void {
+    for (const row of this.inspector.querySelectorAll<HTMLElement>('.wp-device-row[data-device]')) {
+      const id = row.dataset.device!;
+      const widthInput = row.querySelector<HTMLInputElement>('.wp-device-width');
+      const heightInput = row.querySelector<HTMLInputElement>('.wp-device-height');
+      const write = () => {
+        deviceManager.update(id, {
+          width: Math.max(0, Number(widthInput?.value ?? 0)),
+          height: Math.max(0, Number(heightInput?.value ?? 0))
+        });
+        this.syncCustomDevices();
+      };
+      widthInput?.addEventListener('change', write);
+      heightInput?.addEventListener('change', write);
+      row.querySelector('[data-device-remove]')?.addEventListener('click', () => {
+        if (!deviceManager.remove(id)) {
+          this.toast(this.t('内置设备不能删除'));
+          return;
+        }
+        this.syncCustomDevices();
+        if (this.viewportId === id) this.selectViewport('auto');
+      });
+    }
+
+    this.inspector.querySelector('#wp-device-add')?.addEventListener('click', () => {
+      const idInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-id');
+      const labelInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-label');
+      const widthInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-width-new');
+      const heightInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-height-new');
+      const mediaInput = this.inspector.querySelector<HTMLInputElement>('#wp-device-media');
+      if (!idInput || !widthInput) return;
+      const id = idInput.value.trim().toLowerCase();
+      if (!/^[a-z][a-z0-9-]*$/.test(id)) {
+        this.toast(this.t('设备 id 只能用小写字母 / 数字 / 连字符，且以字母开头'));
+        return;
+      }
+      if (deviceManager.get(id)) {
+        this.toast(this.t('设备 id 已存在'));
+        return;
+      }
+      const width = Math.max(0, Number(widthInput.value || 0));
+      const height = Math.max(0, Number(heightInput?.value || 0));
+      const media = mediaInput?.value.trim() ?? '';
+      deviceManager.add({
+        id,
+        label: labelInput?.value.trim() || id,
+        width,
+        height: height > 0 ? height : undefined,
+        media,
+        range: media ? `${width}px` : this.t('仅预览')
+      });
+      this.syncCustomDevices();
+      this.selectViewport(id);
+    });
+  }
+
   private bindPageSettings(): void {
     const title = this.inspector.querySelector<HTMLInputElement>('#wp-page-title');
     const path = this.inspector.querySelector<HTMLInputElement>('#wp-page-path');
@@ -3401,6 +4358,7 @@ export class EditorApp {
       this.updatePage(pageId, { path: normalized });
     });
     this.inspector.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
+    this.bindDevicePanel();
 
     // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增 ----
     const listOf = (scope: string): StyleRule[] =>
@@ -3860,6 +4818,10 @@ export class EditorApp {
     const location = this.locationOf(nodeId);
     const source = findNode(this.page().root, nodeId);
     if (!location || !source) return;
+    if (!componentTypes.can(source, 'copyable')) {
+      this.toast('这个组件类型不允许复制');
+      return;
+    }
     const parentPath = this.pathOf(location.parentId);
     if (!parentPath) return;
     const copy = cloneSubtree(source);

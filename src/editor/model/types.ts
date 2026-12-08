@@ -2,6 +2,7 @@
  * 数据模型契约，对应设计草案 §5.1–§5.4。
  * 唯一真源是节点树 JSON；DOM 只是投影。
  */
+import type { DeviceBreakpoint } from './devices';
 import type { StyleRule } from './styleSheet';
 import type { SiteTheme } from './theme';
 
@@ -63,6 +64,11 @@ export interface ElementNode {
    * 导出时据此收集片段脚本与片段样式）。
    */
   sourceFragmentId?: string;
+  /**
+   * 组件类型 id（`componentTypes` 注册表）：只作行为标记，结构仍以本节点树为准。
+   * 由识别（导入 / 片段展开）写入，导出时按类型的 `serialize` 写回标记属性。
+   */
+  componentType?: string;
   props?: Record<string, PropValue>;
   slots?: Record<string, Node[]>;
   /** null = 惰性未解析（保留 rawHtml） */
@@ -142,6 +148,8 @@ export interface AssetMeta {
   localized?: boolean;
   alt: string;
   altStatus: 'confirmed' | 'pending' | 'decorative';
+  /** 入库时间（ISO），素材库按它倒序；老工程没有该字段 */
+  createdAt?: string;
 }
 
 export interface Project {
@@ -174,6 +182,10 @@ export interface Project {
    * 只增不减，导出时并进 report.json；老工程缺省按空处理。
    */
   pasteWarnings?: PasteWarning[];
+  /** 自定义设备（宽 / 高 / 媒体条件）：随工程走，重开后顶栏尺寸档仍在 */
+  customDevices?: DeviceBreakpoint[];
+  /** 片段库分类折叠状态：键为分类 id，值 true = 展开；缺省用分类自带的默认值 */
+  libraryOpen?: Record<string, boolean>;
   /**
    * 插件状态段：键为插件的 `storageKey ?? id`，值由插件自己的 `store()` 决定。
    * 只存"跟着这份工程走"的状态（自定义面板的开关、标注数据…），全局偏好仍归 localStorage。

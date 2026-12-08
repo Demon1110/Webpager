@@ -102,7 +102,9 @@ export class KeymapRegistry<E> {
   ): () => void {
     const key = id.trim();
     if (!key) throw new Error('快捷键 id 不能为空');
+    if (!keys || (Array.isArray(keys) && !keys.length)) throw new Error(`快捷键 ${key} 没有绑定任何组合`);
     const combos = (Array.isArray(keys) ? keys : keys.split(',')).map(normalizeCombo).filter(Boolean);
+    if (!combos.length) throw new Error(`快捷键 ${key} 的组合解析为空`);
     const binding: KeyBinding<E> = {
       id: key,
       combos,
@@ -112,8 +114,49 @@ export class KeymapRegistry<E> {
       label: options.label
     };
     this.remove(key);
+    // 组合冲突不阻止注册（后注册者优先），但要在控制台留痕，插件覆盖内置时能查到原因
+    for (const other of this.bindings) {
+      const clash = other.combos.filter((combo) => combos.includes(combo));
+      if (clash.length) console.warn(`[webpager] 快捷键冲突：${key} 覆盖 ${other.id} 的 ${clash.join(', ')}（后注册者优先）`);
+    }
     this.bindings.push(binding);
     return () => this.remove(key);
+  }
+
+  /** GrapesJS `Keymaps.add` 的别名 */
+  add(
+    id: string,
+    keys: string | string[],
+    handler: KeyHandler<E>,
+    options: { force?: boolean; prevent?: boolean; label?: string } = {}
+  ): () => void {
+    return this.register(id, keys, handler, options);
+  }
+
+  /** 改绑定（不存在则新增）：keys / handler / force / prevent 都可单独换 */
+  update(
+    id: string,
+    patch: { keys?: string | string[]; handler?: KeyHandler<E>; force?: boolean; prevent?: boolean; label?: string }
+  ): boolean {
+    const current = this.get(id);
+    if (!current) {
+      if (!patch.keys || !patch.handler) return false;
+      this.register(id, patch.keys, patch.handler, patch);
+      return true;
+    }
+    if (!patch.keys && !patch.handler && patch.force === undefined && patch.prevent === undefined) return false;
+    this.remove(id);
+    this.register(
+      id,
+      patch.keys ?? current.combos,
+      patch.handler ?? current.handler,
+      {
+        force: patch.force ?? current.force,
+        prevent: patch.prevent ?? current.prevent,
+        label: patch.label ?? current.label
+      }
+    );
+    return true;
   }
 
   remove(id: string): boolean {
@@ -123,8 +166,25 @@ export class KeymapRegistry<E> {
     return true;
   }
 
+  removeAll(): void {
+    this.clear();
+  }
+
+  get(id: string): KeyBinding<E> | null {
+    return this.bindings.find((binding) => binding.id === id) ?? null;
+  }
+
+  has(id: string): boolean {
+    return Boolean(this.get(id));
+  }
+
   list(): KeyBinding<E>[] {
     return [...this.bindings];
+  }
+
+  /** GrapesJS `Keymaps.getAll` 的别名 */
+  getAll(): KeyBinding<E>[] {
+    return this.list();
   }
 
   clear(): void {

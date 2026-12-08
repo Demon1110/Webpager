@@ -4,6 +4,7 @@
  */
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
+import { componentTypes } from '../model/components';
 import { devices } from '../model/devices';
 import type { SiteTheme } from '../model/theme';
 import { themeBootScript } from '../model/themeSwitch';
@@ -19,6 +20,8 @@ export interface RenderContext {
   mode: RenderMode;
   nav: Project['nav'];
   assets: Record<string, AssetMeta>;
+  /** 编辑态把资产换成可预览地址（内存字节 → object URL）；导出不传，保持 `assets/<file>` */
+  resolveAssetSrc?: (asset: AssetMeta) => string;
   /** 收集覆盖类声明：nodeId → decls */
   overrides: Map<string, string[]>;
   /**
@@ -74,7 +77,9 @@ function renderImage(node: ElementNode, ctx: RenderContext, classAttr: string, i
   // 外链图：画布用远程 URL 预览，导出改成本地文件（已抓过字节的 localized 才这样分叉）
   const remoteSrc = asset && asset.origin === 'url' && asset.sourceUrl ? asset.sourceUrl : '';
   const useRemote = remoteSrc !== '' && !(asset?.localized && ctx.mode === 'export');
-  const src = asset ? (useRemote ? remoteSrc : `assets/${asset.fileName}`) : node.attrs.src ?? '';
+  // 编辑态允许把内存字节换成 object URL（本地上传的图在画布里才能看见）
+  const resolved = asset && ctx.mode !== 'export' ? ctx.resolveAssetSrc?.(asset) : undefined;
+  const src = asset ? resolved || (useRemote ? remoteSrc : `assets/${asset.fileName}`) : node.attrs.src ?? '';
   const alt = asset ? asset.alt : node.attrs.alt ?? '';
   const sizeAttrs =
     asset && asset.width > 0 && asset.height > 0
@@ -146,10 +151,12 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   const motionAttr = ctx.mode === 'export' && node.anim ? animAttrs(node.anim) : '';
   const navVariant = node.attrs['data-wp-nav'];
   const keepNav = Boolean(navVariant) && ctx.keepNavPlaceholder === true;
+  // 组件类型：导出 / 画布都写回标记属性，保证 HTML 再导入时还能认回同一个类型
+  const attrsSource = { ...node.attrs, ...componentTypes.serializeAttrs(node) };
   const attrs = attrsToHtml(
     navVariant && !keepNav
-      ? Object.fromEntries(Object.entries(node.attrs).filter(([key]) => key !== 'data-wp-nav'))
-      : node.attrs
+      ? Object.fromEntries(Object.entries(attrsSource).filter(([key]) => key !== 'data-wp-nav'))
+      : attrsSource
   );
 
   if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>`;

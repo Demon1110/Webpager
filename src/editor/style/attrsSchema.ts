@@ -216,6 +216,17 @@ export function registerTraits(tag: string, fields: AttrField[], options: { over
   TAG_ATTR_FIELDS[key] = list;
 }
 
+/** 注销一个 trait 字段（'*' 全局字段只从通用表移除） */
+export function removeTrait(tag: string, key: string): boolean {
+  const normalized = key.trim().toLowerCase();
+  const target = tag.toLowerCase() === '*' ? GENERIC_FIELDS : TAG_ATTR_FIELDS[tag.toLowerCase()];
+  if (!target) return false;
+  const index = target.findIndex((field) => field.key === normalized);
+  if (index < 0) return false;
+  target.splice(index, 1);
+  return true;
+}
+
 /** 按类目分组（顺序固定：内容 → 无障碍 → 媒体 → 交互 → 其他 → 自定义类目） */
 export function groupTraits(fields: AttrField[]): { category: AttrCategory; fields: AttrField[] }[] {
   const buckets = new Map<AttrCategory, AttrField[]>();

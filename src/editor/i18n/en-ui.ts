@@ -229,7 +229,7 @@ export const EN_UI_MORE: Record<string, string> = {
   存入并插入画布: 'Save and insert',
   模板预览: 'Template preview',
   存入片段库: 'Save to library',
-  '新增页面（最多 3 个）': 'Add page (max 3)',
+  '新增页面': 'Add page',
   '＋ 子项': '+ Child',
   '还没有导航项，加一条试试。': 'No nav items yet — add one.',
   '＋ 新增导航项': '+ Add nav item',
@@ -538,6 +538,16 @@ Object.assign(EN_UI_MORE, {
   '自建片段': 'My snippets',
   '插件提供': 'From plugins',
   '任意元素': 'Any element',
+  '素材库': 'Assets',
+  '上传图片': 'Upload image',
+  '删除素材': 'Delete asset',
+  '点击插入图片': 'Click to insert image',
+  '引用数': '{count} uses',
+  '还没有素材。上传一张图片，点缩略图即可插入画布。': 'No assets yet. Upload an image, then click its thumbnail to insert it.',
+  '已加入素材库': 'Added {count} to assets',
+  '还有 {count} 处引用，先删掉这些图片节点': '{count} images still use this asset — remove those nodes first',
+  '素材不存在或删除失败': 'Asset not found or could not be deleted',
+  '素材已删除': 'Asset deleted',
   '任意标签，如 figure': 'Any tag, e.g. figure',
   '标签名': 'Tag',
   '插入': 'Insert',
@@ -815,4 +825,30 @@ Object.assign(EN_UI_MORE, {
   '插入轮播': 'Insert carousel',
   '插入移动端抽屉': 'Insert mobile drawer',
   '知道了': 'Got it'
+});
+
+Object.assign(EN_UI_MORE, {
+  '设备管理器': 'Devices',
+  '宽度（px，0 = 自适应）': 'Width (px, 0 = fluid)',
+  '高度（px，0 = 跟随内容）': 'Height (px, 0 = fit content)',
+  '删除设备': 'Remove device',
+  'id，如 2xl': 'id, e.g. 2xl',
+  '标签': 'Label',
+  '宽': 'W',
+  '高（可空）': 'H (optional)',
+  '媒体条件，如 (min-width: 1536px)': 'Media query, e.g. (min-width: 1536px)',
+  '自定义设备的宽高决定顶栏预览档；媒体条件为空时只当纯预览尺寸，不进隐藏档与导出媒体查询。':
+    'Custom width/height drive the top-bar preview size; an empty media query means preview-only and stays out of hidden breakpoints and exported media queries.',
+  '内置设备不能删除': 'Built-in devices cannot be removed',
+  '设备 id 只能用小写字母 / 数字 / 连字符，且以字母开头':
+    'Device id must be lowercase letters / digits / hyphens, starting with a letter',
+  '设备 id 已存在': 'Device id already exists',
+  '仅预览': 'Preview only',
+  '画布宽度': 'Canvas width'
+});
+
+Object.assign(EN_UI_MORE, {
+  '内容片段': 'Content snippets',
+  '导航片段': 'Nav snippets',
+  '展开或收起分类': 'Expand or collapse category'
 });

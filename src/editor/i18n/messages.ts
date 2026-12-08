@@ -28,7 +28,8 @@ const zhCN: Messages = {
     title: '片段库',
     search: '搜索片段',
     searchPlaceholder: '搜索片段…',
-    paste: '粘贴 HTML 建片段'
+    paste: '粘贴 HTML 建片段',
+    panelsAria: '左侧面板'
   },
   tabs: {
     page: '页面设置',
@@ -106,7 +107,8 @@ const enUS: Messages = {
     title: 'Snippets',
     search: 'Search snippets',
     searchPlaceholder: 'Search snippets…',
-    paste: 'Paste HTML as snippet'
+    paste: 'Paste HTML as snippet',
+    panelsAria: 'Left panels'
   },
   tabs: {
     page: 'Page',

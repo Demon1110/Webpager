@@ -1,0 +1,59 @@
+# 左侧面板（Panels）
+
+参考 GrapesJS 的 `Panels` 模块（https://grapesjs.com/docs/api/panels.html）：最左栏不是「所有卡片上下堆叠」，而是**一条图标 dock + 一块内容区**，点图标切换布局；片段、素材、元素各不相同，互不混排。
+
+## 与 GrapesJS 的对照
+
+| GrapesJS | 这里 |
+| --- | --- |
+| 左侧 icon dock，点图标切面板 | `#wp-rail-tabs` 竖排 tab，`editor.setActivePanel(id)` 切换 |
+| `editor.Panels.addPanel({ id, buttons, visible })` | `editor.addPanel({ id, label, icon, visible, order, buttons, render })` |
+| `editor.Panels.getPanels()` / `getPanel(id)` | `editor.getPanels()` / `editor.getPanel(id)` |
+| 当前激活项 | `editor.getActivePanel()`（不可见 / 被删时自动回落第一块可见面板） |
+| `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置三块返回 `false`） |
+| `panel.get('buttons').add({ id, label, command, active, togglable })` | `editor.addPanelButton(panelId, { id, label, command, active, onClick, icon, title, attributes })` |
+| 按钮 `active` 高亮 | `aria-pressed`，渲染时优先取命令 `isActive()`，否则用按钮自身 `active` |
+
+## 结构
+
+- `src/editor/ui/panels.ts`：`PanelManager` + 单例 `panelManager`，方法：`addPanel / removePanel / setPanelVisible / setActivePanel / getActivePanel / getActiveId / addButton / removeButton / setButtonActive / getButton / onChange`。
+- 内置三块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
+  - `library` 片段库：搜索、粘贴建片段、分类折叠与片段卡片；
+  - `assets` 素材库：上传、缩略图、点击插图、删除保护；
+  - `elements` 任意元素：标签网格 + 自定义标签插入。
+- 内容区同一时刻只渲染当前激活面板；`#wp-frag-list` 容器稳定存在，拖拽 / 点击委托不会因切换而失效。
+- 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
+- 插件面板：`order` 控制 tab 顺序（内置 `library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
+- 面板属于运行时注册，和插件方块一样不写进工程文件（工程里只存分类折叠状态）。
+
+## 用法
+
+```ts
+// 面板 + 按钮（命令走命令注册表，state 自动同步高亮）
+editor.addPanel({
+  id: 'marketing',
+  label: '营销工具',
+  icon: '<svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>',
+  order: 20,
+  buttons: [
+    { id: 'grid', label: '栅格检查', command: 'view:grid', icon: '▦' },
+    { id: 'copy', label: '复制页', onClick: (app) => console.log('clicked', app) }
+  ]
+});
+
+// 新增 tab 后切过去显示（addPanel 只加 tab，不抢当前面板）
+editor.setActivePanel('marketing');
+editor.addPanelButton('marketing', { id: 'extra', label: '额外按钮' });
+editor.setPanelButtonActive('marketing', 'extra', true);
+editor.setPanelVisible('marketing', false);
+```
+
+- 按钮点击顺序：有 `command` → `editor.runCommand(command)`（失败 toast 提示命令未注册 / 执行失败）；否则调用 `onClick(editor)`，异常被隔离并打印控制台。
+- 每次点击后面板重绘一次（命令按钮的高亮随之更新）；命令状态变化（`command:state` 事件）也会在存在命令按钮时重绘。
+- 隐藏当前激活面板会回落到第一块可见面板；重新设为可见不会自动切回，需再 `setActivePanel`。
+- `panelManager.onChange` 同时覆盖「加面板 / 切面板 / 按钮状态」，`destroy()` 时注销。
+
+## 验证
+
+- `npx tsc --noEmit` 通过；`npx vitest run` 全量通过（`tests/panels.test.ts` 9 例 + `tests/assets.test.ts` 7 例）。
+- 覆盖：内置三 tab、默认只渲染 library、图标点击切换（assets 隐藏搜索 / 粘贴）、插件面板切过去才渲染、命令按钮 `run/stop` 与 `aria-pressed`、`onClick`、隐藏回落与移除、激活 API 与变更通知。

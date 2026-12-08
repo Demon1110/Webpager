@@ -83,7 +83,7 @@ function listForInsert(container: Node, slot?: string): Node[] | null {
     container.slots[slot] ??= [];
     return container.slots[slot];
   }
-  return container.children;
+  return (container.children ??= []);
 }
 
 function findListByParent(root: Node, parentId: string, slot?: string): Node[] | null {
