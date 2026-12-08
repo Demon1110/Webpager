@@ -17,7 +17,10 @@
 import type { ElementNode, Node } from './types';
 
 export interface ComponentCapabilities {
+  /** 能否从画布里被拖走 */
   draggable: boolean;
+  /** 能否接收别的块 / 节点拖进来（页面根永远例外） */
+  droppable: boolean;
   copyable: boolean;
   removable: boolean;
   styleable: boolean;
@@ -26,6 +29,7 @@ export interface ComponentCapabilities {
 
 export const DEFAULT_CAPABILITIES: ComponentCapabilities = {
   draggable: true,
+  droppable: false,
   copyable: true,
   removable: true,
   styleable: true,
@@ -38,9 +42,26 @@ export interface ComponentHookContext {
   type: ComponentTypeDefinition;
 }
 
+export interface ComponentBlockDefinition {
+  /** 在 Blocks 面板里显示的名字；缺省用类型 label */
+  label?: string;
+  /** 分类 id，或直接给 `{ id, label, open }`（与 GrapesJS Block 的 category 一致） */
+  category?: string | { id: string; label?: string; open?: boolean };
+  /** 分类内的二级分组（可选） */
+  group?: string;
+  /** 排序权重，越小越靠前 */
+  order?: number;
+  /** 面板图标（SVG 片段 / HTML） */
+  icon?: string;
+}
+
 export interface ComponentTypeDefinition {
   id: string;
   label?: string;
+  /** 有 block 的类型才会出现在 Blocks 面板，并且可以被点击 / 拖拽插入 */
+  block?: ComponentBlockDefinition;
+  /** 插入时展开成节点的 HTML 模板（纯模板，不再有片段参数 / slot） */
+  templateHtml?: string;
   /** 识别标记：属性名 + 可选值（值缺省 = 只要有这个属性就算） */
   marker?: { attr: string; value?: string };
   /** 更细的识别条件（标记之外），与 marker 是"或"关系 */
@@ -113,12 +134,21 @@ class ComponentTypeRegistry {
       const explicit = this.types.get(node.componentType);
       if (explicit) return explicit;
     }
+    // 1. 显式 marker 最优先（插件 / 行为组件不会被通用标签类型抢走）
     for (const type of this.types.values()) {
-      if (type.marker) {
-        const value = node.attrs[type.marker.attr];
-        if (value !== undefined && (type.marker.value === undefined || value === type.marker.value)) return type;
-      }
-      if (type.isComponent?.(node)) return type;
+      if (!type.marker) continue;
+      const value = node.attrs[type.marker.attr];
+      if (value !== undefined && (type.marker.value === undefined || value === type.marker.value)) return type;
+    }
+    // 2. 插件注册的自定义 isComponent 优先于内置的通用元素类型
+    for (const type of this.types.values()) {
+      if (type.builtin || !type.isComponent) continue;
+      if (type.isComponent(node)) return type;
+    }
+    // 3. 最后才是内置通用元素类型（div / p / span / img 等）
+    for (const type of this.types.values()) {
+      if (!type.builtin || !type.isComponent) continue;
+      if (type.isComponent(node)) return type;
     }
     return null;
   }
@@ -164,11 +194,15 @@ class ComponentTypeRegistry {
 
   capabilitiesOf(node: ElementNode): ComponentCapabilities {
     const type = this.resolve(node);
-    return { ...DEFAULT_CAPABILITIES, ...(type?.capabilities ?? {}) };
+    if (!type) {
+      // 未注册节点不能拖拽、不能被拖入，但删除 / 复制等编辑能力保持可用
+      return { ...DEFAULT_CAPABILITIES, draggable: false, droppable: false };
+    }
+    return { ...DEFAULT_CAPABILITIES, ...(type.capabilities ?? {}) };
   }
 
   can(node: Node | null | undefined, capability: keyof ComponentCapabilities): boolean {
-    if (!node || node.kind !== 'element') return true;
+    if (!node || node.kind !== 'element') return false;
     return this.capabilitiesOf(node)[capability];
   }
 

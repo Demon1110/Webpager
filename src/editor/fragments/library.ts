@@ -17,7 +17,8 @@
  * - 插件可以 `registerLibraryItem()` 往库里塞自己的条目，`renderRail` 自动多出一个分类；
  * - 分类的折叠状态由 `blockManager` 持有，UI 切换后写回工程，刷新保持。
  */
-import { BASIC_COMPONENTS } from './basicComponents';
+import type { ComponentTypeDefinition } from '../model/components';
+import { componentBlocks } from '../model/defaultComponents';
 import { BUILTIN_FRAGMENTS, getCustomFragments, type BuiltinFragment } from './registry';
 
 export type LibraryOrigin = 'basic' | 'builtin' | 'custom' | 'plugin';
@@ -45,7 +46,12 @@ export interface LibraryItem {
   kind: 'component' | 'fragment';
   searchText: string;
   removable: boolean;
-  fragment: BuiltinFragment;
+  /** 片段条目才有；组件块从这里拿不到模板，插入走 `componentType` */
+  fragment?: BuiltinFragment;
+  /** 组件条目的类型 id（`data-component`） */
+  componentType?: string;
+  /** 面板图标（组件块自带；片段用分类图标兜底） */
+  icon?: string;
 }
 
 export interface LibraryItemInput {
@@ -195,16 +201,28 @@ export function registerLibraryItem(input: LibraryItemInput): () => void {
   };
 }
 
+/** 组件类型 → 库条目（GrapesJS 的 Block 由 Component 类型自带 block 元数据生成） */
+export function toComponentLibraryItem(type: ComponentTypeDefinition): LibraryItem {
+  const block = type.block!;
+  const category = block.category;
+  const categoryId = typeof category === 'string' ? category : category?.id ?? 'basic';
+  return {
+    id: type.id,
+    label: block.label ?? type.label ?? type.id,
+    group: block.group ?? categoryId,
+    category: categoryId,
+    origin: 'basic',
+    kind: 'component',
+    searchText: [type.id, type.label, block.label, block.group, categoryId].filter(Boolean).join(' ').toLowerCase(),
+    removable: false,
+    componentType: type.id,
+    icon: block.icon
+  };
+}
+
 export function libraryItems(): LibraryItem[] {
   return [
-    ...BASIC_COMPONENTS.map((component) =>
-      toLibraryItem(component, 'basic', {
-        kind: 'component',
-        group: component.category,
-        category: 'basic',
-        searchText: `${component.name} ${component.category} ${component.id}`
-      })
-    ),
+    ...componentBlocks().map((type) => toComponentLibraryItem(type)),
     ...BUILTIN_FRAGMENTS.map((fragment) =>
       toLibraryItem(fragment, 'builtin', { category: fragment.group === 'nav' ? 'nav' : 'content' })
     ),

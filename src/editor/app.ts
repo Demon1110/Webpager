@@ -32,6 +32,7 @@ import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
 import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
 import { CodeGeneratorRegistry } from './export/generators';
+import { createComponentInstance } from './fragments/componentInstance';
 import { createFragmentFromHtml, createFragmentFromTemplate } from './fragments/createFromHtml';
 import { addCustomFragment, loadCustomFragments, removeCustomFragment } from './fragments/customStore';
 import { expandFragment } from './fragments/expand';
@@ -50,7 +51,6 @@ import {
     createElementNode,
     createEmptyProject,
     findNode,
-    newNavItemId,
     newNodeId,
     pathOf,
     resolvePath
@@ -83,7 +83,7 @@ import {
     type ThemeScheme
 } from './model/theme';
 import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
-import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, NavItem, Node, Page, PageNode, PasteWarning, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
 import { defaultAnim, MOTION_EASINGS, MOTION_JS, MOTION_PRESETS, MOTION_TRIGGERS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
@@ -98,6 +98,8 @@ import { CSS_FIELDS, CSS_GROUPS, cssField, isKnownCssProp, isValidCssValue, regi
 import { baseCss, buildBaseCss } from './styles/base';
 import { groupKey, parseUtilityClass } from './tailwind/parseUtilityClass';
 import { generateUtilityCss, mountTailwindRuntime, ruleForClass, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { HeaderView } from './ui/header';
+import { PagesView } from './ui/pages';
 import { panelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { validate } from './validate/validators';
@@ -310,9 +312,10 @@ export class EditorApp {
 
   private readonly canvas: HTMLElement;
   private readonly inspector: HTMLElement;
-  private readonly statusEl: HTMLElement;
-  private readonly undoBtn: HTMLButtonElement;
-  private readonly redoBtn: HTMLButtonElement;
+  /** 顶栏视图：工程名 / 撤销重做 / 导入导出 / 状态文本 */
+  private readonly header: HeaderView;
+  /** 页面视图：页面页签 + 导航编辑器 */
+  private readonly pagesView: PagesView;
   /** 画布上的悬浮工具条（GrapesJS 式），常驻 body，随选中节点定位 */
   private floatBar: HTMLElement | null = null;
   private floatMenu: HTMLElement | null = null;
@@ -503,12 +506,42 @@ export class EditorApp {
     setCustomFragments(loadCustomFragments());
     // 宿主配置里的自定义设备先注册，顶栏分段控件才能带上它们（必须在 shell 之前）
     for (const device of this.config.devices) registerDevice(device);
+    // 视图只拿到窄端口（读状态 / 发意图），不认识 EditorApp 的私有状态
+    this.header = new HeaderView({
+      t: (path, params) => this.t(path, params),
+      projectName: () => this.project.name,
+      renameProject: (name) => {
+        this.project.name = name || '未命名站点';
+        this.persist();
+        this.setStatus(this.t('header.saved'));
+      },
+      canUndo: () => this.history.canUndo,
+      canRedo: () => this.history.canRedo,
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      openPaste: () => this.openPasteDialog(),
+      importJson: () => this.must<HTMLInputElement>('#wp-file-json').click(),
+      exportJson: () => {
+        downloadBlob(downloadProject(this.project), projectFileName(this.project));
+        this.toast('工程 JSON 已导出');
+      },
+      exportSite: () => void this.exportSite(),
+      fingerprint: () => void this.runFingerprint()
+    });
+    this.pagesView = new PagesView({
+      t: (path, params) => this.t(path, params),
+      pages: () => this.project.pages,
+      currentPageId: () => this.page().id,
+      selectPage: (id) => this.Pages.select(id),
+      addPage: () => this.Pages.add(),
+      nav: () => this.project.nav,
+      commitNav: (mutate) => this.commitSnapshot('nav', mutate, true),
+      toast: (text) => this.toast(text)
+    });
     this.root.innerHTML = this.shell();
     this.canvas = this.must<HTMLElement>('#wp-canvas');
     this.inspector = this.must<HTMLElement>('#wp-inspector');
-    this.statusEl = this.must<HTMLElement>('#wp-status');
-    this.undoBtn = this.must<HTMLButtonElement>('#wp-undo');
-    this.redoBtn = this.must<HTMLButtonElement>('#wp-redo');
+    this.header.mount(this.root);
 
     this.baseText = buildBaseCss(this.project.theme);
     injectBaseCss(document, this.baseText);
@@ -522,6 +555,12 @@ export class EditorApp {
       pathOf: (nodeId) => this.pathOf(nodeId),
       findNode: (nodeId) => this.nodeOf(nodeId),
       rootInfo: () => ({ id: this.page().root.id, count: this.page().root.children?.length ?? 0 }),
+      canDragNode: (nodeId) => componentTypes.can(this.nodeOf(nodeId), 'draggable'),
+      canDropInto: (nodeId) => {
+        // 页面根永远可以接收块；其余容器必须是已注册且 droppable 的组件
+        if (nodeId === this.page().root.id) return true;
+        return componentTypes.can(this.nodeOf(nodeId), 'droppable');
+      },
       onDrop: (payload, target) => this.drop(payload, target),
       onDragStateChange: (active) => {
         this.canvas.dataset.dragging = String(active);
@@ -804,15 +843,22 @@ export class EditorApp {
    */  registerComponentType(definition: ComponentTypeDefinition, options: { override?: boolean } = {}): boolean {
     const ok = componentTypes.register(definition, options);
     if (ok) {
+      const category = definition.block?.category;
+      if (category && typeof category !== 'string') {
+        blockManager.addCategory({ id: category.id, label: category.label, open: category.open });
+      }
       // 新类型可能命中现有节点：补打标后重绘
       for (const page of this.project.pages) componentTypes.recognize(page.root);
+      this.renderRail();
       this.render();
     }
     return ok;
   }
 
   unregisterComponentType(id: string): boolean {
-    return componentTypes.unregister(id);
+    const ok = componentTypes.unregister(id);
+    if (ok) this.renderRail();
+    return ok;
   }
 
   /** 已注册的组件类型（插件可据此判断是否已有同名类型） */
@@ -1039,6 +1085,18 @@ export class EditorApp {
       }
     });
 
+    this.commands.register('component:insert', {
+      label: '插入组件块',
+      run: (_editor, args) => {
+        const payload = typeof args === 'string' ? { type: args } : ((args ?? {}) as { type?: string; containerId?: string; index?: number });
+        const typeId = payload.type?.trim();
+        const containerId = payload.containerId ?? this.page().root.id;
+        if (!typeId || !componentTypes.get(typeId)?.templateHtml || !this.pathOf(containerId)) return false;
+        this.insertComponent(typeId, containerId, payload.index);
+        return true;
+      }
+    });
+
     this.commands.register('fragment:insert', {
       label: '插入片段',
       run: (_editor, args) => {
@@ -1171,8 +1229,7 @@ export class EditorApp {
   // ---------- 公开 API 的宿主实现 ----------
 
   private renderHistoryButtons(): void {
-    this.undoBtn.disabled = !this.history.canUndo;
-    this.redoBtn.disabled = !this.history.canRedo;
+    this.header.updateHistory();
   }
 
   /** 自定义设备落盘（内置档不写） */
@@ -1268,28 +1325,7 @@ export class EditorApp {
 
   private shell(): string {
     return `
-    <div class="wp-header">
-      <span class="wp-brand"><span class="wp-brand-mark">W</span>Webpager</span>
-      <input id="wp-project-name" class="wp-project-name" aria-label="${escapeAttr(this.t('工程名称'))}" value="${escapeAttr(this.project.name)}">
-      <span id="wp-status" class="wp-status">${escapeHtml(this.t('header.saved'))}</span>
-      <span class="wp-header-spacer"></span>
-      <div class="wp-actions">
-        <button id="wp-undo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(this.t('header.undo'))}" title="${escapeAttr(
-          this.t('header.undo')
-        )} ⌘Z">${ICON.undo}</button>
-        <button id="wp-redo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(this.t('header.redo'))}" title="${escapeAttr(
-          this.t('header.redo')
-        )} ⇧⌘Z">${ICON.redo}</button>
-        <button id="wp-paste" class="wp-btn" type="button">${ICON.paste} ${escapeHtml(this.t('header.pasteFragment'))}</button>
-        <button id="wp-import" class="wp-btn" type="button">${ICON.upload} ${escapeHtml(this.t('header.importProject'))}</button>
-        <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} ${escapeHtml(this.t('header.exportProject'))}</button>
-        <button id="wp-fingerprint" class="wp-btn" type="button">${ICON.target} 几何指纹</button>
-        <button id="wp-export" class="wp-btn wp-btn--primary" type="button">${ICON.package} ${escapeHtml(
-          this.t('header.exportSite')
-        )}</button>
-        <span id="wp-header-slot" class="wp-header-slot"></span>
-      </div>
-    </div>
+    ${this.header.html()}
 
     <aside class="wp-rail">
       <nav class="wp-rail-tabs" id="wp-rail-tabs" role="tablist" aria-orientation="vertical" aria-label="${escapeAttr(
@@ -1327,30 +1363,23 @@ export class EditorApp {
   }
 
   private bindChrome(): void {
-    this.must<HTMLInputElement>('#wp-project-name').addEventListener('change', (event) => {
-      const value = (event.target as HTMLInputElement).value.trim();
-      this.project.name = value || '未命名站点';
-      this.persist();
-      this.setStatus(this.t('header.saved'));
-    });
+    // 顶栏的绑定在 `HeaderView.mount()` 里（工程名 / 撤销重做 / 导入导出 / 指纹）
 
-    this.undoBtn.addEventListener('click', () => this.undo());
-    this.redoBtn.addEventListener('click', () => this.redo());
-
-    // 片段：点击插入到根末尾；指针拖动作为补充
+    // 片段 / 组件块：点击插入到根末尾；指针拖动作为补充
     this.must<HTMLElement>('#wp-frag-list').addEventListener('pointerdown', (event) => {
       const target = event.target as HTMLElement;
       if (target.closest('[data-frag-del]')) return;
-      const card = target.closest<HTMLElement>('[data-fragment]');
+      const componentCard = target.closest<HTMLElement>('[data-component]');
+      const card = componentCard ?? target.closest<HTMLElement>('[data-fragment]');
       if (!card) return;
-      const fragmentId = card.dataset.fragment!;
       event.preventDefault();
-      this.drag.start(event, {
-        kind: 'fragment',
-        fragmentId,
-        label: card.querySelector<HTMLElement>('.wp-frag-name, .wp-comp-name')?.textContent?.trim() || undefined,
-        icon: card.querySelector<HTMLElement>('.wp-frag-thumb, .wp-comp-ico')?.innerHTML
-      });
+      const name = card.querySelector<HTMLElement>('.wp-frag-name, .wp-comp-name')?.textContent?.trim() || undefined;
+      const glyph = card.querySelector<HTMLElement>('.wp-frag-thumb, .wp-comp-ico')?.innerHTML;
+      if (componentCard) {
+        this.drag.start(event, { kind: 'component', componentType: componentCard.dataset.component!, label: name, icon: glyph });
+        return;
+      }
+      this.drag.start(event, { kind: 'fragment', fragmentId: card.dataset.fragment!, label: name, icon: glyph });
     });
     this.must<HTMLElement>('#wp-frag-list').addEventListener('click', (event) => {
       const target = event.target as HTMLElement;
@@ -1388,6 +1417,11 @@ export class EditorApp {
         this.Assets.insert(assetTile.dataset.asset!);
         return;
       }
+      const componentCard = target.closest<HTMLElement>('[data-component]');
+      if (componentCard) {
+        this.insertComponent(componentCard.dataset.component!, this.page().root.id, undefined);
+        return;
+      }
       const card = target.closest<HTMLElement>('[data-fragment]');
       if (!card) {
         if (target.closest('#wp-el-insert')) {
@@ -1410,13 +1444,18 @@ export class EditorApp {
         this.Assets.insert(asset.dataset.asset!);
         return;
       }
+      const componentCard = (event.target as HTMLElement).closest<HTMLElement>('[data-component]');
+      if (componentCard) {
+        event.preventDefault();
+        this.insertComponent(componentCard.dataset.component!, this.page().root.id, undefined);
+        return;
+      }
       const card = (event.target as HTMLElement).closest<HTMLElement>('[data-fragment]');
       if (!card) return;
       event.preventDefault();
       this.insertFragment(card.dataset.fragment!, this.page().root.id, undefined);
     });
 
-    this.must<HTMLButtonElement>('#wp-paste').addEventListener('click', () => this.openPasteDialog());
     this.must<HTMLButtonElement>('#wp-rail-paste').addEventListener('click', () => this.openPasteDialog());
     this.must<HTMLElement>('#wp-rail-tabs').addEventListener('click', (event) => {
       const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-panel-tab]');
@@ -1473,15 +1512,7 @@ export class EditorApp {
       this.drag.start(event, { kind: 'node', nodeId: target.dataset.wpId! });
     });
 
-    this.must<HTMLButtonElement>('#wp-export').addEventListener('click', () => void this.exportSite());
-    this.must<HTMLButtonElement>('#wp-save-json').addEventListener('click', () => {
-      downloadBlob(downloadProject(this.project), projectFileName(this.project));
-      this.toast('工程 JSON 已导出');
-    });
-    this.must<HTMLButtonElement>('#wp-fingerprint').addEventListener('click', () => void this.runFingerprint());
-
     const jsonInput = this.must<HTMLInputElement>('#wp-file-json');
-    this.must<HTMLButtonElement>('#wp-import').addEventListener('click', () => jsonInput.click());
     jsonInput.addEventListener('change', async () => {
       const file = jsonInput.files?.[0];
       jsonInput.value = '';
@@ -1907,6 +1938,16 @@ export class EditorApp {
     this.render();
   }
 
+  /** 插入一个已注册的 Component 块（模板直接展开成普通节点） */
+  private insertComponent(typeId: string, containerId: string, index?: number): void {
+    const type = componentTypes.get(typeId);
+    const node = createComponentInstance(typeId);
+    const parentPath = this.pathOf(containerId);
+    if (!type || !node || !parentPath) return;
+    this.commit(this.t('插入 {name}', { name: type.block?.label ?? type.label ?? typeId }), [{ op: 'insert', path: parentPath, index, after: node }]);
+    this.selectedId = node.id;
+    this.render();
+  }
   /** 插入一个空元素节点（任意标签名），这是"任意元素皆可为节点"的入口 */
   private insertElement(tag: string, containerId: string, slot: string | undefined, index?: number): void {
     const name = tag.trim().toLowerCase();
@@ -1942,6 +1983,10 @@ export class EditorApp {
   private drop(payload: DragPayload, target: { parentPath: string[]; index: number; slot?: string }): void {
     const containerId = target.parentPath.at(-1);
     if (!containerId) return;
+    if (payload.kind === 'component' && payload.componentType) {
+      this.insertComponent(payload.componentType, containerId, target.index);
+      return;
+    }
     if (payload.kind === 'fragment' && payload.fragmentId) {
       this.insertFragment(payload.fragmentId, containerId, target.slot, target.index);
       return;
@@ -2475,8 +2520,7 @@ export class EditorApp {
     classMeta.title = missing.length
       ? `以下类名没有生成规则（拼写不对或运行时未支持）：\n${missing.slice(0, 30).join('\n')}${missing.length > 30 ? `\n… 共 ${missing.length} 个` : ''}`
       : '画布内所有类名都已生成规则';
-    this.undoBtn.disabled = !this.history.canUndo;
-    this.redoBtn.disabled = !this.history.canRedo;
+    this.header.updateHistory();
     this.renderPages();
     this.refreshSpots('frame');
   }
@@ -2690,22 +2734,28 @@ export class EditorApp {
     if (this.lifecycle.is('destroyed')) return;
     const host = this.must<HTMLElement>('#wp-frag-list');
 
-    const card = (item: LibraryItem) => `
+    const card = (item: LibraryItem) => {
+      if (item.kind === 'component') return tile(item);
+      return `
       <div class="wp-frag" data-fragment="${item.id}" role="button" tabindex="0" title="${escapeAttr(this.t('拖到画布或点击插入'))}">
-        <span class="wp-frag-thumb">${iconOf(item.group)}</span>
+        <span class="wp-frag-thumb">${item.icon ?? iconOf(item.group)}</span>
         <span class="wp-frag-body">
           <span class="wp-frag-name">${escapeHtml(this.t(item.label))}</span>
-          <span class="wp-frag-meta">${escapeHtml(this.t(item.group))} · ${this.t('片段参数数', { count: item.fragment.params.length })}${
-            item.fragment.slots.length ? ` · ${this.t('片段插槽数', { count: item.fragment.slots.length })}` : ''
+          <span class="wp-frag-meta">${escapeHtml(this.t(item.group))} · ${this.t('片段参数数', { count: item.fragment?.params.length ?? 0 })}${
+            item.fragment?.slots.length ? ` · ${this.t('片段插槽数', { count: item.fragment.slots.length })}` : ''
           }</span>
         </span>
         ${item.removable ? `<button class="wp-frag-del" type="button" data-frag-del="${item.id}" aria-label="${escapeAttr(this.t('删除片段'))} ${escapeAttr(item.label)}">×</button>` : ''}
       </div>`;
+    };
 
     const tile = (item: LibraryItem) => `
-      <div class="wp-comp" data-fragment="${item.id}" data-cat="${escapeAttr(item.group)}" role="button" tabindex="0" title="${escapeAttr(this.t('点击插入或拖到画布'))}">
-        <span class="wp-comp-ico">${iconOf(item.group)}</span>
-        <span class="wp-comp-name">${escapeHtml(this.t(item.label))}</span>
+      <div class="${item.kind === 'component' ? 'wp-comp' : 'wp-frag'} ${item.kind === 'component' ? 'wp-comp--block' : ''}"
+        ${item.kind === 'component' ? `data-component="${item.componentType}"` : `data-fragment="${item.id}"`}
+        data-cat="${escapeAttr(item.group)}" role="button" tabindex="0"
+        aria-label="${escapeAttr(this.t(item.label))}" title="${escapeAttr(this.t('点击插入或拖到画布'))}">
+        <span class="${item.kind === 'component' ? 'wp-comp-ico' : 'wp-frag-thumb'}">${item.icon ?? iconOf(item.group)}</span>
+        <span class="${item.kind === 'component' ? 'wp-comp-name' : 'wp-frag-name'}">${escapeHtml(this.t(item.label))}</span>
       </div>`;
 
     const categories = blockManager.getCategories();
@@ -2717,13 +2767,7 @@ export class EditorApp {
         if (!catItems.length && category.id !== 'custom') return '';
         const body =
           category.id === 'basic'
-            ? `<div class="wp-comp-grid">${[...new Set(catItems.map((item) => item.group))]
-                .map(
-                  (group) => `
-              <div class="wp-comp-cat" data-cat-label="${escapeAttr(group)}">${escapeHtml(this.t(group))}</div>
-              ${catItems.filter((item) => item.group === group).map(tile).join('')}`
-                )
-                .join('')}</div>`
+            ? `<div class="wp-comp-grid">${catItems.map(tile).join('')}</div>`
             : catItems.length
               ? catItems.map(card).join('')
               : `<p class="wp-frag-empty">${this.t('把 Tailblocks 的 HTML 粘进来，就能存成自己的片段。')}</p>`;
@@ -2927,8 +2971,9 @@ export class EditorApp {
 
   private applyFragFilter(raw: string): void {
     const keyword = raw.trim().toLowerCase();
-    for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment]')) {
-      const item = libraryItem(card.dataset.fragment!);
+    for (const card of this.root.querySelectorAll<HTMLElement>('[data-fragment], [data-component]')) {
+      const id = card.dataset.fragment ?? card.dataset.component!;
+      const item = libraryItem(id);
       const haystack = `${item?.searchText ?? ''} ${card.dataset.cat ?? ''}`.toLowerCase();
       const hit = !keyword || haystack.includes(keyword);
       card.style.display = hit ? '' : 'none';
@@ -2940,7 +2985,7 @@ export class EditorApp {
       label.style.display = visible ? '' : 'none';
     }
     for (const section of this.root.querySelectorAll<HTMLElement>('.wp-rail-sec[data-filterable="1"]')) {
-      const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment]')].some((card) => card.style.display !== 'none');
+      const visible = [...section.querySelectorAll<HTMLElement>('[data-fragment], [data-component]')].some((card) => card.style.display !== 'none');
       const toggle = section.querySelector<HTMLElement>('[data-cat-toggle]');
       const body = section.querySelector<HTMLElement>('.wp-rail-body');
       const category = toggle?.dataset.catToggle;
@@ -3217,22 +3262,7 @@ export class EditorApp {
 
   // ---------- 页面与导航 ----------
   private renderPages(): void {
-    const host = this.must<HTMLElement>('#wp-pages');
-    const tabs = this.project.pages
-      .map(
-        (page) =>
-          `<button class="wp-page-tab" type="button" role="tab" aria-selected="${page.id === this.page().id}" data-page="${page.id}">${escapeHtml(
-            page.title || '未命名页面'
-          )}<span class="wp-page-path">${escapeHtml(page.path)}</span></button>`
-      )
-      .join('');
-    const add = `<button class="wp-page-add" type="button" id="wp-add-page" title="${escapeAttr(this.t('新增页面'))}">＋</button>`;
-    host.innerHTML = tabs + add;
-
-    for (const button of host.querySelectorAll<HTMLElement>('[data-page]')) {
-      button.addEventListener('click', () => this.Pages.select(button.dataset.page!));
-    }
-    host.querySelector('#wp-add-page')?.addEventListener('click', () => this.addPage());
+    this.pagesView.renderTabs(this.root);
   }
 
   private selectPage(id: string): void {
@@ -3245,10 +3275,6 @@ export class EditorApp {
     if (previous !== id) this.events.emit('editor:page-selected', { pageId: id, previous });
   }
 
-  private addPage(): void {
-    this.Pages.add();
-  }
-
   private removePage(pageId: string): void {
     this.Pages.remove(pageId);
   }
@@ -3257,102 +3283,12 @@ export class EditorApp {
     this.Pages.update(pageId, patch);
   }
 
-  private navRow(item: NavItem, depth: number): string {
-    const isGroup = item.href.trim() === '';
-    return `<div class="wp-nav-row" data-nav="${item.id}">
-      <div class="wp-nav-fields">
-        <input class="wp-input" data-nav-label placeholder="${escapeAttr(this.t('标签'))}" value="${escapeAttr(item.label)}">
-        <input class="wp-input" data-nav-href placeholder="${escapeAttr(this.t(depth === 0 ? '/ 或 https://…（留空=分组）' : '/page.html'))}" value="${escapeAttr(item.href)}">
-        <button class="wp-icon-btn" type="button" data-nav-del aria-label="${escapeAttr(this.t('删除导航项'))}">×</button>
-      </div>
-      <div class="wp-nav-actions">
-        ${depth === 0 ? `<button class="wp-btn wp-btn--ghost" type="button" data-nav-add-child>${this.t('＋ 子项')}</button>` : ''}
-        ${isGroup ? `<span class="wp-chip">${this.t('分组')}</span>` : ''}
-      </div>
-      ${item.children.length ? `<div class="wp-nav-children">${item.children.map((child) => this.navRow(child, depth + 1)).join('')}</div>` : ''}
-    </div>`;
-  }
-
   private navEditorHtml(): string {
-    const rows = this.project.nav.map((item) => this.navRow(item, 0)).join('');
-    return `<details class="wp-section" ${this.project.nav.length ? '' : 'open'}><summary>${this.t('section.nav')} <span class="wp-chip">${this.t(
-      '导航项数',
-      { count: countNav(this.project.nav) }
-    )}</span></summary><div class="wp-section-body">
-      <div id="wp-nav-list" class="wp-nav-list">${rows || `<span class="wp-empty-hint">${this.t('还没有导航项，加一条试试。')}</span>`}</div>
-      <button class="wp-btn" type="button" id="wp-nav-add">${this.t('＋ 新增导航项')}</button>
-      <span class="wp-empty-hint">${this.t('导航是唯一真源：顶部导航、页脚、移动抽屉同时读它。')}</span>
-    </div></details>`;
+    return this.pagesView.navEditorHtml();
   }
 
   private bindNavEditor(): void {
-    const list = this.inspector.querySelector('#wp-nav-list');
-    if (!list) return;
-
-    const findNav = (id: string): NavItem | null => {
-      const visit = (items: NavItem[]): NavItem | null => {
-        for (const item of items) {
-          if (item.id === id) return item;
-          const hit = visit(item.children);
-          if (hit) return hit;
-        }
-        return null;
-      };
-      return visit(this.project.nav);
-    };
-
-    for (const row of list.querySelectorAll<HTMLElement>('[data-nav]')) {
-      const id = row.dataset.nav!;
-      const label = row.querySelector<HTMLInputElement>('[data-nav-label]');
-      const href = row.querySelector<HTMLInputElement>('[data-nav-href]');
-      label?.addEventListener('change', () => {
-        if (!label.value.trim()) {
-          this.toast('导航标签不能为空');
-          label.value = findNav(id)?.label ?? '';
-          return;
-        }
-        this.commitSnapshot('nav', () => {
-          const item = findNav(id);
-          if (item) item.label = label.value.trim();
-        }, true);
-      });
-      href?.addEventListener('change', () => {
-        this.commitSnapshot('nav', () => {
-          const item = findNav(id);
-          if (item) item.href = href.value.trim();
-        }, true);
-      });
-      row.querySelector('[data-nav-del]')?.addEventListener('click', () => {
-        this.commitSnapshot('nav', () => {
-          const remove = (items: NavItem[]): NavItem[] =>
-            items
-              .filter((item) => item.id !== id)
-              .map((item) => ({ ...item, children: remove(item.children) }));
-          this.project.nav = remove(this.project.nav);
-        });
-      });
-      row.querySelector('[data-nav-add-child]')?.addEventListener('click', () => {
-        this.commitSnapshot('nav', () => {
-          const item = findNav(id);
-          if (!item) return;
-          if (item.children.length >= 5) {
-            this.toast('每组最多 5 个子项');
-            return;
-          }
-          item.children.push({ id: newNavItemId(), label: '新子项', href: '/', children: [] });
-        });
-      });
-    }
-
-    this.inspector.querySelector('#wp-nav-add')?.addEventListener('click', () => {
-      this.commitSnapshot('nav', () => {
-        if (this.project.nav.length >= 8) {
-          this.toast('导航项最多 8 条');
-          return;
-        }
-        this.project.nav.push({ id: newNavItemId(), label: '新导航', href: '/', children: [] });
-      });
-    });
+    this.pagesView.bindNav(this.inspector);
   }
 
   /** 样式集面板：本页规则 + 全局规则，可改选择器 / 改声明 / 删规则 / 新增 */
@@ -5231,21 +5167,7 @@ export class EditorApp {
     if (!locale || locale === this.i18n.getLocale()) return;
     this.i18n.setLocale(locale);
     document.documentElement.lang = locale;
-    const button = (id: string, html: string) => {
-      const el = this.root.querySelector<HTMLElement>(`#${id}`);
-      if (el) el.innerHTML = html;
-    };
-    button('wp-paste', `${ICON.paste} ${escapeHtml(this.t('header.pasteFragment'))}`);
-    button('wp-import', `${ICON.upload} ${escapeHtml(this.t('header.importProject'))}`);
-    button('wp-save-json', `${ICON.download} ${escapeHtml(this.t('header.exportProject'))}`);
-    button('wp-export', `${ICON.package} ${escapeHtml(this.t('header.exportSite'))}`);
-    for (const [id, key] of [['wp-undo', 'header.undo'], ['wp-redo', 'header.redo']] as const) {
-      const el = this.root.querySelector<HTMLElement>(`#${id}`);
-      if (el) {
-        el.setAttribute('aria-label', this.t(key));
-        el.title = this.t(key);
-      }
-    }
+    this.header.relabel();
     this.setStatus(this.t('header.saved'));
     this.render();
   }
@@ -5253,9 +5175,7 @@ export class EditorApp {
   // ---------- 提示 ----------
 
   private setStatus(text: string, tone?: 'dirty' | 'error'): void {
-    this.statusEl.textContent = text;
-    if (tone) this.statusEl.dataset.tone = tone;
-    else delete this.statusEl.dataset.tone;
+    this.header.setStatus(text, tone);
   }
 
   private toast(text: string): void {
@@ -5283,16 +5203,6 @@ export class EditorApp {
 }
 
 // ---------- 工具 ----------
-
-const ICON = {
-  undo: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg>`,
-  redo: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h4"/></svg>`,
-  upload: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>`,
-  download: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>`,
-  target: `<svg class="wp-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>`,
-  package: `<svg class="wp-icon" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>`,
-  paste: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M9 4h6v3H9z"/><path d="M10 12h4M10 16h4"/></svg>`
-};
 
 function iconOf(group: string): string {
   const paths: Record<string, string> = {
@@ -5380,10 +5290,6 @@ function countNodes(node: Node): number {
   for (const child of node.children ?? []) total += countNodes(child);
   for (const list of Object.values(node.slots ?? {})) for (const child of list) total += countNodes(child);
   return total;
-}
-
-function countNav(items: NavItem[]): number {
-  return items.reduce((sum, item) => sum + 1 + countNav(item.children), 0);
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {

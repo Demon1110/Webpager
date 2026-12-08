@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { BASIC_COMPONENTS } from '../src/editor/fragments/basicComponents';
 import { BUILTIN_FRAGMENTS } from '../src/editor/fragments/registry';
+import { componentBlocks } from '../src/editor/model/defaultComponents';
 import { DEFAULT_THEME, applyPreset, cloneTheme, getPreset, themeToCss, themeVariables } from '../src/editor/model/theme';
 import { buildBaseCss } from '../src/editor/styles/base';
 
-const templates = [...BUILTIN_FRAGMENTS, ...BASIC_COMPONENTS].map((fragment) => ({
-  id: fragment.id,
-  html: fragment.templateHtml
-}));
+const templates = [
+  ...BUILTIN_FRAGMENTS.map((fragment) => ({ id: fragment.id, html: fragment.templateHtml })),
+  ...componentBlocks().map((type) => ({ id: type.id, html: type.templateHtml ?? '' }))
+];
 
 /** 片段里不应再出现写死的调色板类：这些是“深色下半截”的根因 */
 const HARDCODED_PALETTE =
   /(?:^|["'\s])(?:bg|text|border|from|to|via|ring|divide|hover:bg|hover:text|hover:border)-(?:teal|slate|gray|zinc|neutral|stone|indigo|violet|rose|emerald|cyan|sky)\b/;
 /** 媒体占位底色（图片底色 / 视频播放器黑底）不算“外观配色”，是内容底板 */
-const MEDIA_BACKDROP = new Set(['basic-image', 'basic-video']);
+const MEDIA_BACKDROP = new Set(['basic-image-block', 'basic-image-box', 'basic-video', 'basic-map']);
 
 /** 纯布局积木本身不上色，外观全交给放进去的节点 */
-const LAYOUT_ONLY = new Set(['basic-container', 'basic-columns', 'basic-divider']);
+const LAYOUT_ONLY = new Set(['basic-1-column', 'basic-2-columns', 'basic-3-columns', 'basic-2-columns-3-7', 'basic-section', 'basic-divider']);
 /** 自带一套 CSS（`.wp-theme-toggle`），不靠语义类 */
 const SELF_STYLED = new Set(['theme-toggle']);
 

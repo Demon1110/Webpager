@@ -874,6 +874,43 @@ textarea {
   height: 16px;
 }
 
+/* 基础组件块：参考 GrapesJS Basic —— 两列大图标格，英文名居中，悬停高亮 */
+.wp-comp--block {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-height: 84px;
+  padding: 14px 8px 12px;
+  text-align: center;
+}
+
+.wp-comp--block .wp-comp-ico {
+  width: 38px;
+  height: 38px;
+  color: #475569;
+}
+
+.wp-comp--block .wp-comp-ico svg {
+  width: 30px;
+  height: 30px;
+}
+
+.wp-comp--block .wp-comp-name {
+  max-width: 100%;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.wp-comp--block:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.wp-comp--block:hover .wp-comp-ico {
+  color: var(--wp-primary-strong);
+}
+
 .wp-comp-name {
   font-size: 12px;
   font-weight: 500;

@@ -1,0 +1,158 @@
+/**
+ * 顶栏视图：工程名、撤销 / 重做、粘贴、导入导出、几何指纹、状态文本、插件按钮槽。
+ *
+ * 依赖的是一个窄端口 `HeaderHost`，不是 `EditorApp`：
+ * - 视图不知道工程怎么存、撤销栈怎么维护，只知道「点了要发生什么」；
+ * - 因此 `HeaderView` 可以脱离整个编辑器单测（见 `tests/view-header.test.ts`）；
+ * - `app.ts` 里只剩 `new HeaderView({...})` 一处组装。
+ *
+ * DOM 契约（`id` 与原来完全一致，插件与测试都按它找元素）：
+ * `#wp-project-name` `#wp-undo` `#wp-redo` `#wp-paste` `#wp-import`
+ * `#wp-save-json` `#wp-fingerprint` `#wp-export` `#wp-status` `#wp-header-slot`
+ */
+import { escapeAttr, escapeHtml } from '../util/escape';
+import { ICON } from './icons';
+
+export interface HeaderHost {
+  t(path: string, params?: Record<string, string | number>): string;
+  projectName(): string;
+  /** 改名：写工程 + 落盘 + 把状态栏切回「已保存」 */
+  renameProject(name: string): void;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  undo(): void;
+  redo(): void;
+  openPaste(): void;
+  /** 打开工程 JSON 的文件选择框（真正的文件输入仍在 app 里） */
+  importJson(): void;
+  exportJson(): void;
+  exportSite(): void;
+  fingerprint(): void;
+}
+
+type StatusTone = 'dirty' | 'error';
+
+export class HeaderView {
+  private root: HTMLElement | null = null;
+  private refs: {
+    name: HTMLInputElement;
+    status: HTMLElement;
+    undo: HTMLButtonElement;
+    redo: HTMLButtonElement;
+    paste: HTMLButtonElement;
+    import: HTMLButtonElement;
+    saveJson: HTMLButtonElement;
+    fingerprint: HTMLButtonElement;
+    export: HTMLButtonElement;
+  } | null = null;
+
+  constructor(private readonly host: HeaderHost) {}
+
+  /** 顶栏骨架；`#wp-header-slot` 留给插件按钮（`editor.addHeaderButton`） */
+  html(): string {
+    const { t } = this.host;
+    return `<div class="wp-header">
+      <span class="wp-brand"><span class="wp-brand-mark">W</span>Webpager</span>
+      <input id="wp-project-name" class="wp-project-name" aria-label="${escapeAttr(t('工程名称'))}" value="${escapeAttr(
+        this.host.projectName()
+      )}">
+      <span id="wp-status" class="wp-status">${escapeHtml(t('header.saved'))}</span>
+      <span class="wp-header-spacer"></span>
+      <div class="wp-actions">
+        <button id="wp-undo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(t('header.undo'))}" title="${escapeAttr(
+          t('header.undo')
+        )} ⌘Z">${ICON.undo}</button>
+        <button id="wp-redo" class="wp-icon-btn" type="button" aria-label="${escapeAttr(t('header.redo'))}" title="${escapeAttr(
+          t('header.redo')
+        )} ⇧⌘Z">${ICON.redo}</button>
+        <button id="wp-paste" class="wp-btn" type="button">${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}</button>
+        <button id="wp-import" class="wp-btn" type="button">${ICON.upload} ${escapeHtml(t('header.importProject'))}</button>
+        <button id="wp-save-json" class="wp-btn" type="button">${ICON.download} ${escapeHtml(t('header.exportProject'))}</button>
+        <button id="wp-fingerprint" class="wp-btn" type="button">${ICON.target} ${escapeHtml(t('几何指纹'))}</button>
+        <button id="wp-export" class="wp-btn wp-btn--primary" type="button">${ICON.package} ${escapeHtml(
+          t('header.exportSite')
+        )}</button>
+        <span id="wp-header-slot" class="wp-header-slot"></span>
+      </div>
+    </div>`;
+  }
+
+  /** 骨架插进 DOM 之后调用：查一次元素、绑一次事件，之后不再查 */
+  mount(root: HTMLElement): void {
+    const q = <T extends Element>(selector: string): T => {
+      const el = root.querySelector<T>(selector);
+      if (!el) throw new Error(`顶栏缺少元素 ${selector}`);
+      return el;
+    };
+    const refs = {
+      name: q<HTMLInputElement>('#wp-project-name'),
+      status: q<HTMLElement>('#wp-status'),
+      undo: q<HTMLButtonElement>('#wp-undo'),
+      redo: q<HTMLButtonElement>('#wp-redo'),
+      paste: q<HTMLButtonElement>('#wp-paste'),
+      import: q<HTMLButtonElement>('#wp-import'),
+      saveJson: q<HTMLButtonElement>('#wp-save-json'),
+      fingerprint: q<HTMLButtonElement>('#wp-fingerprint'),
+      export: q<HTMLButtonElement>('#wp-export')
+    };
+    this.refs = refs;
+    this.root = root;
+
+    refs.name.addEventListener('change', () => {
+      this.host.renameProject(refs.name.value.trim());
+    });
+    refs.undo.addEventListener('click', () => this.host.undo());
+    refs.redo.addEventListener('click', () => this.host.redo());
+    refs.paste.addEventListener('click', () => this.host.openPaste());
+    refs.import.addEventListener('click', () => this.host.importJson());
+    refs.saveJson.addEventListener('click', () => this.host.exportJson());
+    refs.fingerprint.addEventListener('click', () => this.host.fingerprint());
+    refs.export.addEventListener('click', () => this.host.exportSite());
+
+    this.updateHistory();
+  }
+
+  /** 撤销 / 重做按钮的可用态（每次提交、撤销、重做后调用） */
+  updateHistory(): void {
+    if (!this.refs) return;
+    this.refs.undo.disabled = !this.host.canUndo();
+    this.refs.redo.disabled = !this.host.canRedo();
+  }
+
+  setStatus(text: string, tone?: StatusTone): void {
+    if (!this.refs) return;
+    this.refs.status.textContent = text;
+    if (tone) this.refs.status.dataset.tone = tone;
+    else delete this.refs.status.dataset.tone;
+  }
+
+  /** 切语言：按钮文案与提示重新取一遍，不重建骨架（工程名与状态保持原样） */
+  relabel(): void {
+    const refs = this.refs;
+    if (!refs) return;
+    const { t } = this.host;
+    refs.paste.innerHTML = `${ICON.paste} ${escapeHtml(t('header.pasteFragment'))}`;
+    refs.import.innerHTML = `${ICON.upload} ${escapeHtml(t('header.importProject'))}`;
+    refs.saveJson.innerHTML = `${ICON.download} ${escapeHtml(t('header.exportProject'))}`;
+    refs.export.innerHTML = `${ICON.package} ${escapeHtml(t('header.exportSite'))}`;
+    refs.fingerprint.innerHTML = `${ICON.target} ${escapeHtml(t('几何指纹'))}`;
+    for (const [button, key] of [
+      [refs.undo, 'header.undo'],
+      [refs.redo, 'header.redo']
+    ] as const) {
+      button.setAttribute('aria-label', t(key));
+      button.title = t(key);
+    }
+    refs.name.setAttribute('aria-label', t('工程名称'));
+  }
+
+  /** 重建骨架（`setLocale` 之类整壳重建后调用，重新查一次元素并绑事件） */
+  remount(): void {
+    if (this.root) this.mount(this.root);
+  }
+
+  /** 工程名输入框跟上当前工程（导入 / 切换工程后） */
+  syncName(name: string): void {
+    if (this.refs && this.refs.name.value !== name) this.refs.name.value = name;
+  }
+}

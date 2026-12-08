@@ -4,11 +4,8 @@
  * `scopeClass` 由构建期脚本按目录内容生成，这里先用固定占位值。
  */
 import type { FragmentManifest, SlotSpec } from '../model/types';
-import { BASIC_COMPONENTS } from './basicComponents';
 import { fragmentFromRecord } from './createFromHtml';
 import type { CustomFragmentRecord } from './customStore';
-
-export { BASIC_COMPONENTS };
 
 export interface BuiltinFragment extends FragmentManifest {
   templateHtml: string;
@@ -223,7 +220,7 @@ export function getCustomFragments(): BuiltinFragment[] {
 }
 
 export function allFragments(): BuiltinFragment[] {
-  return [...BUILTIN_FRAGMENTS, ...BASIC_COMPONENTS, ...customFragments];
+  return [...BUILTIN_FRAGMENTS, ...customFragments];
 }
 
 export function fragmentIds(): Set<string> {

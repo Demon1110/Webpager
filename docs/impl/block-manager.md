@@ -6,7 +6,7 @@
 
 | GrapesJS | 这里 |
 | --- | --- |
-| `Block`（id / label / category / content / ...） | `LibraryItem`（`id / label / category / group / kind / fragment`） |
+| `Block`（id / label / category / content / ...） | `LibraryItem`（`id / label / category / group / kind / componentType / fragment`） |
 | `Category`（`id / label / open`） | `BlockCategory`（`id / label / open / builtin / order`） |
 | `BlockManager.add(id, props)` | `blockManager.addCategory({ id, label, open, order })`、`editor.addBlockCategory(...)` |
 | `blockManager.getCategories()` | `blockManager.getCategories()`、`editor.getBlockCategories()` |
@@ -18,7 +18,8 @@
 `basic` 基础组件（默认展开）、`content` 内容片段（展开）、`nav` 导航片段（收起）、`custom` 自建片段（收起，空态给粘贴建片段提示）、`plugin` 插件提供（没有插件条目时整段隐藏）。
 
 - 内置分类 `builtin: true`，不能删除；`addCategory` 对内置 id 只合并 `label / open`。
-- 内置片段按 `group` 分流：`nav` 进导航分类，其余进内容分类；基础组件全部进 `basic`，内部仍按类目（布局 / 文字 / 按钮 …）分组。
+- 内置片段按 `group` 分流：`nav` 进导航分类，其余进内容分类；基础组件由已注册 Component 的 `block` 元数据生成，全部进 `basic`，用两列大图标网格铺开。
+- 组件块条目的 `kind: component`、`componentType` 指向注册表；片段条目仍带 `fragment`，两者共用分类 / 搜索 / 折叠。
 - 空分类渲染时自动跳过（除 `custom`），插件注册条目后整段自动出现。
 
 ## 插件与 API
@@ -35,6 +36,18 @@ editor.getBlockCategories();                // [{ id, label, open, builtin, orde
 editor.setBlockCategoryOpen('nav', true);   // 等同用户点三角，写回工程
 ```
 
+组件块不需要走 `registerLibraryItem`：注册类型时带上 `block` 就会自动出现在面板里，分类也能自定义：
+
+```ts
+editor.registerComponentType({
+  id: 'promo-card',
+  label: '促销卡',
+  block: { label: 'PromoCard', category: { id: 'marketing', label: '营销', open: true } },
+  templateHtml: '<section class="…">…</section>',
+  capabilities: { droppable: true }
+});
+```
+
 `registerLibraryItem` 返回的 dispose 只移除条目；分类留着（下一轮还可能注册，避免分类区忽隐忽现），需要时用 `removeBlockCategory` 显式删。
 
 ## 折叠交互
@@ -48,6 +61,4 @@ editor.setBlockCategoryOpen('nav', true);   // 等同用户点三角，写回工
 - `npx tsc --noEmit` 通过；`npx vitest run` 27 文件 / 278 例全绿（新增 `tests/block-manager.test.ts` 5 例）。
 - 浏览器实测（`http://127.0.0.1:4317/`）：
   - 默认分类 `basic:17 / content:5 / nav:3 / custom:0`，`nav` 收起、其余按种子；
-  - 点 `nav` 三角 → 展开，`Project.libraryOpen.nav=true`，刷新后仍展开（修复过一次：静默恢复后需补一次 `renderRail()`，否则分类状态已变但列表还是旧 DOM）；
-  - `registerLibraryItem` 带 `category: { id:'my-cat', label:'我的分类', open:true }` → 列表末尾出现 1 条目的新分类，`dispose()` + `removeBlockCategory` 后消失；
-  - 搜索“轮播” → 只剩内容片段，且自动展开、其余分类隐藏。
+  - 点 `nav` 三角 → 展开，`Project.libraryOpen.nav=true`，刷�

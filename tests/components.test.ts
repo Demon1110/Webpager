@@ -123,6 +123,35 @@ describe('编辑器集成', () => {
     expect(typedArgs.length).toBeGreaterThan(0);
   });
 
+  it('未注册节点不能拖拽、不能被拖入；注册块两者都可', () => {
+    const unknown = createElementNode('custom-widget', { children: [] });
+    expect(componentTypes.resolve(unknown)).toBeNull();
+    expect(componentTypes.can(unknown, 'draggable')).toBe(false);
+    expect(componentTypes.can(unknown, 'droppable')).toBe(false);
+
+    const block = createElementNode('section', { children: [] });
+    block.componentType = 'basic-section';
+    expect(componentTypes.can(block, 'draggable')).toBe(true);
+    expect(componentTypes.can(block, 'droppable')).toBe(true);
+
+    const heading = createElementNode('h2', { children: [] });
+    heading.componentType = 'basic-heading';
+    expect(componentTypes.can(heading, 'draggable')).toBe(true);
+    expect(componentTypes.can(heading, 'droppable')).toBe(false);
+  });
+
+  it('component:insert 命令把默认块展开成普通节点树', () => {
+    const app = mount();
+    expect(app.runCommand('component:insert', 'basic-2-columns').ok).toBe(true);
+    const page = app.currentProject().pages[0];
+    const typed = findTyped(page.root, 'basic-2-columns');
+    expect(typed).not.toBeNull();
+    expect(typed!.fragment).toBeNull();
+    expect(typed!.componentType).toBe('basic-2-columns');
+    // 栅格 + 两个栏容器都打上了通用组件类型
+    expect(findTyped(typed!, 'container')).not.toBeNull();
+  });
+
   it('组件能力关闭后，删除与复制被拦下', () => {
     const app = mount();
     componentTypes.register(

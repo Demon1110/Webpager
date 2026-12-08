@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BASIC_COMPONENTS } from '../src/editor/fragments/basicComponents';
+import { createComponentInstance } from '../src/editor/fragments/componentInstance';
 import { expandFragment, htmlToNodes } from '../src/editor/fragments/expand';
 import { BUILTIN_FRAGMENTS } from '../src/editor/fragments/registry';
+import { componentBlocks } from '../src/editor/model/defaultComponents';
 import type { ElementNode, Node } from '../src/editor/model/types';
 
 function flatten(node: Node, out: ElementNode[] = []): ElementNode[] {
@@ -43,20 +44,20 @@ describe('expandFragment', () => {
     expect(textOf(root)).toContain('我的站点');
   });
 
-  it('空插槽不留 <slot> 标签，但结构容器仍可继续拖入', () => {
-    const component = BASIC_COMPONENTS.find((item) => item.id === 'basic-columns')!;
-    const root = expandFragment({ ...component, params: component.params })!;
+  it('组件块展开后是普通节点树，没有 slot / fragment 引用', () => {
+    const root = createComponentInstance('basic-2-columns')!;
     const html = JSON.stringify(root);
+    expect(root.fragment).toBeNull();
     expect(html).not.toContain('slot');
-    // 两栏组件展开后至少 3 个元素（section + 两个栏容器）
-    expect(flatten(root).length).toBeGreaterThanOrEqual(3);
+    // 两栏块展开后至少 4 个元素（section + 网格 + 两个栏容器）
+    expect(flatten(root).length).toBeGreaterThanOrEqual(4);
   });
 
-  it('每个基础组件都能展开出至少一个元素节点', () => {
-    for (const component of BASIC_COMPONENTS) {
-      const root = expandFragment({ ...component, params: component.params });
-      expect(root, component.id).not.toBeNull();
-      expect(flatten(root!).length, component.id).toBeGreaterThan(0);
+  it('每个基础组件块都能展开出至少一个元素节点', () => {
+    for (const type of componentBlocks()) {
+      const root = createComponentInstance(type.id);
+      expect(root, type.id).not.toBeNull();
+      expect(flatten(root!).length, type.id).toBeGreaterThan(0);
     }
   });
 

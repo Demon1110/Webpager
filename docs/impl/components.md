@@ -15,7 +15,7 @@ GrapesJS 的 Component 是「模型 + 视图」两层：`Component` 持有 `toHT
 | `Components.addType(id, { model, view, isComponent })` | `componentTypes.register({ id, marker / isComponent, defaults, parse, serialize })` |
 | `isComponent(el)` 解析识别 | `componentTypes.recognize(root)` 遍历节点树打标 |
 | `component.toHTML()` | `renderNode()` 调 `serializeAttrs(node)` 写回标记属性 |
-| `draggable / copyable / removable / styleable / layerable` | `capabilities`（缺省全开） |
+| `draggable / droppable / copyable / removable / styleable / layerable` | `capabilities`（未注册节点默认不可拖、不可被拖入） |
 | `init / onRender / onRemove` | `onInsert / onRemove`，由 `commit()` 的 insert / remove 补丁触发 |
 
 结构仍然只有一个：
@@ -47,8 +47,28 @@ componentTypes.register({
 - `recognize(root)`：深度遍历 `children` 与所有 `slots`，逐个打标 + 补默认属性，返回识别数，幂等。
 - `apply(node)`：只处理单个节点。
 - `serializeAttrs(node)`：导出前要写回的属性；有 `serialize` 用它的返回值，否则补 `defaults.attrs` 里缺的键。
-- `capabilitiesOf(node)` / `can(node, cap)`：能力开关，`node` 为空或非元素一律放行。
+- `capabilitiesOf(node)` / `can(node, cap)`：能力开关。未注册节点 `draggable=false`、`droppable=false`，删除 / 复制等编辑能力仍可用；页面根固定可接收落点。
 - `runHook(node, 'insert' | 'remove', editor)`：钩子异常被 `console.error` 隔离，不影响编辑主流程。
+
+## Block（Blocks 面板）
+
+组件类型可以带 `block` 元数据；只有带 `block` 且注册成功的类型才会出现在 Blocks 面板，并允许点击 / 拖拽插入。
+
+```ts
+editor.registerComponentType({
+  id: 'promo-card',
+  label: '促销卡',
+  block: { label: 'PromoCard', category: { id: 'marketing', label: '营销' }, group: '卡片', icon: '<svg…>' },
+  templateHtml: '<section class="wp-t-card">…</svg></section>',
+  capabilities: { droppable: true }
+});
+```
+
+- `category` 可给 id 或 `{ id, label, open }`，不存在时自动建分类；分类本身也可用 `editor.addBlockCategory()` / `removeBlockCategory()` 管理。
+- 内置 15 个基础块（`model/defaultComponents.ts`）：1 Column、2 Columns、3 Columns、2 Columns 3/7、Section、Divider、Heading、Text、Link、Link Box、Image、Image Box、Video、Map、Icon。它们不再是片段，插入时直接把 `templateHtml` 展开成普通节点。
+- 通用元素类型（`container/section/heading/text/link/image/video/...`）也在注册表里，保证粘贴来的普通 HTML 节点仍有拖拽 / 删除 / 复制能力；未注册的自定义标签则不能拖。
+- 命令：`editor.runCommand('component:insert', 'basic-2-columns')`，也接受 `{ type, containerId, index }`。
+
 
 编辑器门面（`app.ts`）：
 
@@ -88,22 +108,21 @@ editor.componentTypeOf(nodeId); // 节点当前识别到的类型，没有则 nu
 
 ## 内置类型
 
-目前只登记两个「带运行时行为」的片段，标记属性与片段模板里一致：
-
-- `carousel` ← `data-wp-carousel`
-- `drawer` ← `data-wp-drawer`
-
-两者只是因为模板里本来就有这个属性，登记类型是为了让插件能 `componentTypeOf` 认出来，并给未来接运行时行为留口子。基础组件、内置片段都不注册类型——它们是普通节点。
+- **基础块**：`basic-1-column` … `basic-icon` 共 15 个，带 `block` 元数据与 `templateHtml`，是 Blocks 面板的主体。
+- **通用元素**：`container`（div）、`section`（section/header/footer/…）、`heading`、`text`、`link`、`image`、`video`、`map`、`divider` 等，只负责识别与能力，不进 Blocks。
+- **行为标记**：`carousel` ← `data-wp-carousel`、`drawer` ← `data-wp-drawer`，给插件 `componentTypeOf` 认出来。
 
 ## 边界与已知限制
 
-- 类型不带来「组件实例」：已插入的节点与片段模板不再联动，改类型的能力只影响识别、默认属性、导出与钩子。
+- 类型不带来「组件实例」：已插入的节点与模板不再联动，改类型的能力只影响识别、默认属性、导出与钩子。
 - 没有 ComponentView：`onInsert` / `onRemove` 是数据层钩子，不能用来挂画布 DOM 事件；要做交互请走 Spot 或 `editor.on('editor:node-inserted')`。
 - `styleable` / `layerable` 未接线；`parse` 只在补默认属性时调用一次，不做反复规范化。
 - 默认属性只在「识别成功」后补：`isComponent` 依赖某属性的类型，必须让源节点自带该属性（或先有显式 `componentType`），否则识别不到。
 
 ## 测试
 
-`tests/components.test.ts` 7 例：内置标记识别与幂等、插件类型注册 / `isComponent` / 序列化写回 / 能力开关、标记属性不被剥、钩子异常隔离、插入轮播后识别与事件广播、能力关闭后删除与复制被拦、导出 HTML 回读识别。
+`tests/components.test.ts` 9 例：内置标记识别与幂等、插件类型注册 / `isComponent` / 序列化写回 / 能力开关、标记属性不被剥、钩子异常隔离、插入轮播后识别与事件广播、未注册节点不可拖 / 不可被拖入、`component:insert` 命令、能力关闭后删除与复制被拦、导出 HTML 回读识别。
 
-全量：29 个测试文件 / 292 例通过。
+`tests/basic-components.test.ts` 5 例：15 个基础块 id / 注册 / 展开 / droppable / 模板类名。
+
+全量：38 个测试文件 / 373 例通过。

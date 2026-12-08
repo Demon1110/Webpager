@@ -222,7 +222,7 @@ describe('C. 命令 / 片段 / 设备 / 状态 / 组件能力', () => {
     expect(state.modalOpen).toBe(false);
 
     expect(app.setComponentCapabilities('carousel', { copyable: false })).toBe(true);
-    expect(app.componentTypeOf(app.Nodes.root().id)).toBeNull();
+    expect(app.componentTypeOf(app.Nodes.root().id)?.id).toBe('container');
     expect(app.setComponentCapabilities('carousel', { copyable: true })).toBe(true);
     expect(app.setComponentCapabilities('missing-type', { copyable: false })).toBe(false);
   });

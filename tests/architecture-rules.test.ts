@@ -140,8 +140,8 @@ describe('文件体积预算', () => {
    * 拆分后把数字改小；新文件超线却没登记会失败。
    */
   const LINE_BUDGET: Record<string, number> = {
-    // P1 已把撤销栈与副作用管线搬到 core/，这里只降不升
-    'editor/app.ts': 5416,
+    // P1 已把撤销栈与副作用管线搬到 core/，P2 把顶栏与页面栏搬到 ui/，这里只降不升
+    'editor/app.ts': 5335,
     'editor/styles/editor.css': 2572,
     'editor/tailwind/runtime.ts': 1189,
     'editor/i18n/en-ui.ts': 864,

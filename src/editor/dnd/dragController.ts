@@ -16,8 +16,10 @@ export interface DropTarget {
 }
 
 export interface DragPayload {
-  kind: 'fragment' | 'node';
+  kind: 'fragment' | 'component' | 'node';
   fragmentId?: string;
+  /** 组件块类型 id（`data-component`） */
+  componentType?: string;
   nodeId?: string;
   /** 拖动时跟随光标的名称（缺省由节点标签 / 片段推导） */
   label?: string;
@@ -33,6 +35,10 @@ export interface DragControllerOptions {
   findNode: (nodeId: string) => Node | null;
   /** 页面根节点：拖到画布空白处（最后一个元素下方）时落到根末尾 */
   rootInfo: () => { id: string; count: number };
+  /** 已注册且允许拖拽的节点才能被拿起 */
+  canDragNode?: (nodeId: string) => boolean;
+  /** 已注册且声明 droppable 的容器才能接收落点 */
+  canDropInto?: (nodeId: string) => boolean;
   onDrop: (payload: DragPayload, target: DropTarget) => void;
   onDragStateChange?: (active: boolean) => void;
 }
@@ -60,6 +66,9 @@ export class DragController {
   }
 
   start(event: PointerEvent, payload: DragPayload): void {
+    if (payload.kind === 'node' && payload.nodeId && this.options.canDragNode && !this.options.canDragNode(payload.nodeId)) {
+      return;
+    }
     this.payload = payload;
     this.armed = false;
     this.startX = event.clientX;
@@ -161,6 +170,53 @@ export class DragController {
     }
   }
 
+  /** 页面根永远可接收；其余节点必须已注册且 `droppable` */
+  private canDropInto(nodeId: string): boolean {
+    const root = this.options.rootInfo();
+    if (nodeId === root.id) return true;
+    return this.options.canDropInto ? this.options.canDropInto(nodeId) : true;
+  }
+
+  private parentIdOf(nodeId: string): string | null {
+    const path = this.options.pathOf(nodeId);
+    if (!path) return null;
+    const segments = path.filter((segment) => !segment.startsWith('slot:'));
+    return segments.length >= 2 ? segments[segments.length - 2] : null;
+  }
+
+  /**
+   * 命中点向上找最近的「已注册且 droppable」容器。
+   * 命中文本 / 图片 / 标题时不会往里塞，而是退到能接收子节点的父容器。
+   */
+  private nearestDroppable(nodeId: string): { id: string; path: string[] } | null {
+    let current: string | null = nodeId;
+    const seen = new Set<string>();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const path = this.options.pathOf(current);
+      if (!path) return null;
+      if (this.canDropInto(current)) return { id: current, path };
+      current = this.parentIdOf(current);
+    }
+    return null;
+  }
+
+  /** 根据指针在容器内的纵向位置计算插入下标（只认元素子节点） */
+  private indexInContainer(containerId: string, host: HTMLElement, clientY: number): number {
+    const node = this.options.findNode(containerId);
+    const count = node && node.kind !== 'text' ? (node.children ?? []).length : 0;
+    const kids = Array.from(host.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId
+    );
+    if (!kids.length) return count;
+    let index = 0;
+    for (const kid of kids) {
+      const box = kid.getBoundingClientRect();
+      if (clientY > box.top + box.height / 2) index += 1;
+    }
+    return Math.min(index, count);
+  }
+
   /** 计算容器 + 插入下标；落到片段实例的 slot 时校验组名与容量 */
   private resolveTarget(hit: HTMLElement, clientY: number): DropTarget | null {
     const nodeId = hit.dataset.wpId!;
@@ -188,8 +244,23 @@ export class DragController {
       }
     }
 
+    // 拖节点时，指针还在自己的子树里：不产生落点，避免把节点挪进自身
+    if (this.payload?.kind === 'node' && this.payload.nodeId && path.includes(this.payload.nodeId)) return null;
+
+    // 只有注册过、声明了 droppable 的组件能接收落点；命中叶子时退到最近的可接收容器
+    const host = this.nearestDroppable(nodeId);
+    if (!host) return null;
+
+    if (host.id !== nodeId) {
+      const hostEl =
+        document.querySelector<HTMLElement>(`[data-wp-id="${CSS.escape(host.id)}"]`) ??
+        (host.id === this.options.rootInfo().id ? this.options.canvas : null);
+      if (!hostEl) return null;
+      return { parentPath: host.path, index: this.indexInContainer(host.id, hostEl, clientY) };
+    }
+
     // 片段实例：优先落到 slot；没有可用 slot 时按兄弟位置插入
-    if (node.fragment) {
+    if (node.fragment && this.canDropInto(nodeId)) {
       const fragment = getFragment(node.fragment.id);
       const group = this.payload?.kind === 'fragment' && this.payload.fragmentId
         ? getFragment(this.payload.fragmentId)?.group ?? 'inline'
@@ -210,31 +281,21 @@ export class DragController {
     if (node.children === null || !hasElementChildren) {
       const emptyContainer = node.children?.length === 0 && !LEAF_TAGS.has(node.tag);
       if (emptyContainer) return { parentPath: path, index: 0 };
-      return this.siblingTarget(nodeId, path, insertAfter) ?? { parentPath: path, index: 0 };
+      const sibling = this.siblingTarget(nodeId, path, insertAfter);
+      if (sibling && this.canDropInto(sibling.parentPath.at(-1)!)) return sibling;
+      return { parentPath: path, index: 0 };
     }
 
-    // 拖节点时，指针还在自己的子树里：不产生落点，避免把节点挪进自身
-    if (this.payload?.kind === 'node' && this.payload.nodeId && path.includes(this.payload.nodeId)) return null;
-
     // 靠近上下边缘时按兄弟插到前/后，落在中间才进容器内部。
-    // 这样把片段拖到页面最底部（最后一段的下沿）是追加到它后面，而不是塞进它里面。
+    // 这样把块拖到页面最底部（最后一段的下沿）是追加到它后面，而不是塞进它里面。
     const edge = Math.min(rect.height * 0.2, 36);
     if (clientY < rect.top + edge || clientY > rect.bottom - edge) {
       const sibling = this.siblingTarget(nodeId, path, insertAfter);
-      if (sibling) return sibling;
+      if (sibling && this.canDropInto(sibling.parentPath.at(-1)!)) return sibling;
     }
 
     // 容器：按子元素中点决定插到第几个兄弟之前，支持“插到任意两个子元素之间”
-    const kids = Array.from(hit.children).filter(
-      (child): child is HTMLElement => child instanceof HTMLElement && !!child.dataset.wpId
-    );
-    if (kids.length === 0) return { parentPath: path, index: insertAfter ? node.children.length : 0 };
-    let index = 0;
-    for (const kid of kids) {
-      const box = kid.getBoundingClientRect();
-      if (clientY > box.top + box.height / 2) index += 1;
-    }
-    return { parentPath: path, index };
+    return { parentPath: path, index: this.indexInContainer(nodeId, hit, clientY) };
   }
 
   /** 作为兄弟节点插到目标前/后 */
