@@ -17,11 +17,13 @@ import { UndoManager } from './api/undo';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, type SpotReason } from './canvas/spots';
-import { applyCommand, undoCommand, type Command, type Patch } from './commands/patch';
+import { applyCommand, type Command, type Patch } from './commands/patch';
 import { ChangeCoalescer, type CoalescedChange } from './core/changes';
 import { CommandRegistry } from './core/commands';
 import { resolveEditorConfig, type EditorConfig, type ResolvedEditorConfig } from './core/config';
+import { EffectPipeline, type Granularity } from './core/effects';
 import { EventBus } from './core/events';
+import { applyHistoryEntry, HistoryStack, type HistoryEntry } from './core/history';
 import { I18n } from './core/i18n';
 import { KeymapRegistry } from './core/keymaps';
 import { Lifecycle, type LifecycleStage } from './core/lifecycle';
@@ -163,13 +165,6 @@ function viewportPresets(): ViewportPreset[] {
 }
 
 
-/** 撤销栈条目。`mergeKey` + `at` 用于把连续同类操作合成一步（见 `commit` 的 mergeWindowMs） */
-type HistoryEntry =
-  | { kind: 'node'; pageId: string; command: Command; inverse: Command; mergeKey?: string; at?: number }
-  | { kind: 'nav'; before: NavItem[]; after: NavItem[] }
-  | { kind: 'pages'; before: Page[]; after: Page[] }
-  | { kind: 'theme'; before: SiteTheme; after: SiteTheme };
-
 /** 提交选项：合并窗口、静默（不进撤销栈） */
 export interface CommitOptions {
   /** 同 key 且在窗口内的连续提交合并成一步；例如连续改字号传 `font-size:<nodeId>` */
@@ -280,8 +275,10 @@ export class EditorApp {
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
   private revealedId: string | null = null;
-  private history: HistoryEntry[] = [];
-  private future: HistoryEntry[] = [];
+  /** 撤销 / 重做栈：条目结构见 `core/history.ts`，这里只负责「怎么应用」 */
+  private readonly history = new HistoryStack();
+  /** 提交后的副作用（落盘 / 重绘 / 广播 / 按钮态），顺序由 `order` 决定 */
+  private readonly effects: EffectPipeline<EditorApp>;
   private readonly runtime: TailwindRuntimeHandle;
   /** 上一次写进 `<style data-wp-base>` 的文本，用来跳过无变化的重复写入 */
   private baseText = '';
@@ -339,6 +336,11 @@ export class EditorApp {
       onError: (error, context) => this.reportError(error, context)
     });
     this.changes = new ChangeCoalescer((change) => this.events.emit('editor:change', change), this.config.change);
+    this.effects = new EffectPipeline<EditorApp>({
+      onError: (message, error) =>
+        this.reportError(error instanceof Error ? error : new Error(String(error)), message)
+    });
+    this.registerBuiltinEffects();
     this.project = project;
     this.selectedPageId = project.pages[0].id;
     this.Assets = new AssetManager({
@@ -361,14 +363,13 @@ export class EditorApp {
     });
     this.Assets.bindPreview((id) => this.assetSrcById(id));
     this.Undo = new UndoManager({
-      canUndo: () => this.history.length > 0,
-      canRedo: () => this.future.length > 0,
-      depth: () => ({ undo: this.history.length, redo: this.future.length }),
+      canUndo: () => this.history.canUndo,
+      canRedo: () => this.history.canRedo,
+      depth: () => ({ undo: this.history.undoDepth, redo: this.history.redoDepth }),
       undo: () => this.undo(),
       redo: () => this.redo(),
       clear: () => {
-        this.history = [];
-        this.future = [];
+        this.history.clear();
         this.renderHistoryButtons();
       }
     });
@@ -630,10 +631,10 @@ export class EditorApp {
       device: this.viewportId,
       nodeCount: this.Nodes.getAll().length,
       pageCount: this.project.pages.length,
-      canUndo: this.history.length > 0,
-      canRedo: this.future.length > 0,
-      undoDepth: this.history.length,
-      redoDepth: this.future.length,
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
+      undoDepth: this.history.undoDepth,
+      redoDepth: this.history.redoDepth,
       modalOpen: this.Modal.isOpen()
     };
   }
@@ -1170,8 +1171,8 @@ export class EditorApp {
   // ---------- 公开 API 的宿主实现 ----------
 
   private renderHistoryButtons(): void {
-    this.undoBtn.disabled = this.history.length === 0;
-    this.redoBtn.disabled = this.future.length === 0;
+    this.undoBtn.disabled = !this.history.canUndo;
+    this.redoBtn.disabled = !this.history.canRedo;
   }
 
   /** 自定义设备落盘（内置档不写） */
@@ -1247,8 +1248,7 @@ export class EditorApp {
     }
     this.renderRail();
     this.selectedId = null;
-    this.history = [];
-    this.future = [];
+    this.history.clear();
     const nameInput = this.root.querySelector<HTMLInputElement>('#wp-project-name');
     if (nameInput) nameInput.value = this.project.name;
     const migrated = this.expandLegacyInstances();
@@ -1707,6 +1707,41 @@ export class EditorApp {
 
   // ---------- 提交 ----------
 
+  /**
+   * 内置副作用：落盘 → 重绘 → 广播 → 按钮态。
+   *
+   * 顺序写死在 `order` 上，谁想插队（提交后跑校验、打统计、自动快照）
+   * 只要 `editor.effects.use({ id, order, run })`，不用改 `commit()`。
+   */
+  private registerBuiltinEffects(): void {
+    this.effects.use({ id: 'persist', order: 10, run: () => this.persist() });
+    this.effects.use({
+      id: 'render',
+      order: 20,
+      run: (_editor, ctx) => {
+        if (ctx.granularity === 'full') this.render();
+        else if (ctx.granularity === 'canvas') this.renderCanvas();
+      }
+    });
+    this.effects.use({
+      id: 'broadcast',
+      order: 30,
+      run: (_editor, ctx) => this.changes.push({ label: ctx.label, pageId: ctx.pageId, patches: ctx.patchCount })
+    });
+    this.effects.use({
+      id: 'undo-state',
+      order: 40,
+      run: () => {
+        this.renderHistoryButtons();
+        this.Undo.notify();
+      }
+    });
+  }
+
+  private runEffects(label: string, pageId: string, patchCount: number, granularity: Granularity, silent: boolean): void {
+    this.effects.run(this, { label, pageId, patchCount, granularity, silent });
+  }
+
   private commit(label: string, patches: Patch[], keepInspector = false, options: CommitOptions = {}): void {
     const pageId = this.page().id;
     // replace 的逆 patch 要靠 before 才能还原；调用方通常只给 after，这里统一补上当前快照
@@ -1724,31 +1759,17 @@ export class EditorApp {
 
     const silent = options.silent === true || this.silentDepth > 0;
     if (!silent) {
-      const at = Date.now();
-      const last = this.history.at(-1);
-      const canMerge =
-        Boolean(options.mergeKey) &&
-        last?.kind === 'node' &&
-        last.mergeKey === options.mergeKey &&
-        last.pageId === pageId &&
-        at - (last.at ?? 0) <= (options.mergeWindowMs ?? 1200);
-      if (canMerge && last?.kind === 'node') {
-        // 正向追加、逆向前插：撤销时先还原后一次改动，顺序与逐步撤销一致
-        last.command.patches = [...last.command.patches, ...filled];
-        last.inverse.patches = [...result.inverse.patches, ...last.inverse.patches];
-        last.at = at;
-      } else {
-        this.history.push({ kind: 'node', pageId, command, inverse: result.inverse, mergeKey: options.mergeKey, at });
-      }
-      this.future = [];
+      this.history.recordNodeCommand({
+        pageId,
+        command,
+        inverse: result.inverse,
+        mergeKey: options.mergeKey,
+        withinMs: options.mergeWindowMs
+      });
     }
 
-    this.persist();
-    // 属性面板连续录入时保留检查器 DOM，避免每改一项就丢焦点
-    if (keepInspector) this.renderCanvas();
-    else this.render();
-    this.changes.push({ label, pageId, patches: filled.length });
-    this.Undo.notify();
+    // 落盘 / 重绘 / 广播 / 撤销按钮：交给副作用管线，`keepInspector` 只表达「重绘到哪一层」
+    this.runEffects(label, pageId, filled.length, keepInspector ? 'canvas' : 'full', silent);
   }
 
   /** 组件类型生命周期：把 insert / remove 补丁里的子树逐节点广播，并跑类型的 onInsert / onRemove */
@@ -1787,26 +1808,26 @@ export class EditorApp {
 
   /** 导航与页面级改动：整段快照入栈，撤销同样可逆 */
   private commitSnapshot(kind: 'nav' | 'pages', mutate: () => void, keepInspector = false): void {
+    const silent = this.silentDepth > 0;
     if (kind === 'nav') {
       const before = structuredClone(this.project.nav);
       mutate();
-      const after = structuredClone(this.project.nav);
-      if (this.silentDepth === 0) this.history.push({ kind: 'nav', before, after });
+      if (!silent) this.history.record({ kind: 'nav', before, after: structuredClone(this.project.nav) });
     } else {
       const before = structuredClone(this.project.pages);
       mutate();
       if (!this.project.pages.some((page) => page.id === this.selectedPageId)) {
         this.selectedPageId = this.project.pages[0].id;
       }
-      const after = structuredClone(this.project.pages);
-      if (this.silentDepth === 0) this.history.push({ kind: 'pages', before, after });
+      if (!silent) this.history.record({ kind: 'pages', before, after: structuredClone(this.project.pages) });
     }
-    if (this.silentDepth === 0) this.future = [];
-    this.persist();
-    if (keepInspector) this.renderCanvas();
-    else this.render();
-    this.changes.push({ label: `保存${kind === 'nav' ? '导航' : '页面'}`, pageId: this.selectedPageId, patches: 0 });
-    this.Undo.notify();
+    this.runEffects(
+      `保存${kind === 'nav' ? '导航' : '页面'}`,
+      this.selectedPageId,
+      0,
+      keepInspector ? 'canvas' : 'full',
+      silent
+    );
   }
 
   /**
@@ -1819,60 +1840,32 @@ export class EditorApp {
     this.project.theme = mutate(structuredClone(before));
     const after = this.project.theme;
     if (JSON.stringify(before) === JSON.stringify(after)) return;
-    if (this.silentDepth === 0) {
-      this.history.push({ kind: 'theme', before, after: structuredClone(after) });
-      this.future = [];
-    }
+    const silent = this.silentDepth > 0;
+    if (!silent) this.history.record({ kind: 'theme', before, after: structuredClone(after) });
     this.applyBaseCss();
     this.applyCanvasScheme();
-    this.persist();
-    this.undoBtn.disabled = false;
-    this.redoBtn.disabled = true;
-    this.changes.push({ label: '修改站点主题', pageId: this.selectedPageId, patches: 0 });
-    this.Undo.notify();
+    // 节点树没动 → 只要落盘 / 广播 / 按钮态，重绘一层都不做（granularity: 'none'）
+    this.runEffects('修改站点主题', this.selectedPageId, 0, 'none', silent);
   }
 
   private undo(): void {
-    const entry = this.history.pop();
+    const entry = this.history.undo();
     if (!entry) return;
     this.applyHistory(entry, 'undo');
-    this.future.push(entry);
-    this.persist();
-    this.render();
     // 撤销也广播一次 change：插件不必自己监听 render 才能跟上节点数
-    this.changes.push({ label: '撤销', pageId: this.selectedPageId, patches: 0 });
-    this.Undo.notify();
+    this.runEffects('撤销', this.selectedPageId, 0, 'full', false);
   }
 
   private redo(): void {
-    const entry = this.future.pop();
+    const entry = this.history.redo();
     if (!entry) return;
     this.applyHistory(entry, 'redo');
-    this.history.push(entry);
-    this.persist();
-    this.render();
-    this.changes.push({ label: '重做', pageId: this.selectedPageId, patches: 0 });
-    this.Undo.notify();
+    this.runEffects('重做', this.selectedPageId, 0, 'full', false);
   }
 
   private applyHistory(entry: HistoryEntry, direction: 'undo' | 'redo'): void {
-    if (entry.kind === 'node') {
-      this.project =
-        direction === 'undo'
-          ? undoCommand(this.project, entry.inverse, entry.pageId)
-          : applyCommand(this.project, entry.command, entry.pageId).project;
-      return;
-    }
-    if (entry.kind === 'nav') {
-      this.project.nav = structuredClone(direction === 'undo' ? entry.before : entry.after);
-      return;
-    }
-    if (entry.kind === 'theme') {
-      this.project.theme = structuredClone(direction === 'undo' ? entry.before : entry.after);
-      return;
-    }
-    this.project.pages = structuredClone(direction === 'undo' ? entry.before : entry.after);
-    if (!this.project.pages.some((page) => page.id === this.selectedPageId)) {
+    this.project = applyHistoryEntry(this.project, entry, direction);
+    if (entry.kind === 'pages' && !this.project.pages.some((page) => page.id === this.selectedPageId)) {
       this.selectedPageId = this.project.pages[0].id;
       this.selectedId = null;
     }
@@ -2482,8 +2475,8 @@ export class EditorApp {
     classMeta.title = missing.length
       ? `以下类名没有生成规则（拼写不对或运行时未支持）：\n${missing.slice(0, 30).join('\n')}${missing.length > 30 ? `\n… 共 ${missing.length} 个` : ''}`
       : '画布内所有类名都已生成规则';
-    this.undoBtn.disabled = this.history.length === 0;
-    this.redoBtn.disabled = this.future.length === 0;
+    this.undoBtn.disabled = !this.history.canUndo;
+    this.redoBtn.disabled = !this.history.canRedo;
     this.renderPages();
     this.refreshSpots('frame');
   }

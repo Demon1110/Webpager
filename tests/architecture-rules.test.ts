@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+
+/**
+ * 架构约束的可执行版本。
+ *
+ * 这些规则以前只写在 `docs/` 里，靠人自觉；现在由测试守住：
+ * 谁把依赖方向改反了、谁把单文件又堆胖了，`npm test` 直接红。
+ *
+ * 口径：
+ * - 只统计**运行时**导入。纯 `import type` 编译期擦除，不构成模块依赖。
+ * - 「层」= `src/editor/` 下的一级目录；`editor/app.ts` 单独算 `APP` 层。
+ * - 源码用 Vite 的 `?raw` 读进来，不引 Node 内建模块（tsconfig 只带 vite/client 类型）。
+ */
+
+/** `{ 'editor/app.ts': 源码 }`，键是相对 `src/` 的路径 */
+const SOURCES: Record<string, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob('../src/**/*.{ts,css}', { query: '?raw', import: 'default', eager: true }) as Record<
+      string,
+      string
+    >
+  ).map(([key, text]) => [key.replace(/^\.\.\/src\//, ''), text])
+);
+
+const FILES = Object.keys(SOURCES);
+const TS_FILES = FILES.filter((file) => file.endsWith('.ts'));
+
+function normalize(segments: string[]): string {
+  const out: string[] = [];
+  for (const segment of segments) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') out.pop();
+    else out.push(segment);
+  }
+  return out.join('/');
+}
+
+/** 相对导入说明符 → 相对 `src/` 的模块路径；解析不到返回 null */
+function resolveSpec(from: string, spec: string): string | null {
+  if (!spec.startsWith('.')) return null;
+  const base = normalize([...from.split('/').slice(0, -1), ...spec.split('/')]);
+  return [`${base}.ts`, `${base}/index.ts`].find((candidate) => candidate in SOURCES) ?? null;
+}
+
+/** 层名：`editor/model/*` → `model`；`editor/app.ts` → `APP`；`main.ts` → `main` */
+function layerOf(rel: string): string {
+  if (rel === 'main.ts') return 'main';
+  if (rel === 'editor/app.ts') return 'APP';
+  const match = rel.match(/^editor\/([^/]+)\//);
+  return match ? match[1] : 'root';
+}
+
+interface Edge {
+  from: string;
+  to: string;
+}
+
+/** 抽运行时导入；`import type` 与「成员全带 type 前缀」的具名导入视为类型导入 */
+function runtimeEdges(from: string): Edge[] {
+  const source = SOURCES[from];
+  const pattern = /(?:^|[\n;])\s*(?:import|export)\s+([\s\S]*?)\s*from\s*['"]([^'"]+)['"]/g;
+  const edges: Edge[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(source))) {
+    const clause = match[1].trim();
+    if (/^type\b/.test(clause)) continue;
+    const named = clause.match(/^\{([\s\S]*)\}$/);
+    if (named && named[1].split(',').every((item) => !item.trim() || /^type\b/.test(item.trim()))) continue;
+    const to = resolveSpec(from, match[2]);
+    if (to) edges.push({ from, to });
+  }
+  return edges;
+}
+
+const EDGES = TS_FILES.flatMap(runtimeEdges);
+
+describe('依赖方向', () => {
+  it('扫描器真的读到了依赖（自检，防止正则失效后规则空转）', () => {
+    expect(FILES.length).toBeGreaterThan(60);
+    expect(EDGES.filter((edge) => edge.from === 'editor/app.ts').length).toBeGreaterThan(40);
+    expect(EDGES.filter((edge) => edge.from === 'editor/render/renderNode.ts').length).toBeGreaterThan(5);
+  });
+
+  it('editor/app.ts 只能被入口引用，其他模块不得反向依赖编排层', () => {
+    const offenders = EDGES.filter((edge) => edge.to === 'editor/app.ts' && edge.from !== 'main.ts').map(
+      (edge) => `${edge.from} → app.ts`
+    );
+    expect(offenders, '编排层不可被下层引用；需要外部能力时定义端口（interface）由调用方注入').toEqual([]);
+  });
+
+  it('model 不依赖 render / fragments / ui / api / storage / export / plugins', () => {
+    const forbidden = new Set(['render', 'fragments', 'ui', 'api', 'storage', 'export', 'plugins']);
+    const offenders = EDGES.filter((edge) => layerOf(edge.from) === 'model' && forbidden.has(layerOf(edge.to))).map(
+      (edge) => `${edge.from} → ${edge.to}`
+    );
+    expect(offenders, '模型层必须能脱离编辑器独立运行；渲染 / 存储 / 片段库只能单向依赖模型').toEqual([]);
+  });
+
+  it('render 不依赖 app / ui / api / storage', () => {
+    const forbidden = new Set(['APP', 'ui', 'api', 'storage']);
+    const offenders = EDGES.filter((edge) => layerOf(edge.from) === 'render' && forbidden.has(layerOf(edge.to))).map(
+      (edge) => `${edge.from} → ${edge.to}`
+    );
+    expect(offenders, '渲染层是 (节点, 上下文) → HTML 的纯函数；片段 / 素材 / 主题都应从 RenderContext 注入').toEqual([]);
+  });
+
+  it('api 不依赖 app / render / ui（门面只编排模型与端口）', () => {
+    const forbidden = new Set(['APP', 'render', 'ui']);
+    const offenders = EDGES.filter((edge) => layerOf(edge.from) === 'api' && forbidden.has(layerOf(edge.to))).map(
+      (edge) => `${edge.from} → ${edge.to}`
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('运行时导入不存在环', () => {
+    const graph = new Map<string, string[]>();
+    for (const edge of EDGES) graph.set(edge.from, [...(graph.get(edge.from) ?? []), edge.to]);
+    const state = new Map<string, 0 | 1 | 2>();
+    const stack: string[] = [];
+    const cycles: string[] = [];
+    const visit = (node: string): void => {
+      state.set(node, 1);
+      stack.push(node);
+      for (const next of graph.get(node) ?? []) {
+        const seen = state.get(next) ?? 0;
+        if (seen === 1) cycles.push([...stack.slice(stack.indexOf(next)), next].join(' → '));
+        else if (seen === 0) visit(next);
+      }
+      stack.pop();
+      state.set(node, 2);
+    };
+    for (const file of TS_FILES) if (!state.get(file)) visit(file);
+    expect([...new Set(cycles)], '模块初始化顺序会变脆；用回调 / 端口打断环').toEqual([]);
+  });
+});
+
+describe('文件体积预算', () => {
+  /**
+   * 超过 600 行的文件必须在此登记，且**预算只降不升**。
+   * 拆分后把数字改小；新文件超线却没登记会失败。
+   */
+  const LINE_BUDGET: Record<string, number> = {
+    // P1 已把撤销栈与副作用管线搬到 core/，这里只降不升
+    'editor/app.ts': 5416,
+    'editor/styles/editor.css': 2572,
+    'editor/tailwind/runtime.ts': 1189,
+    'editor/i18n/en-ui.ts': 864,
+    'editor/model/theme.ts': 709
+  };
+
+  const measured = FILES.map((file) => ({ file, lines: SOURCES[file].split('\n').length }));
+  const over = measured.filter((entry) => entry.lines > 600);
+
+  it('超过 600 行的文件必须登记', () => {
+    const unregistered = over.filter((entry) => !(entry.file in LINE_BUDGET)).map((entry) => entry.file);
+    expect(unregistered, '新增大文件要么拆开，要么在预算表里写明理由').toEqual([]);
+  });
+
+  it('已登记的文件不超预算（预算只降不升）', () => {
+    const blown = over
+      .filter((entry) => entry.file in LINE_BUDGET && entry.lines > LINE_BUDGET[entry.file])
+      .map((entry) => `${entry.file}: ${entry.lines} > ${LINE_BUDGET[entry.file]}`);
+    expect(blown).toEqual([]);
+  });
+});

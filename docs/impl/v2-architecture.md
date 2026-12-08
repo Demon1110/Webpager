@@ -73,7 +73,9 @@
 - `libraryItems()`、`libraryItemsByOrigin()`、`libraryItem(id)`；搜索走 `searchText`（名称 + 分组 + id + 参数名），不再临时拼字符串。
 - 插件 `registerLibraryItem({id,label,group,kind,fragment})` 往库里塞条目，片段库渲染自动多出"插件提供"一段；`editor.registerLibraryItem()` 包一层并重绘。
 
-## 9. 撤销分组与合并（`app.ts` `commit()`）
+## 9. 撤销分组与合并（`core/history.ts` + `app.ts` `commit()`）
+
+> 栈与「怎么应用」已抽到 `core/history.ts`，提交后的副作用在 `core/effects.ts`，详见 `docs/impl/commit-pipeline.md`。
 
 - `commit(label, patches, keepInspector, {mergeKey, mergeWindowMs=1200, silent})`：同 `mergeKey` + 同页 + 窗口内的改动，正向 append patches、逆向前插 inverse，撤销顺序与逐步撤销一致。
 - 所有 CSS 输入默认 `mergeKey = css:<nodeId>:<prop>`，连续敲字只占一步撤销。

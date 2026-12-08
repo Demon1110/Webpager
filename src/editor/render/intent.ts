@@ -3,6 +3,7 @@
  * - Tailwind 节点：间距 / gap / 对齐 / 圆角 改写 utility 类
  * - 其余（颜色、背景、非 Tailwind 节点、片段节点）：落 `.wp-page .wp-n-<id>` 覆盖类
  */
+import { overrideClassOf } from '../model/styleSheet';
 import type { ElementNode, StyleIntent } from '../model/types';
 import { SPACING_PX, type SpacingTokenName } from '../tailwind/classGroups';
 import { parseUtilityClass, replaceGroupToken } from '../tailwind/parseUtilityClass';
@@ -93,4 +94,5 @@ export function applyIntent(node: ElementNode, intent: StyleIntent, restricted =
   return { classList, decls };
 }
 
-export const overrideClassOf = (id: string): string => `wp-n-${id}`;
+/** 旧路径的再导出：`overrideClassOf` 已归位到 `model/styleSheet`，这里只做兼容 */
+export { overrideClassOf };

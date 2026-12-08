@@ -12,8 +12,14 @@
  *
  * 选择器只校验"能不能安全拼进样式表"，不做 CSS 语法全量解析——够用且不会误杀。
  */
-import { overrideClassOf } from '../render/intent';
 import { isKnownCssProp, isValidCssValue } from '../style/cssProps';
+
+/**
+ * 覆盖类名：`.wp-n-<nodeId>`。
+ * 命名属于模型（节点的稳定标识），渲染只是消费它——放在 model 里，
+ * 才不会出现 `model → render` 的反向依赖。
+ */
+export const overrideClassOf = (id: string): string => `wp-n-${id}`;
 
 export interface StyleRule {
   id: string;
