@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChangeCoalescer, type CoalescedChange } from '../src/editor/core/changes';
 import { CommandRegistry } from '../src/editor/core/commands';
-import { DEFAULT_CHANGE, DEFAULT_FEATURES, resolveEditorConfig } from '../src/editor/core/config';
+import { DEFAULT_CHANGE, DEFAULT_FEATURES, DEFAULT_LAYOUT, resolveEditorConfig } from '../src/editor/core/config';
 import { EventBus } from '../src/editor/core/events';
 import { Lifecycle } from '../src/editor/core/lifecycle';
 import { definePlugin, mergeOptions, PluginManager, registerPlugin } from '../src/editor/core/plugins';
@@ -519,18 +519,26 @@ describe('resolveEditorConfig', () => {
     const empty = resolveEditorConfig();
     expect(empty.plugins).toEqual([]);
     expect(empty.features).toEqual(DEFAULT_FEATURES);
+    expect(empty.layout).toEqual(DEFAULT_LAYOUT);
     expect(empty.storage.autoRestore).toBe(true);
     expect(empty.change).toEqual(DEFAULT_CHANGE);
     expect(empty.pluginPersistence).toEqual({});
 
     const custom = resolveEditorConfig({
       features: { fingerprint: false },
+      layout: { resizable: false, rail: { width: 300, min: 200 }, inspector: { max: 500 } },
       storage: { autoRestore: false },
       change: { coalesceMs: 0 },
       pluginPersistence: false
     });
     expect(custom.features.fingerprint).toBe(false);
     expect(custom.features.exportSite).toBe(true);
+    expect(custom.layout.resizable).toBe(false);
+    expect(custom.layout.rail).toEqual({ width: 300, min: 200, max: DEFAULT_LAYOUT.rail.max });
+    expect(custom.layout.inspector).toEqual({
+      min: DEFAULT_LAYOUT.inspector.min,
+      max: 500
+    });
     expect(custom.storage.autoRestore).toBe(false);
     expect(custom.change.coalesceMs).toBe(0);
     expect(custom.change.maxWaitMs).toBe(DEFAULT_CHANGE.maxWaitMs);

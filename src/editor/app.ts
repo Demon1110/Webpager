@@ -110,6 +110,7 @@ import {
 import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
+import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
@@ -330,7 +331,6 @@ export class EditorApp {
   private readonly panelTable = new PanelManager();
   /** 左栏内容区是否收起为纯图标条：点当前图标两次由 `bindChrome` 切换 */
   private railCollapsed = false;
-
   /**
    * 本编辑器自己的组件类型表：内置元素类型 + 基础块 + 插件注册的类型。
    * 以前读 `model/components.ts` 的单例，同页两个编辑器会共用一份类型表。
@@ -586,6 +586,7 @@ export class EditorApp {
       assetUsageCount: (id) => this.assetUsage(id).count
     });
     this.root.innerHTML = this.shell();
+    initLayout(this.root, this.config.layout);
     this.canvas = this.must<HTMLElement>('#wp-canvas');
     this.inspector = this.must<HTMLElement>('#wp-inspector');
     this.canvasView = new CanvasView({
@@ -877,10 +878,8 @@ export class EditorApp {
     if (ok) this.setRailCollapsed(false);
     return ok;
   }
-
   /** 收起 / 展开左栏内容区，只留图标条；纯 UI 状态，不写工程也不入撤销栈 */
   private setRailCollapsed(collapsed: boolean): void {
-    if (this.railCollapsed === collapsed) return;
     this.railCollapsed = collapsed;
     this.root.classList.toggle('is-rail-collapsed', collapsed);
     const main = this.root.querySelector<HTMLElement>('.wp-rail-main');
@@ -1433,6 +1432,7 @@ export class EditorApp {
     </aside>
 
     <main class="wp-stage">
+      ${layoutSplittersHtml(this.config.layout.resizable, (key) => this.t(key))}
       <div class="wp-stage-bar">
         <div class="wp-pages" id="wp-pages" role="tablist" aria-label="${escapeAttr(this.t('页面'))}"></div>
         <div class="wp-seg" id="wp-viewport-seg" role="group" aria-label="${escapeAttr(this.t('画布宽度'))}">
@@ -1457,7 +1457,7 @@ export class EditorApp {
 
   private bindChrome(): void {
     // 顶栏的绑定在 `HeaderView.mount()` 里（工程名 / 撤销重做 / 导入导出 / 指纹）
-
+    mountLayoutResizers(this.root, this.config.layout, () => this.railCollapsed);
     // 片段 / 组件块：点击插入到根末尾；指针拖动作为补充
     this.must<HTMLElement>('#wp-frag-list').addEventListener('pointerdown', (event) => {
       const target = event.target as HTMLElement;

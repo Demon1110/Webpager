@@ -36,6 +36,12 @@ const zhCN: Messages = {
     paste: '粘贴 HTML 建片段',
     panelsAria: '左侧面板'
   },
+  layout: {
+    resizeRail: '拖动调整左侧面板宽度',
+    resizeRailHint: '拖动调整左侧面板宽度，方向键也可微调',
+    resizeInspector: '拖动调整右侧检查器宽度',
+    resizeInspectorHint: '拖动调整右侧检查器宽度，方向键也可微调'
+  },
   tabs: {
     page: '页面设置',
     theme: '站点主题',
@@ -119,6 +125,12 @@ const enUS: Messages = {
     searchPlaceholder: 'Search snippets…',
     paste: 'Paste HTML as snippet',
     panelsAria: 'Left panels'
+  },
+  layout: {
+    resizeRail: 'Resize left panel',
+    resizeRailHint: 'Drag to resize the left panel; arrow keys also work',
+    resizeInspector: 'Resize inspector',
+    resizeInspectorHint: 'Drag to resize the inspector; arrow keys also work'
   },
   tabs: {
     page: 'Page',

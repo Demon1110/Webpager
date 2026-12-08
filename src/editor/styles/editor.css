@@ -93,13 +93,22 @@ textarea {
   background: var(--wp-bg);
 }
 
+/* 左栏收起只是把网格第一列压到图标条宽，展开时恢复用户拖出来的宽度 */
+@media (min-width: 1024px) {
+  .wp-app.is-rail-collapsed {
+    grid-template-columns: 40px minmax(0, 1fr) var(--wp-inspector-w);
+  }
+}
+
 @media (max-width: 1180px) {
   .wp-app {
-    grid-template-columns: 220px 1fr 280px;
+    --wp-rail-w: 220px;
+    --wp-inspector-w: 280px;
+    grid-template-columns: var(--wp-rail-w) minmax(0, 1fr) var(--wp-inspector-w);
   }
 
   .wp-app.is-rail-collapsed {
-    grid-template-columns: 40px 1fr 280px;
+    grid-template-columns: 40px minmax(0, 1fr) var(--wp-inspector-w);
   }
 }
 
@@ -116,6 +125,15 @@ textarea {
     height: auto;
     min-height: 100vh;
     overflow: visible;
+  }
+
+  .wp-app.is-rail-collapsed {
+    grid-template-columns: 1fr;
+  }
+
+  /* 单列堆叠时左右栏没有水平拖动语义 */
+  .wp-split {
+    display: none;
   }
 
   /* 单列堆叠时三栏不再是独立滚动区，交回页面滚动 */
@@ -519,7 +537,7 @@ textarea {
   padding: 0;
   overflow: hidden;
   background: var(--wp-card);
-  border-right: 1px solid var(--wp-border);
+  /* border-right: 1px solid var(--wp-border); */
 }
 
 /* 左侧图标条：一条竖排 tab，只显示图标，悬停出名称气泡 */
@@ -634,13 +652,9 @@ textarea {
   overscroll-behavior: contain;
 }
 
-/* 再次点击当前面板图标：内容区收起，只留图标条；画布让出来的宽度由网格列同步收缩 */
+/* 再次点击当前面板图标：内容区收起，只留图标条；网格列收缩见页面顶部 */
 .wp-rail-main[hidden] {
   display: none;
-}
-
-.wp-app.is-rail-collapsed {
-  --wp-rail-w: 40px;
 }
 
 .wp-rail-title {
@@ -1245,11 +1259,59 @@ textarea {
 
 .wp-stage {
   grid-area: canvas;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--wp-bg);
+}
+
+/* 左右栏拖动分隔条：细线平时贴边，悬停 / 拖动时变成主色 */
+.wp-split {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  width: 12px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.wp-split--rail {
+  left: -6px;
+}
+
+.wp-split--inspector {
+  right: -6px;
+}
+
+.wp-split::before {
+  content: '';
+  width: 1px;
+  background: var(--wp-border);
+  transition: width 0.12s ease, background 0.12s ease;
+}
+
+.wp-split:hover::before,
+.wp-split:focus-visible::before,
+.wp-app.is-resizing .wp-split::before {
+  width: 2px;
+  background: var(--wp-primary);
+}
+
+.wp-app.is-resizing,
+.wp-app.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.wp-app.is-rail-collapsed .wp-split--rail {
+  display: none;
 }
 
 .wp-stage-bar {

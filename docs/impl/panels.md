@@ -23,6 +23,7 @@
   - `elements` 任意元素：标签网格 + 自定义标签插入。
 - 内容区同一时刻只渲染当前激活面板；`#wp-frag-list` 容器稳定存在，拖拽 / 点击委托不会因切换而失效。
 - 图标条支持收起：再次点击当前激活图标 → `.wp-rail-main` 加 `hidden`，左栏网格列收到 40px，画布自动变宽；点任一图标（当前或其它）重新展开。收起是纯 UI 状态（`app.ts` 的 `railCollapsed`），不写工程、不入撤销栈；通过 `editor.setActivePanel(id)` 激活面板时总会展开。
+- 左栏与画布之间有可拖动分隔条，宽度和左右范围由 `EditorConfig.layout` 控制，详见 `docs/impl/layout-resize.md`。收起时左分隔条隐藏，展开后恢复用户拖出来的宽度。
 - 分类 API：`addPanelCategory / removePanelCategory / getPanelCategories` 与 `addPanel / removePanel / getPanels` 同一套注册表；`icon` 为 SVG 或字符，缺省用标签首字作圆点。
 - 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
 - 插件面板：`order` 控制 tab 顺序（内置 `library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。

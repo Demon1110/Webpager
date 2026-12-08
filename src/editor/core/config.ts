@@ -44,6 +44,26 @@ export interface EditorChangeOptions {
   maxWaitMs?: number;
 }
 
+/** 左右侧栏宽度 / 拖动范围；`width` 缺省时沿用样式表（左 264px、右 320px） */
+export interface EditorLayoutSideOptions {
+  width?: number;
+  min?: number;
+  max?: number;
+}
+
+export interface EditorLayoutOptions {
+  /** 左右栏与画布之间的分隔条是否可拖动；默认 `true` */
+  resizable?: boolean;
+  rail?: EditorLayoutSideOptions;
+  inspector?: EditorLayoutSideOptions;
+}
+
+export interface ResolvedEditorLayout {
+  resizable: boolean;
+  rail: { width?: number; min: number; max: number };
+  inspector: { width?: number; min: number; max: number };
+}
+
 export interface EditorConfig<E = unknown> {
   /** 启动时注册的自定义设备（宽 / 高 / 媒体条件），与运行时 `editor.registerDevice` 等价 */
   devices?: import('../model/devices').DeviceBreakpoint[];
@@ -58,6 +78,8 @@ export interface EditorConfig<E = unknown> {
   /** 插件激活结果的持久化；`false` 关闭 */
   pluginPersistence?: PluginPersistenceOptions | false;
   features?: EditorFeatures;
+  /** 左栏 / 画布 / 右栏的拖动联动与初始宽度 */
+  layout?: EditorLayoutOptions;
   storage?: EditorStorageOptions;
   change?: EditorChangeOptions;
   /**
@@ -77,6 +99,7 @@ export interface ResolvedEditorConfig<E = unknown> {
   pluginsOpts: Record<string, Record<string, unknown>>;
   pluginPersistence: PluginPersistenceOptions | false;
   features: Required<EditorFeatures>;
+  layout: ResolvedEditorLayout;
   storage: EditorStorageOptions & { autoRestore: boolean };
   change: Required<EditorChangeOptions>;
   runtimeProbe: 'auto' | 'off';
@@ -101,6 +124,12 @@ export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
   maxWaitMs: 400
 };
 
+export const DEFAULT_LAYOUT: ResolvedEditorLayout = {
+  resizable: true,
+  rail: { min: 180, max: 480 },
+  inspector: { min: 240, max: 560 }
+};
+
 export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): ResolvedEditorConfig<E> {
   return {
     devices: config.devices ?? [],
@@ -110,6 +139,11 @@ export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): 
     pluginsOpts: config.pluginsOpts ?? {},
     pluginPersistence: config.pluginPersistence ?? {},
     features: { ...DEFAULT_FEATURES, ...(config.features ?? {}) },
+    layout: {
+      resizable: config.layout?.resizable ?? DEFAULT_LAYOUT.resizable,
+      rail: { ...DEFAULT_LAYOUT.rail, ...(config.layout?.rail ?? {}) },
+      inspector: { ...DEFAULT_LAYOUT.inspector, ...(config.layout?.inspector ?? {}) }
+    },
     storage: { ...DEFAULT_STORAGE, ...(config.storage ?? {}) },
     change: { ...DEFAULT_CHANGE, ...(config.change ?? {}) },
     runtimeProbe: config.runtimeProbe ?? 'off',
