@@ -268,6 +268,8 @@ export class EditorApp {
   private inspectorTabManual = false;
   /** 左栏图层树里被折叠的节点 id；默认全展开 */
   private readonly layerCollapsed = new Set<string>();
+  /** 当前页面设置抽屉打开的页面；null = 未打开 */
+  private drawerPageId: string | null = null;
   /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
@@ -3265,10 +3267,6 @@ export class EditorApp {
     this.Pages.remove(pageId);
   }
 
-  private updatePage(pageId: string, patch: Partial<Pick<Page, 'title' | 'path'>>): void {
-    this.Pages.update(pageId, patch);
-  }
-
   private navEditorHtml(): string {
     return this.pagesView.navEditorHtml();
   }
@@ -3291,6 +3289,11 @@ export class EditorApp {
           <span class="wp-page-text"><span class="wp-page-name">${escapeHtml(page.title)}</span><span class="wp-page-path">${escapeHtml(
             page.path || '/'
           )}</span></span>
+        </button>
+        <button class="wp-page-gear" type="button" data-page-settings="${escapeAttr(page.id)}" aria-label="${escapeAttr(
+          this.t('页面设置')
+        )}" title="${escapeAttr(this.t('页面设置'))}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 0 1-4 0v-.08a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 0 1 0-4h.08A1.7 1.7 0 0 0 4.64 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64h.08A1.7 1.7 0 0 0 10.64 3V3a2 2 0 0 1 4 0v.08a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.08A1.7 1.7 0 0 0 21 10.64H21a2 2 0 0 1 0 4h-.08A1.7 1.7 0 0 0 19.4 15Z"/></svg>
         </button>
         <details class="wp-page-more">
           <summary aria-label="${escapeAttr(this.t('页面操作'))}" title="${escapeAttr(this.t('页面操作'))}">⋯</summary>
@@ -3348,7 +3351,6 @@ export class EditorApp {
           }</div>
         </div>
       </section>
-      ${this.pageSettingsHtml()}
       ${this.styleSetPanelHtml(false)}
       ${this.navEditorHtml()}
     </div>`;
@@ -3419,6 +3421,11 @@ export class EditorApp {
     list?.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
+      const settings = target.closest<HTMLElement>('[data-page-settings]');
+      if (settings?.dataset.pageSettings) {
+        this.openPageSettingsDrawer(settings.dataset.pageSettings);
+        return;
+      }
       const select = target.closest<HTMLElement>('[data-page-select]');
       if (select?.dataset.pageSelect) {
         this.selectPage(select.dataset.pageSelect);
@@ -3467,11 +3474,7 @@ export class EditorApp {
 
   /** 让页面设置里的标题输入框获得焦点（重命名菜单用） */
   private focusPageTitle(pageId: string): void {
-    if (pageId && pageId !== this.page().id) this.selectPage(pageId);
-    else this.renderRail();
-    const input = this.root.querySelector<HTMLInputElement>('#wp-page-title');
-    input?.focus();
-    input?.select();
+    this.openPageSettingsDrawer(pageId, 'name');
   }
 
   /** 样式集面板：本页规则 + 全局规则，可改选择器 / 改声明 / 删规则 / 新增 */
@@ -3511,17 +3514,241 @@ export class EditorApp {
     </details>`;
   }
 
-  private pageSettingsHtml(): string {
-    const page = this.page();
-    return `<details class="wp-section" open><summary>${this.t('section.pageSettings')} <span class="wp-chip">${this.t(
-      'page.pages',
-      { count: this.project.pages.length }
-    )}</span></summary><div class="wp-section-body">
-      <label class="wp-field"><span>${this.t('page.title')}</span>
-        <input class="wp-input" id="wp-page-title" value="${escapeAttr(page.title)}"></label>
-      <label class="wp-field"><span>${this.t('page.path')}</span>
-        <input class="wp-input" id="wp-page-path" value="${escapeAttr(page.path)}" placeholder="/about.html"></label>
-    </div></details>`;
+  // ---------- 页面设置抽屉 ----------
+
+  private pageImagePreviewHtml(assetId: string | undefined, field: string): string {
+    const src = assetId ? this.assetSrcById(assetId) : '';
+    return `<span class="wp-page-drawer-thumb" data-page-preview="${escapeAttr(field)}">${
+      src ? `<img src="${escapeAttr(src)}" alt="">` : '<span aria-hidden="true">▧</span>'
+    }</span>`;
+  }
+
+  private pageImageFieldHtml(opts: {
+    label: string;
+    hint: string;
+    field: 'faviconAssetId' | 'socialImageAssetId';
+    assetId?: string;
+  }): string {
+    return `<div class="wp-page-drawer-field">
+      <span class="wp-page-drawer-label">${escapeHtml(opts.label)}</span>
+      <p class="wp-page-drawer-hint">${escapeHtml(opts.hint)}</p>
+      <input type="hidden" data-page-field="${opts.field}" value="${escapeAttr(opts.assetId ?? '')}">
+      <div class="wp-page-drawer-image">
+        ${this.pageImagePreviewHtml(opts.assetId, opts.field)}
+        <button class="wp-btn wp-btn--sm" type="button" data-page-pick="${opts.field}">${this.t('选择图片')}</button>
+        <button class="wp-btn wp-btn--ghost wp-btn--sm wp-page-drawer-clear" type="button" data-page-clear="${opts.field}">${this.t('清除')}</button>
+      </div>
+    </div>`;
+  }
+
+  private pageDrawerHtml(page: Page): string {
+    const meta = page.meta ?? {};
+    const pages = this.project.pages;
+    return `<button class="wp-page-drawer-scrim" type="button" data-page-drawer-close aria-label="${escapeAttr(
+      this.t('关闭')
+    )}" tabindex="-1"></button>
+    <aside class="wp-page-drawer" role="dialog" aria-modal="true" aria-label="${escapeAttr(this.t('页面设置'))}" data-page-id="${escapeAttr(
+      page.id
+    )}">
+      <header class="wp-page-drawer-head">
+        <h2>${this.t('页面设置')}</h2>
+        <button class="wp-icon-btn" type="button" data-page-drawer-close aria-label="${escapeAttr(this.t('关闭'))}" title="${escapeAttr(
+          this.t('关闭')
+        )}">×</button>
+      </header>
+      <div class="wp-page-drawer-body">
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('页面')}</span>
+          <select class="wp-select" data-page-drawer-select>
+            ${pages
+              .map(
+                (item) =>
+                  `<option value="${escapeAttr(item.id)}"${item.id === page.id ? ' selected' : ''}>${escapeHtml(
+                    item.title
+                  )}</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('名称')}</span>
+          <p class="wp-page-drawer-hint">${this.t('显示在页面标签与页面列表里的名字。')}</p>
+          <input class="wp-input" data-page-field="name" maxlength="80" value="${escapeAttr(page.title)}">
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('标题')}</span>
+          <p class="wp-page-drawer-hint">${this.t('浏览器标签页上显示的标题。')}</p>
+          <input class="wp-input" data-page-field="title" placeholder="${escapeAttr(page.title)}" value="${escapeAttr(meta.title ?? '')}">
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('描述')}</span>
+          <p class="wp-page-drawer-hint">${this.t('页面内容的一句话摘要。')}</p>
+          <textarea class="wp-textarea" data-page-field="description" rows="3">${escapeHtml(
+            meta.description ?? ''
+          )}</textarea>
+        </label>
+        ${this.pageImageFieldHtml({
+          label: this.t('网站图标'),
+          hint: this.t('显示在浏览器标签页上的小图标。'),
+          field: 'faviconAssetId',
+          assetId: meta.faviconAssetId
+        })}
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('关键词')}</span>
+          <p class="wp-page-drawer-hint">${this.t('用逗号分隔，概括页面内容的词或短语。')}</p>
+          <input class="wp-input" data-page-field="keywords" value="${escapeAttr(meta.keywords ?? '')}">
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('社交标题')}</span>
+          <p class="wp-page-drawer-hint">${this.t('分享到社交网络时显示的标题。')}</p>
+          <input class="wp-input" data-page-field="socialTitle" value="${escapeAttr(meta.socialTitle ?? '')}">
+        </label>
+        ${this.pageImageFieldHtml({
+          label: this.t('社交图片'),
+          hint: this.t('分享到社交网络时显示的图片。'),
+          field: 'socialImageAssetId',
+          assetId: meta.socialImageAssetId
+        })}
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('社交描述')}</span>
+          <p class="wp-page-drawer-hint">${this.t('分享到社交网络时显示的摘要。')}</p>
+          <textarea class="wp-textarea" data-page-field="socialDescription" rows="3">${escapeHtml(
+            meta.socialDescription ?? ''
+          )}</textarea>
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('自定义 HTML Head')}</span>
+          <p class="wp-page-drawer-hint">${this.t('插入导出页 head 末尾，例如 meta、样式表或脚本。')}</p>
+          <textarea class="wp-textarea wp-page-drawer-code" data-page-field="customHead" rows="7" spellcheck="false">${escapeHtml(
+            meta.customHead ?? ''
+          )}</textarea>
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('自定义 HTML Body')}</span>
+          <p class="wp-page-drawer-hint">${escapeHtml(this.t('插入导出页 </body> 之前，例如统计脚本或埋点代码。'))}</p>
+          <textarea class="wp-textarea wp-page-drawer-code" data-page-field="customBody" rows="7" spellcheck="false">${escapeHtml(
+            meta.customBody ?? ''
+          )}</textarea>
+        </label>
+      </div>
+      <footer class="wp-page-drawer-foot">
+        <button class="wp-btn wp-page-drawer-save" type="button" data-page-drawer-save>${this.t('更新')}</button>
+      </footer>
+    </aside>`;
+  }
+
+  private openPageSettingsDrawer(pageId: string, focusField?: string): void {
+    const page = this.project.pages.find((item) => item.id === pageId);
+    if (!page) return;
+    if (this.page().id !== pageId) this.selectPage(pageId);
+    this.closePageSettingsDrawer();
+    this.drawerPageId = pageId;
+
+    const layer = document.createElement('div');
+    layer.className = 'wp-page-drawer-layer';
+    layer.dataset.pageId = pageId;
+    layer.innerHTML = this.pageDrawerHtml(page);
+    this.root.appendChild(layer);
+    this.bindPageDrawer(layer);
+    requestAnimationFrame(() => layer.classList.add('is-open'));
+    if (focusField) {
+      requestAnimationFrame(() => layer.querySelector<HTMLInputElement>(`[data-page-field="${focusField}"]`)?.focus());
+    }
+  }
+
+  private closePageSettingsDrawer(): void {
+    this.root.querySelectorAll('.wp-page-drawer-layer').forEach((node) => node.remove());
+    this.drawerPageId = null;
+  }
+
+  private bindPageDrawer(layer: HTMLElement): void {
+    layer.querySelectorAll('[data-page-drawer-close]').forEach((button) => {
+      button.addEventListener('click', () => this.closePageSettingsDrawer());
+    });
+    layer.querySelector<HTMLSelectElement>('[data-page-drawer-select]')?.addEventListener('change', (event) => {
+      const id = (event.target as HTMLSelectElement).value;
+      this.openPageSettingsDrawer(id);
+    });
+    layer.querySelector('[data-page-drawer-save]')?.addEventListener('click', () => this.savePageDrawer(layer));
+    layer.querySelectorAll<HTMLElement>('[data-page-pick]').forEach((button) => {
+      button.addEventListener('click', () => this.openPageImagePicker(button.dataset.pagePick as 'faviconAssetId' | 'socialImageAssetId'));
+    });
+    layer.querySelectorAll<HTMLElement>('[data-page-clear]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const field = button.dataset.pageClear ?? '';
+        const input = layer.querySelector<HTMLInputElement>(`[data-page-field="${field}"]`);
+        if (input) input.value = '';
+        const preview = layer.querySelector<HTMLElement>(`[data-page-preview="${field}"]`);
+        if (preview) preview.innerHTML = '<span aria-hidden="true">▧</span>';
+      });
+    });
+  }
+
+  private savePageDrawer(layer: HTMLElement): void {
+    const pageId = layer.dataset.pageId ?? this.drawerPageId;
+    if (!pageId) return;
+    const value = (field: string) =>
+      layer.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-page-field="${field}"]`)?.value ?? '';
+    const name = value('name').trim();
+    if (!name) {
+      this.toast(this.t('页面名称不能为空'));
+      return;
+    }
+    const nextMeta = {
+      title: value('title').trim(),
+      description: value('description').trim(),
+      faviconAssetId: value('faviconAssetId'),
+      keywords: value('keywords').trim(),
+      socialTitle: value('socialTitle').trim(),
+      socialImageAssetId: value('socialImageAssetId'),
+      socialDescription: value('socialDescription').trim(),
+      customHead: value('customHead'),
+      customBody: value('customBody')
+    };
+    this.commitSnapshot('pages', () => {
+      const page = this.project.pages.find((item) => item.id === pageId);
+      if (!page) return;
+      page.title = name.slice(0, 80);
+      page.meta = { ...page.meta, ...nextMeta };
+    });
+    this.closePageSettingsDrawer();
+    this.toast(this.t('页面设置已更新'));
+  }
+
+  private openPageImagePicker(field: 'faviconAssetId' | 'socialImageAssetId'): void {
+    const assets = this.Assets.list();
+    const tiles = assets
+      .map((asset) => {
+        const src = this.assetSrcById(asset.id);
+        return `<button type="button" class="wp-img-pick" data-pick-page-asset="${escapeAttr(asset.id)}" title="${escapeAttr(
+          asset.fileName
+        )}">
+          <span class="wp-img-pick-thumb">${src ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(asset.alt)}" loading="lazy">` : '▧'}</span>
+          <span class="wp-img-pick-name">${escapeHtml(asset.fileName)}</span>
+        </button>`;
+      })
+      .join('');
+    const body = this.Modal.open({
+      title: this.t('选择图片'),
+      content: `<div class="wp-img-picker">
+        ${assets.length ? `<div class="wp-img-picker-grid">${tiles}</div>` : `<p class="wp-empty-hint">${this.t(
+          '素材库还没有图片，先到素材库上传一张吧。'
+        )}</p>`}
+      </div>`,
+      actions: [{ label: this.t('打开素材库'), tone: 'ghost', onClick: () => this.setActivePanel('assets') }]
+    });
+    for (const tile of body.querySelectorAll<HTMLElement>('[data-pick-page-asset]')) {
+      tile.addEventListener('click', () => {
+        const assetId = tile.dataset.pickPageAsset ?? '';
+        const layer = this.root.querySelector<HTMLElement>('.wp-page-drawer-layer');
+        const input = layer?.querySelector<HTMLInputElement>(`[data-page-field="${field}"]`);
+        if (input) input.value = assetId;
+        const preview = layer?.querySelector<HTMLElement>(`[data-page-preview="${field}"]`);
+        const src = this.assetSrcById(assetId);
+        if (preview) preview.innerHTML = src ? `<img src="${escapeAttr(src)}" alt="">` : '<span aria-hidden="true">▧</span>';
+        this.Modal.close();
+      });
+    }
   }
 
   // ---------- 站点主题（全局样式） ----------
@@ -4176,19 +4403,6 @@ export class EditorApp {
   }
 
   private bindPageSettings(container: HTMLElement = this.inspector): void {
-    const title = container.querySelector<HTMLInputElement>('#wp-page-title');
-    const path = container.querySelector<HTMLInputElement>('#wp-page-path');
-    const pageId = this.page().id;
-    title?.addEventListener('change', () => {
-      this.updatePage(pageId, { title: title.value.trim() || '未命名页面' });
-    });
-    path?.addEventListener('change', () => {
-      const value = path.value.trim();
-      const normalized = value === '' ? pageId && this.page().path : value.startsWith('/') ? value : `/${value}`;
-      this.updatePage(pageId, { path: normalized });
-    });
-    container.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
-
     // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增 ----
     const listOf = (scope: string): StyleRule[] =>
       scope === 'global' ? [...(this.project.globalStyles ?? [])] : [...(this.page().styles ?? [])];

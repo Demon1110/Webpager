@@ -237,9 +237,29 @@ export function buildOverrideCss(
 
 export function renderDocument(page: Page, ctx: RenderContext): string {
   const body = renderNode(page.root, ctx);
-  const description = page.meta.description
-    ? `\n  <meta name="description" content="${escapeHtml(page.meta.description)}">`
+  const meta = page.meta ?? {};
+  const pageTitle = meta.title?.trim() || page.title;
+  const assetUrl = (id: string | undefined): string => {
+    const asset = id ? ctx.assets[id] : undefined;
+    return asset ? `assets/${asset.fileName}` : '';
+  };
+  const description = meta.description
+    ? `\n  <meta name="description" content="${escapeHtml(meta.description)}">`
     : '';
+  const keywords = meta.keywords ? `\n  <meta name="keywords" content="${escapeHtml(meta.keywords)}">` : '';
+  const favicon = assetUrl(meta.faviconAssetId);
+  const faviconTag = favicon ? `\n  <link rel="icon" href="${escapeHtml(favicon)}">` : '';
+  const socialTitle = meta.socialTitle?.trim() || pageTitle;
+  const socialDescription = meta.socialDescription?.trim() || meta.description || '';
+  const socialImage = assetUrl(meta.socialImageAssetId);
+  const social = [
+    `\n  <meta property="og:title" content="${escapeHtml(socialTitle)}">`,
+    socialDescription ? `\n  <meta property="og:description" content="${escapeHtml(socialDescription)}">` : '',
+    socialImage ? `\n  <meta property="og:image" content="${escapeHtml(socialImage)}">` : '',
+    `\n  <meta name="twitter:card" content="${socialImage ? 'summary_large_image' : 'summary'}">`
+  ].join('');
+  const customHead = meta.customHead?.trim() ? `\n${meta.customHead}` : '';
+  const customBody = meta.customBody?.trim() ? `\n${meta.customBody}` : '';
   const theme = ctx.theme;
   // 固定深色：直接把类写进 HTML，连脚本都不用跑；其余模式交给首屏脚本决定
   const rootClass = theme && theme.scheme === 'dark' ? ' class="dark"' : '';
@@ -255,13 +275,13 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(page.title)}</title>${description}
+  <title>${escapeHtml(pageTitle)}</title>${description}${keywords}${faviconTag}${social}
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/fragments.css">
-${ctx.restricted ? '' : '  <link rel="stylesheet" href="css/utilities.css">\n'}  <link rel="stylesheet" href="css/site.css">${extraCss}${boot}${scripts}
+${ctx.restricted ? '' : '  <link rel="stylesheet" href="css/utilities.css">\n'}  <link rel="stylesheet" href="css/site.css">${extraCss}${boot}${scripts}${customHead}
 </head>
 <body>
-${body}
+${body}${customBody}
 </body>
 </html>
 `;

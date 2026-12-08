@@ -105,6 +105,18 @@ export type Node = ElementNode | TextNode;
 
 export interface PageMeta {
   description?: string;
+  /** 浏览器标签页标题；缺省回落到页面名称（`Page.title`） */
+  title?: string;
+  /** 浏览器标签页图标（素材 id） */
+  faviconAssetId?: string;
+  keywords?: string;
+  socialTitle?: string;
+  socialImageAssetId?: string;
+  socialDescription?: string;
+  /** 原样插入导出页 `<head>` 末尾 */
+  customHead?: string;
+  /** 原样插入导出页 `</body>` 之前 */
+  customBody?: string;
 }
 
 export interface Page {

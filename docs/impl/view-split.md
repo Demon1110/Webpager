@@ -165,6 +165,7 @@ controlBind(row, field, ask): boolean                   // 宿主内部调 regis
 - `pages` 面板由 `ui/panels.ts` 注册为内置面板（`order: -10`，不可删除），内容不像片段库那样走 `RailView` 专用分支，而是复用 `customPanelHtml` 的宿主渲染路径：`app.ts` 的 `pagePanelHtml()` 直接拼字符串，`RailView` 只负责外层壳。
 - 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（聚焦下方「页面设置」的标题输入）、复制、删除（最后一页禁用）。
 - 图层树从 `page.root` 递归生成：`children` 与 `slots` 都展开，文本节点跳过；点击行调用 `Selection.set(id)`，画布选中变化后 `render()` 只重绘左栏并同步高亮。折叠状态保存在 `layerCollapsed`（按节点 id），只影响展示，不写工程。
+- 页面设置改成行内齿轮 + 左侧抽屉：页面行悬停显示 `data-page-settings`，点击后 `openPageSettingsDrawer()` 动态挂 `.wp-page-drawer-layer`，字段对齐 GrapesJS Page settings（名称 / 标题 / 描述 / 网站图标 / 关键词 / 社交标题 / 社交图片 / 社交描述 / 自定义 HTML Head / 自定义 HTML Body），底部「更新」一次 `commitSnapshot('pages')` 写入。
 - 页面设置、样式集、站点导航都从右检查器搬到这个面板：`bindPageSettings(container)` / `bindNavEditor(container)` 改为接收容器，`renderRail()` 重绘后重新绑定；右检查器只保留 `theme` / `element` / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false`。
 - 右检查器页签默认 `theme`；未手动点过页签时跟随选中自动切到 `element`，手动选过以后不再抢。`pageInspectorHtml` 仍作为纯函数保留（测试与潜在插件外壳用），但 `app.ts` 不再渲染它。
 - 左栏滚动的 `#wp-frag-list` 在每次重绘前记录 `scrollTop`，重绘后还原，避免点深层图层时整栏跳回顶部。

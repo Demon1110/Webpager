@@ -3071,3 +3071,196 @@ body.wp-is-dragging * {
   color: #94a3b8;
   font-size: 11px;
 }
+
+/* ---------- 页面设置：行内齿轮 + 左侧抽屉 ---------- */
+.wp-page-main {
+  padding-right: 50px;
+}
+
+.wp-page-gear {
+  position: absolute;
+  top: 50%;
+  right: 26px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  opacity: 0;
+  transform: translateY(-50%);
+  cursor: pointer;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.wp-page-gear svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+
+.wp-page-item:hover .wp-page-gear,
+.wp-page-item:focus-within .wp-page-gear {
+  opacity: 1;
+}
+
+.wp-page-gear:hover {
+  background: #fff;
+  color: #0f766e;
+}
+
+.wp-page-drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.wp-page-drawer-layer.is-open {
+  pointer-events: auto;
+}
+
+.wp-page-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(15, 23, 42, 0.12);
+  opacity: 0;
+  cursor: default;
+  transition: opacity 0.18s ease;
+}
+
+.wp-page-drawer-layer.is-open .wp-page-drawer-scrim {
+  opacity: 1;
+}
+
+.wp-page-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  width: 330px;
+  max-width: 92vw;
+  flex-direction: column;
+  border-right: 1px solid #e2e8f0;
+  background: #fff;
+  box-shadow: 12px 0 32px rgba(15, 23, 42, 0.14);
+  transform: translateX(-100%);
+  transition: transform 0.2s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.wp-page-drawer-layer.is-open .wp-page-drawer {
+  transform: translateX(0);
+}
+
+.wp-page-drawer-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.wp-page-drawer-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.wp-page-drawer-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 12px 14px 18px;
+}
+
+.wp-page-drawer-field {
+  display: block;
+  margin-bottom: 13px;
+}
+
+.wp-page-drawer-label {
+  display: block;
+  margin-bottom: 3px;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wp-page-drawer-hint {
+  margin: 0 0 5px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.wp-page-drawer-field .wp-input,
+.wp-page-drawer-field .wp-textarea,
+.wp-page-drawer-field .wp-select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.wp-page-drawer-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.wp-page-drawer-image {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wp-page-drawer-thumb {
+  display: grid;
+  flex: 0 0 34px;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #cbd5e1;
+  font-size: 14px;
+}
+
+.wp-page-drawer-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.wp-page-drawer-clear {
+  margin-left: auto;
+}
+
+.wp-page-drawer-foot {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #eef2f7;
+  background: #fff;
+}
+
+.wp-page-drawer-save {
+  width: 100%;
+  min-height: 34px;
+  border-color: #0f766e;
+  background: #0f766e;
+  color: #fff;
+  font-weight: 600;
+}
+
+.wp-page-drawer-save:hover {
+  background: #115e59;
+}

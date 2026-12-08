@@ -18,7 +18,7 @@
 
 - `src/editor/ui/panels.ts`：`PanelManager` + 单例 `panelManager`，方法：`addPanel / removePanel / setPanelVisible / setActivePanel / getActivePanel / getActiveId / addButton / removeButton / setButtonActive / getButton / onChange`。
 - 内置四块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
-  - `pages` 页面与图层：页面列表（新增 / 重命名 / 复制 / 删除）、页面标题与路径、样式集、站点导航，以及当前画布的 HTML 层级树（可展开折叠，点节点选中画布元素）；
+  - `pages` 页面与图层：页面列表（新增 / 重命名 / 复制 / 删除）、页面设置抽屉（名称、浏览器标题、描述、网站图标、关键词、社交卡片、自定义 HTML）与站点导航，以及当前画布的 HTML 层级树（可展开折叠，点节点选中画布元素）。页面行悬停时出现齿轮，点开从左侧滑出的抽屉；样式集仍收在同面板下方。
   - `library` 片段库：搜索、粘贴建片段、分类折叠与片段卡片；
   - `assets` 素材库：上传、缩略图、点击插图、删除保护；
   - `elements` 任意元素：标签网格 + 自定义标签插入。

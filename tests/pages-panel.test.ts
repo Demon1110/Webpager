@@ -36,7 +36,7 @@ describe('页面与图层左栏', () => {
     expect(host.querySelector('[data-page-item].is-active')).not.toBeNull();
   });
 
-  it('页面菜单支持重命名选中与复制页面', () => {
+  it('页面菜单支持重命名（打开设置抽屉）与复制页面', () => {
     const { app, host } = mount();
     const second = app.Pages.add({ title: '关于', path: '/about.html' })!;
     const rename = host.querySelector<HTMLElement>(
@@ -44,7 +44,8 @@ describe('页面与图层左栏', () => {
     )!;
     rename.click();
     expect(app.Pages.getSelected()?.id).toBe(second.id);
-    expect(host.querySelector<HTMLInputElement>('#wp-page-title')!.value).toBe('关于');
+    expect(host.querySelector<HTMLInputElement>('[data-page-field="name"]')!.value).toBe('关于');
+    host.querySelector<HTMLElement>('[data-page-drawer-close]')!.click();
 
     host
       .querySelector<HTMLElement>(`[data-page-action="duplicate"][data-page-id="${second.id}"]`)!
@@ -53,17 +54,32 @@ describe('页面与图层左栏', () => {
     expect(app.Pages.getSelected()?.title).toBe('关于 副本');
   });
 
-  it('页面设置输入改标题与路径，删除页面按钮在菜单里', () => {
+  it('悬停齿轮打开页面设置抽屉，按设计图字段保存；删除页面按钮在菜单里', () => {
     const { app, host } = mount();
-    const title = host.querySelector<HTMLInputElement>('#wp-page-title')!;
-    title.value = '首页改';
-    title.dispatchEvent(new Event('change'));
-    expect(app.Pages.getSelected()?.title).toBe('首页改');
+    const current = app.Pages.getSelected()!;
+    host.querySelector<HTMLElement>(`[data-page-settings="${current.id}"]`)!.click();
+    expect(host.querySelector('.wp-page-drawer')).not.toBeNull();
+    expect(host.querySelector('[data-page-drawer-select]')).not.toBeNull();
+    expect(host.querySelector('[data-page-field="faviconAssetId"]')).not.toBeNull();
+    expect(host.querySelector('[data-page-field="customHead"]')).not.toBeNull();
 
-    const path = host.querySelector<HTMLInputElement>('#wp-page-path')!;
-    path.value = 'home.html';
-    path.dispatchEvent(new Event('change'));
-    expect(app.Pages.getSelected()?.path).toBe('/home.html');
+    const setValue = (field: string, value: string) => {
+      const el = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-page-field="${field}"]`)!;
+      el.value = value;
+    };
+    setValue('name', '首页改');
+    setValue('title', '首页浏览器标题');
+    setValue('description', '这是描述');
+    setValue('keywords', 'one,two');
+    setValue('customHead', '<meta name="x" content="y">');
+    host.querySelector<HTMLElement>('[data-page-drawer-save]')!.click();
+
+    const page = app.Pages.getSelected()!;
+    expect(page.title).toBe('首页改');
+    expect(page.toJSON().meta.title).toBe('首页浏览器标题');
+    expect(page.toJSON().meta.description).toBe('这是描述');
+    expect(page.toJSON().meta.customHead).toBe('<meta name="x" content="y">');
+    expect(host.querySelector('.wp-page-drawer')).toBeNull();
 
     app.Pages.add({ title: '第二页', path: '/second.html' });
     const id = app.Pages.getSelected()!.id;

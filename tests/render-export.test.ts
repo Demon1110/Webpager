@@ -206,4 +206,26 @@ describe('exportProject', () => {
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<html lang="zh-CN">');
   });
+
+  it('页面设置写入浏览器标题、描述、关键词、社交卡片和自定义 HTML', () => {
+    const project = createEmptyProject();
+    const page = project.pages[0];
+    page.meta = {
+      title: '浏览器标题',
+      description: '页面描述',
+      keywords: 'one,two',
+      socialTitle: '分享标题',
+      socialDescription: '分享描述',
+      customHead: '<meta name="x" content="y">',
+      customBody: '<script>window.x=1</script>'
+    };
+    const html = renderDocument(page, ctxOf(project));
+    expect(html).toContain('<title>浏览器标题</title>');
+    expect(html).toContain('<meta name="description" content="页面描述">');
+    expect(html).toContain('<meta name="keywords" content="one,two">');
+    expect(html).toContain('<meta property="og:title" content="分享标题">');
+    expect(html).toContain('<meta property="og:description" content="分享描述">');
+    expect(html).toContain('<meta name="x" content="y">');
+    expect(html).toContain('<script>window.x=1</script>\n</body>');
+  });
 });
