@@ -1,5 +1,7 @@
 import { mountEditor } from './editor/app';
 import './editor/styles/editor.css';
+// 滚动条单独一份：`*::-webkit-scrollbar` 这类选择器体积大又和布局无关，放一起会把 editor.css 顶过行数预算
+import './editor/styles/scrollbars.css';
 
 const host = document.getElementById('wp-app');
 if (!host) throw new Error('#wp-app 不存在');

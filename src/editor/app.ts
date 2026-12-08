@@ -144,6 +144,7 @@ function hasTailwindClasses(project: Project): boolean {
 interface ViewportPreset {
   id: string;
   label: string;
+  icon?: string;
   width: number;
   height?: number;
 }
@@ -153,13 +154,13 @@ function viewportPresets(table: DeviceBreakpoint[]): ViewportPreset[] {
     { id: 'auto', label: '自适应', width: 0 },
     ...table.map((device) => ({
       id: device.id,
-      label: device.label,
+      label: device.label ?? '',
+      icon: device.icon,
       width: device.width,
       height: device.height && device.height > 0 ? device.height : undefined
     }))
   ];
 }
-
 
 /** 提交选项：合并窗口、静默（不进撤销栈） */
 export interface CommitOptions {
@@ -809,7 +810,7 @@ export class EditorApp {
   /** 断点档的展示名（查本编辑器的设备表：`label` 带预览宽度） */
   private breakpointLabel(bp: string): string {
     const device = this.deviceTable.get(bp);
-    return device ? `${device.label} ${device.width}` : bp;
+    return device ? `${device.label || bp} ${device.width}` : bp;
   }
 
   /** 当前设备表（含内置种子档与自定义档），宽高与媒体条件都在里面 */
@@ -2464,15 +2465,18 @@ export class EditorApp {
     this.canvasView.applyBreakpoint();
   }
 
-  /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度都来自设备） */
+  /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度 / 图标都来自设备） */
   private viewportPresetsHtml(): string {
     return viewportPresets(this.deviceTable.getAll())
-      .map(
-        (preset) =>
-          `<button type="button" data-viewport="${escapeAttr(preset.id)}"${
-            preset.height ? ` title="${escapeAttr(`${preset.width}×${preset.height}`)}"` : ''
-          } aria-pressed="${preset.id === this.viewportId}">${escapeHtml(preset.label)}</button>`
-      )
+      .map((preset) => {
+        const label = preset.label.trim();
+        const icon = preset.icon?.trim() ?? '';
+        const size = preset.width > 0 ? (preset.height ? `${preset.width}×${preset.height}` : `${preset.width}px`) : '';
+        const hint = [label, size].filter(Boolean).join(' · ') || preset.id;
+        const cls = icon ? 'wp-seg-icon' : '';
+        const pressed = preset.id === this.viewportId;
+        return `<button type="button" data-viewport="${escapeAttr(preset.id)}" class="${cls}" title="${escapeAttr(hint)}" aria-label="${escapeAttr(hint)}" aria-pressed="${pressed}">${icon || escapeHtml(label || preset.id)}</button>`;
+      })
       .join('');
   }
 
@@ -4394,7 +4398,7 @@ export class EditorApp {
       sourceFragmentName: node.sourceFragmentId ? getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId : null,
       asset: node.assetId ? this.project.assets[node.assetId] ?? null : null,
       features: { saveFragment: Boolean(this.config.features.saveFragment) },
-      breakpoints: this.deviceTable.breakpoints(),
+      breakpoints: this.deviceTable.breakpoints().map((bp) => ({ ...bp, label: bp.label || bp.id })),
       classHiddenBpIds: classHiddenBps(node, this.deviceTable.getAll()).map((bp) => bp),
       breakpointLabel: (bp) => this.breakpointLabel(bp),
       imageReplaceable: Boolean(this.resolveImageTarget(node.id)),

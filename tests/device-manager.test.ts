@@ -41,6 +41,33 @@ describe('DeviceManager', () => {
     expect(manager.remove('2xl')).toBe(true);
   });
 
+  it('设备支持只配 icon，也支持 icon 与 label 同时配置', () => {
+    const manager = seed();
+    manager.add({ id: 'phone', icon: '<svg data-device="phone"></svg>', width: 390, media: '', range: '' });
+    expect(manager.get('phone')).toMatchObject({ icon: '<svg data-device="phone"></svg>' });
+
+    manager.add({
+      id: 'phone-wide',
+      label: '宽屏手机',
+      icon: '<svg data-device="phone-wide"></svg>',
+      width: 430,
+      media: '',
+      range: ''
+    });
+    expect(manager.get('phone-wide')).toMatchObject({ label: '宽屏手机', icon: '<svg data-device="phone-wide"></svg>' });
+  });
+
+  it('icon 与 label 不能同时为空，更新也不能把两者都清空', () => {
+    const manager = seed();
+    expect(() => manager.add({ id: 'blank', label: '  ', width: 100, media: '', range: '' })).toThrow(/icon 或 label/);
+
+    manager.add({ id: 'icon-only', icon: '<svg></svg>', width: 100, media: '', range: '' });
+    expect(manager.update('icon-only', { icon: '  ' })).toBe(false);
+    expect(manager.get('icon-only')?.icon).toBe('<svg></svg>');
+    expect(manager.update('icon-only', { label: '有名字了', icon: '' })).toBe(true);
+    expect(manager.get('icon-only')).toMatchObject({ label: '有名字了' });
+  });
+
   it('只有带媒体条件的设备算断点（导出媒体查询只认它们）', () => {
     const manager = seed();
     manager.add({ id: 'preview', label: '纯预览', width: 900, media: '', range: '' });

@@ -665,6 +665,8 @@ textarea {
   gap: var(--wp-space-3);
   padding: var(--wp-space-4) 12px var(--wp-space-4) 10px;
   overflow-y: auto;
+  /* 片段库 / 素材库 / 元素面板高度不同，常驻滚动条槽避免换面板时整栏抖 10px */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -1376,6 +1378,23 @@ textarea {
   border: 1px solid var(--wp-border);
 }
 
+.wp-seg button.wp-seg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 0 7px;
+}
+
+.wp-seg button.wp-seg-icon .wp-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.wp-seg button.wp-seg-icon[aria-pressed='true'] {
+  color: var(--wp-primary-strong);
+}
+
 .wp-stage-bar-spacer {
   flex: 1;
 }
@@ -1449,6 +1468,8 @@ textarea {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+  /* 常驻滚动条槽：元素设置 ↔ 属性页签切换时内容高度会变，不留槽会左右跳 10px */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   background: var(--wp-card);
   border-left: 1px solid var(--wp-border);

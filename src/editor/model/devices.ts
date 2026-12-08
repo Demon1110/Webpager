@@ -10,7 +10,10 @@
 
 export interface DeviceBreakpoint {
   id: string;
-  label: string;
+  /** 顶栏 / 面板显示名；只用图标时可省略，但 `label` 与 `icon` 不能同时为空 */
+  label?: string;
+  /** 可选的原始 SVG 图标；有图标时顶栏只显示图标，`label` 继续用于 aria / title */
+  icon?: string;
   /** 导出用的媒体查询条件（空串表示"不生成媒体查询"，例如自适应档） */
   media: string;
   /** 面板提示用的区间文案 */
@@ -23,15 +26,44 @@ export interface DeviceBreakpoint {
   builtin?: boolean;
 }
 
+/** 内置档图标（原始 SVG，和顶栏扩展点的 icon 一样直接注入） */
+const DEVICE_ICON = {
+  mobile: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M10 5h4M10 19h4"/></svg>`,
+  tablet: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 5h6M9 19h6"/></svg>`,
+  laptop: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="1.5"/><path d="M2 18h20l-2 2H4z"/></svg>`,
+  desktop: `<svg class="wp-icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="13" rx="2"/><path d="M8 20h8M12 16v4"/></svg>`
+} as const;
+
 /** 只有这些设备是内置种子；其余都是运行时注册的 */
 const SEED_DEVICES: DeviceBreakpoint[] = [
-  { id: 'sm', label: '小屏', media: '(max-width: 639px)', range: '≤639', width: 375 },
-  { id: 'md', label: '平板', media: '(min-width: 640px) and (max-width: 1023px)', range: '640–1023', width: 768 },
-  { id: 'lg', label: '桌面', media: '(min-width: 1024px) and (max-width: 1279px)', range: '1024–1279', width: 1024 },
-  { id: 'xl', label: '大屏', media: '(min-width: 1280px)', range: '≥1280', width: 1280 }
+  { id: 'sm', label: '小屏', icon: DEVICE_ICON.mobile, media: '(max-width: 639px)', range: '≤639', width: 375 },
+  {
+    id: 'md',
+    label: '平板',
+    icon: DEVICE_ICON.tablet,
+    media: '(min-width: 640px) and (max-width: 1023px)',
+    range: '640–1023',
+    width: 768
+  },
+  {
+    id: 'lg',
+    label: '桌面',
+    icon: DEVICE_ICON.laptop,
+    media: '(min-width: 1024px) and (max-width: 1279px)',
+    range: '1024–1279',
+    width: 1024
+  },
+  { id: 'xl', label: '大屏', icon: DEVICE_ICON.desktop, media: '(min-width: 1280px)', range: '≥1280', width: 1280 }
 ];
 
 export type DeviceListener = (devices: DeviceBreakpoint[]) => void;
+
+function normalizeIdentity(label: string | undefined, icon: string | undefined, id: string): { label: string; icon?: string } {
+  const nextLabel = label?.trim() ?? '';
+  const nextIcon = icon?.trim() || undefined;
+  if (!nextLabel && !nextIcon) throw new Error(`设备 ${id} 必须提供 icon 或 label，不能同时为空`);
+  return { label: nextLabel, icon: nextIcon };
+}
 
 /**
  * 设备管理器：一份有序清单 + 变更订阅。
@@ -62,7 +94,8 @@ export class DeviceManager {
       console.warn(`[webpager] 断点 ${device.id} 是内置档，不能覆盖`);
       return () => undefined;
     }
-    const entry: DeviceBreakpoint = { ...device, builtin: false };
+    const { label, icon } = normalizeIdentity(device.label, device.icon, device.id);
+    const entry: DeviceBreakpoint = { ...device, label, icon, builtin: false };
     if (existing) this.list = this.list.map((item) => (item.id === entry.id ? entry : item));
     else this.list = [...this.list, entry];
     this.emit();
@@ -71,7 +104,7 @@ export class DeviceManager {
     };
   }
 
-  /** 改自定义档的宽 / 高 / 标签 / 媒体条件；内置档不能改（避免旧工程错乱） */
+  /** 改自定义档的宽 / 高 / 标签 / 图标 / 媒体条件；内置档不能改（避免旧工程错乱） */
   update(id: string, patch: Partial<Omit<DeviceBreakpoint, 'id' | 'builtin'>>): boolean {
     const index = this.list.findIndex((device) => device.id === id);
     if (index === -1) return false;
@@ -79,7 +112,18 @@ export class DeviceManager {
       console.warn(`[webpager] 断点 ${id} 是内置档，不能修改`);
       return false;
     }
-    this.list = this.list.map((device, at) => (at === index ? { ...device, ...patch, id, builtin: false } : device));
+    const current = this.list[index];
+    const merged = { ...current, ...patch };
+    let identity: { label: string; icon?: string };
+    try {
+      identity = normalizeIdentity(merged.label, merged.icon, id);
+    } catch (error) {
+      console.warn((error as Error).message);
+      return false;
+    }
+    this.list = this.list.map((device, at) =>
+      at === index ? { ...device, ...patch, ...identity, id, builtin: false } : device
+    );
     this.emit();
     return true;
   }
@@ -139,9 +183,10 @@ export function deviceOf(id: string): DeviceBreakpoint | null {
   return deviceManager.get(id);
 }
 
-/** 面板标签：未知档退化显示 id 本身 */
+/** 面板标签：没配 label 时退化到 id，不让空串把列表项变成空白 */
 export function deviceLabel(id: string): string {
-  return deviceOf(id)?.label ?? id;
+  const label = deviceOf(id)?.label?.trim();
+  return label || id;
 }
 
 /** 导出媒体查询条件：未知档返回空串（不生成规则，而不是猜一个区间） */
@@ -158,7 +203,7 @@ export function deviceHeight(id: string): number | null {
   return height && height > 0 ? height : null;
 }
 
-/** 注册新设备；返回注销函数（会触发一次变更广播） */
+/** 注册新设备；`icon` / `label` 至少一个，返回注销函数（会触发一次变更广播） */
 export function registerDevice(device: DeviceBreakpoint): () => void {
   return deviceManager.add(device);
 }

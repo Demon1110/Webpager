@@ -65,7 +65,7 @@ export interface ResolvedEditorLayout {
 }
 
 export interface EditorConfig<E = unknown> {
-  /** 启动时注册的自定义设备（宽 / 高 / 媒体条件），与运行时 `editor.registerDevice` 等价 */
+  /** 启动时注册的自定义设备（宽 / 高 / 图标 / 标签 / 媒体条件），与运行时 `editor.registerDevice` 等价 */
   devices?: import('../model/devices').DeviceBreakpoint[];
   /** 界面语言（`zh-CN` / `en-US` …）；缺省 `zh-CN`，缺失的键自动回退 */
   locale?: string;

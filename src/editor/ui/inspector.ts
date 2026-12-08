@@ -233,7 +233,7 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
                   .map(
                     (device) => `<label class="wp-bp-item"><input type="checkbox" data-hidden="${escapeAttr(device.id)}" ${
                       hiddenIds.includes(device.id) ? 'checked' : ''
-                    }><span>${escapeHtml(`${device.label} ${device.width}`)}</span></label>`
+                    }><span>${escapeHtml(`${device.label || device.id} ${device.width}`)}</span></label>`
                   )
                   .join('')}
               </div>

@@ -3,6 +3,7 @@
  *
  * 设备表由全局 `DeviceManager` 维护；这层补上「当前选中档位」与变更通知，
  * 并把内置档只读、自定义档可增删改的规则原样保留。
+ * 每个设备至少配置 `icon` 或 `label`：有 icon 时顶栏只显示图标，label 用于 aria / title。
  */
 import type { DeviceBreakpoint } from '../model/devices';
 
