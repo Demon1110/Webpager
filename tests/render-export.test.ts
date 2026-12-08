@@ -207,6 +207,18 @@ describe('exportProject', () => {
     expect(html).toContain('<html lang="zh-CN">');
   });
 
+  it('站点语言与默认描述写入导出文档', () => {
+    const project = createEmptyProject();
+    project.site = { lang: 'en', description: '站点默认描述' };
+    const html = renderDocument(project.pages[0], { ...ctxOf(project), site: project.site });
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<meta name="description" content="站点默认描述">');
+    project.pages[0].meta.description = '页面自己的描述';
+    const pageHtml = renderDocument(project.pages[0], { ...ctxOf(project), site: project.site });
+    expect(pageHtml).toContain('<meta name="description" content="页面自己的描述">');
+    expect(pageHtml).not.toContain('站点默认描述');
+  });
+
   it('页面设置写入浏览器标题、描述、关键词、社交卡片和自定义 HTML', () => {
     const project = createEmptyProject();
     const page = project.pages[0];

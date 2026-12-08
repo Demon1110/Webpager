@@ -2776,11 +2776,42 @@ body.wp-is-dragging * {
 }
 
 /* ---------- 左栏：页面与图层（GrapesJS Pages & Layers 风格） ---------- */
-.wp-pages-panel {
+.wp-pages-panel,
+.wp-site-panel {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 2px 0 8px;
+}
+
+.wp-site-block {
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--wp-border);
+}
+
+.wp-site-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 6px;
+}
+
+.wp-site-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--wp-fg);
+}
+
+.wp-site-field > span {
+  font-weight: 500;
+}
+
+.wp-site-foot {
+  display: block;
+  padding: 8px 10px 2px;
+  line-height: 1.5;
 }
 
 .wp-pages-block,

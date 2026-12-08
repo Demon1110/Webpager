@@ -91,6 +91,15 @@ export function importProject(raw: string): ImportResult {
   if (project.globalStyles !== undefined && !isValidRuleList(project.globalStyles)) {
     return { ok: false, code: 'E-STYLES', message: '全局样式集不合法' };
   }
+  if (
+    project.site !== undefined &&
+    (!project.site ||
+      typeof project.site !== 'object' ||
+      (project.site.description !== undefined && typeof project.site.description !== 'string') ||
+      (project.site.lang !== undefined && typeof project.site.lang !== 'string'))
+  ) {
+    return { ok: false, code: 'E-STRUCTURE', message: '站点信息不合法' };
+  }
 
   return { ok: true, project };
 }

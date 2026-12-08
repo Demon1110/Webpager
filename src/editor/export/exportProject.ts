@@ -95,6 +95,7 @@ export function exportProject(
         overrides,
         hiddens,
         theme: project.theme,
+        site: project.site,
         scripts: themeRuntime ? ['js/theme.js'] : [],
         // 页面自定义样式集：节点规则折进覆盖类，通用选择器规则单独成文件
         ruleDecls: nodeRuleDeclMap(page.styles, project.globalStyles),

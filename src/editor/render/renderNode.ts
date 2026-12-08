@@ -8,7 +8,7 @@ import { componentTypes, type ComponentTypeRegistry } from '../model/components'
 import { devices, type DeviceBreakpoint } from '../model/devices';
 import type { SiteTheme } from '../model/theme';
 import { themeBootScript } from '../model/themeSwitch';
-import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project } from '../model/types';
+import type { AssetMeta, Breakpoint, ElementNode, Node, Page, Project, SiteMeta } from '../model/types';
 import { animAttrs, withAnim } from '../motion/motion';
 import { styleDeclsOf } from './inlineStyle';
 import { applyIntent, overrideClassOf } from './intent';
@@ -36,6 +36,8 @@ export interface RenderContext {
   keepNavPlaceholder?: boolean;
   /** 站点主题：决定 `<html class="dark">` 与首屏防闪脚本；不传就是纯浅色文档 */
   theme?: SiteTheme;
+  /** 站点级元信息：默认语言与页面缺省描述 */
+  site?: SiteMeta;
   /**
    * 受限模式（§6.3）：Tailwind 运行时不可用 → 意图全落覆盖类，导出不产出 / 不链接 utilities.css
    */
@@ -243,14 +245,15 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
     const asset = id ? ctx.assets[id] : undefined;
     return asset ? `assets/${asset.fileName}` : '';
   };
-  const description = meta.description
-    ? `\n  <meta name="description" content="${escapeHtml(meta.description)}">`
+  const descriptionText = meta.description || ctx.site?.description || '';
+  const description = descriptionText
+    ? `\n  <meta name="description" content="${escapeHtml(descriptionText)}">`
     : '';
   const keywords = meta.keywords ? `\n  <meta name="keywords" content="${escapeHtml(meta.keywords)}">` : '';
   const favicon = assetUrl(meta.faviconAssetId);
   const faviconTag = favicon ? `\n  <link rel="icon" href="${escapeHtml(favicon)}">` : '';
   const socialTitle = meta.socialTitle?.trim() || pageTitle;
-  const socialDescription = meta.socialDescription?.trim() || meta.description || '';
+  const socialDescription = meta.socialDescription?.trim() || descriptionText;
   const socialImage = assetUrl(meta.socialImageAssetId);
   const social = [
     `\n  <meta property="og:title" content="${escapeHtml(socialTitle)}">`,
@@ -261,6 +264,7 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
   const customHead = meta.customHead?.trim() ? `\n${meta.customHead}` : '';
   const customBody = meta.customBody?.trim() ? `\n${meta.customBody}` : '';
   const theme = ctx.theme;
+  const lang = ctx.site?.lang?.trim() || 'zh-CN';
   // 固定深色：直接把类写进 HTML，连脚本都不用跑；其余模式交给首屏脚本决定
   const rootClass = theme && theme.scheme === 'dark' ? ' class="dark"' : '';
   const boot = theme ? `\n  <script>${themeBootScript(theme)}</script>` : '';
@@ -271,7 +275,7 @@ export function renderDocument(page: Page, ctx: RenderContext): string {
     .map((href) => `\n  <link rel="stylesheet" href="${escapeHtml(href)}">`)
     .join('');
   return `<!DOCTYPE html>
-<html lang="zh-CN"${rootClass}>
+<html lang="${escapeHtml(lang)}"${rootClass}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

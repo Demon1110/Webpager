@@ -9,7 +9,8 @@
  * - `button.command` 走编辑器命令注册表（`src/editor/core/commands.ts`），
  *   `active` 与 `togglable` 决定按钮的高亮和"再点一次取消"。
  *
- * 内置三块面板：`library`（片段分类）、`assets`（素材库）、`elements`（任意元素），内容由 app 渲染。
+ * 内置五块面板：`pages`（页面与图层）、`site`（站点设置）、`library`（片段分类）、
+ * `assets`（素材库）、`elements`（任意元素），内容由 app 渲染。
  * 插件可再叠加自己的面板：给 `render` 就自己出 HTML，只给 `buttons` 就按按钮列渲染。
  * 面板属于运行时注册（和插件条目一样，不写进工程文件）。
  */
@@ -64,6 +65,15 @@ const SEED_PANELS: RailPanel[] = [
     icon: `<svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>`,
     visible: true,
     order: -10,
+    builtin: true,
+    buttons: []
+  },
+  {
+    id: 'site',
+    label: '站点设置',
+    icon: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.7 2.6 4 5.6 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.6-4-9s1.3-6.4 4-9Z"/></svg>`,
+    visible: true,
+    order: -5,
     builtin: true,
     buttons: []
   },

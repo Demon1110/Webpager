@@ -35,8 +35,9 @@ afterEach(() => {
 describe('PanelManager', () => {
   it('内置面板齐备，内置面板不可删除', () => {
     const mgr = new PanelManager();
-    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['pages', 'library', 'assets', 'elements']);
+    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['pages', 'site', 'library', 'assets', 'elements']);
     expect(mgr.removePanel('library')).toBe(false);
+    expect(mgr.removePanel('site')).toBe(false);
     expect(mgr.removePanel('elements')).toBe(false);
     expect(mgr.removePanel('pages')).toBe(false);
   });
@@ -80,7 +81,7 @@ describe('左栏面板渲染', () => {
   it('左侧图标条列出内置面板，默认只渲染 library', () => {
     const { host } = mount();
     const tabs = [...host.querySelectorAll<HTMLElement>('[data-panel-tab]')].map((el) => el.dataset.panelTab);
-    expect(tabs).toEqual(['pages', 'library', 'assets', 'elements']);
+    expect(tabs).toEqual(['pages', 'site', 'library', 'assets', 'elements']);
     expect(host.querySelector('[data-panel="library"]')).not.toBeNull();
     expect(host.querySelector('[data-panel="assets"]')).toBeNull();
     expect(host.querySelector('[data-panel="elements"]')).toBeNull();

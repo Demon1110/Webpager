@@ -84,7 +84,7 @@ import {
     type ThemeScheme
 } from './model/theme';
 import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
-import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SpacingToken, StyleIntent } from './model/types';
+import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SiteMeta, SpacingToken, StyleIntent } from './model/types';
 import { defaultAnim, MOTION_JS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
@@ -114,6 +114,7 @@ import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layou
 import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
+import { sitePanelHtml } from './ui/sitePanel';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { validate } from './validate/validators';
 
@@ -2904,9 +2905,13 @@ export class EditorApp {
     if (main) main.scrollTop = mainScroll;
     const nextList = this.root.querySelector<HTMLElement>('#wp-frag-list');
     if (nextList) nextList.scrollTop = scrollTop;
-    if (this.panelTable.getActivePanel()?.id === 'pages' && nextList) {
+    const activeId = this.panelTable.getActivePanel()?.id;
+    if (activeId === 'pages' && nextList) {
       this.bindPagePanel();
-      this.bindPageSettings(nextList);
+      this.bindStyleSet(nextList, 'page');
+    } else if (activeId === 'site' && nextList) {
+      this.bindSitePanel(nextList);
+      this.bindStyleSet(nextList, 'global');
       this.bindNavEditor(nextList);
     }
   }
@@ -2938,6 +2943,8 @@ export class EditorApp {
     let custom = '';
     if (panel.id === 'pages') {
       custom = this.pagePanelHtml();
+    } else if (panel.id === 'site') {
+      custom = this.sitePanelHtml();
     } else if (panel.render) {
       const out = panel.render(ctx);
       if (typeof out === 'string') custom = out;
@@ -3351,9 +3358,13 @@ export class EditorApp {
           }</div>
         </div>
       </section>
-      ${this.styleSetPanelHtml(false)}
-      ${this.navEditorHtml()}
+      ${this.styleSetPanelHtml('page', false)}
     </div>`;
+  }
+
+  /** 左栏「站点设置」：站点基础信息、导航与全局样式集；页面相关项不放在这里 */
+  private sitePanelHtml(): string {
+    return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
   }
 
   private countLayerNodes(node: ElementNode): number {
@@ -3477,12 +3488,16 @@ export class EditorApp {
     this.openPageSettingsDrawer(pageId, 'name');
   }
 
-  /** 样式集面板：本页规则 + 全局规则，可改选择器 / 改声明 / 删规则 / 新增 */
-  private styleSetPanelHtml(open = true): string {
+  /** 样式集面板：按作用域只显示本页规则或全局规则，可改选择器 / 改声明 / 删规则 / 新增 */
+  private styleSetPanelHtml(scope: 'page' | 'global', open = false): string {
     const page = this.page();
-    const pageRules = page.styles ?? [];
-    const globalRules = this.project.globalStyles ?? [];
-    const row = (rule: StyleRule, scope: 'page' | 'global') => `
+    const rules = scope === 'global' ? this.project.globalStyles ?? [] : page.styles ?? [];
+    const title = scope === 'global' ? this.t('全局样式集') : this.t('本页样式集');
+    const hint =
+      scope === 'global'
+        ? `${this.t('跨页共享，导出并进 ')}<code>css/site.css</code>${this.t('；选择器可用 ')}<code>.wp-n-&lt;节点&gt;</code>${this.t('。')}`
+        : `${this.t('只影响当前页面，导出成 ')}<code>css/pages/…css</code>${this.t('；选择器可用 ')}<code>.wp-n-&lt;节点&gt;</code>${this.t('。')}`;
+    const row = (rule: StyleRule) => `
       <div class="wp-rule" data-rule-scope="${scope}" data-rule-id="${escapeAttr(rule.id)}">
         <div class="wp-rule-head">
           <input class="wp-input wp-rule-selector" data-rule-selector value="${escapeAttr(rule.selector)}" aria-label="${escapeAttr(this.t('选择器'))}">
@@ -3492,21 +3507,17 @@ export class EditorApp {
           declsToText(rule.decls)
         )}</textarea>
       </div>`;
-    return `<details class="wp-section"${open ? ' open' : ''}><summary>${this.t('section.styleSet')} · ${this.t('section.styleSetCount', { page: pageRules.length, global: globalRules.length })}</summary>
+    return `<details class="wp-section"${open ? ' open' : ''}><summary>${title} <span class="wp-chip">${rules.length}</span></summary>
       <div class="wp-section-body">
-        <p class="wp-empty-hint">${this.t('样式面板现在写规则（选择器 ')}<code>${this.t('.wp-n-&lt;节点&gt;')}</code>${this.t('），不再写节点内联。页面规则只影响本页，导出成 ')}<code>css/pages/…css</code>${this.t('；全局规则并进 ')}<code>css/site.css</code>。</p>
+        <p class="wp-empty-hint">${hint}</p>
+        ${rules.map(row).join('')}
         ${
-          pageRules.length ? `<div class="wp-rule-group-title">${this.t('本页规则')}</div>${pageRules.map((rule) => row(rule, 'page')).join('')}` : ''
-        }
-        ${
-          globalRules.length ? `<div class="wp-rule-group-title">${this.t('全局规则')}</div>${globalRules.map((rule) => row(rule, 'global')).join('')}` : ''
+          rules.length
+            ? ''
+            : `<p class="wp-empty-hint wp-rule-empty">${this.t('还没有规则；下面写一条选择器和声明就会立即生效。')}</p>`
         }
         <div class="wp-rule-add">
           <input class="wp-input" id="wp-rule-selector" placeholder="${escapeAttr(this.t('选择器，如 .hero / section > h1 / .wp-n-n_abc'))}" aria-label="${escapeAttr(this.t('新规则选择器'))}">
-          <select class="wp-select" id="wp-rule-scope" aria-label="${escapeAttr(this.t('规则作用域'))}">
-            <option value="page">${this.t('本页')}</option>
-            <option value="global">${this.t('全局')}</option>
-          </select>
           <textarea class="wp-textarea" id="wp-rule-decls" rows="2" spellcheck="false" placeholder="color: #0f766e;&#10;font-size: 1.25rem;"></textarea>
           <button class="wp-btn" type="button" id="wp-rule-add">${this.t('添加规则')}</button>
         </div>
@@ -4402,16 +4413,46 @@ export class EditorApp {
     this.bindInspector(node, fragment);
   }
 
-  private bindPageSettings(container: HTMLElement = this.inspector): void {
-    // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增 ----
-    const listOf = (scope: string): StyleRule[] =>
+  private bindSitePanel(container: HTMLElement): void {
+    const write = (): void => {
+      const nameField = container.querySelector<HTMLInputElement>('[data-site-field="name"]');
+      const descriptionField = container.querySelector<HTMLTextAreaElement>('[data-site-field="description"]');
+      const langField = container.querySelector<HTMLSelectElement>('[data-site-field="lang"]');
+      if (!nameField || !descriptionField || !langField) return;
+      const before = { name: this.project.name, site: structuredClone(this.project.site) };
+      this.project.name = nameField.value.trim() || this.t('未命名站点');
+      const site: SiteMeta = {
+        ...(this.project.site ?? {}),
+        description: descriptionField.value.trim(),
+        lang: langField.value
+      };
+      this.project.site = site;
+      this.history.record({
+        kind: 'site',
+        before,
+        after: { name: this.project.name, site: structuredClone(site) }
+      });
+      this.runEffects(this.t('保存站点信息'), this.selectedPageId, 0, 'full', false);
+      const topName = this.root.querySelector<HTMLInputElement>('#wp-project-name');
+      if (topName) topName.value = this.project.name;
+      this.toast(this.t('站点信息已更新'));
+    };
+    for (const field of container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      '[data-site-field]'
+    )) {
+      field.addEventListener('change', write);
+    }
+  }
+
+  private bindStyleSet(container: HTMLElement, scope: 'page' | 'global'): void {
+    // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增，作用域由所在面板决定 ----
+    const listOf = (): StyleRule[] =>
       scope === 'global' ? [...(this.project.globalStyles ?? [])] : [...(this.page().styles ?? [])];
-    const writeList = (scope: string, list: StyleRule[]) => {
-      this.commitStyles('编辑样式集', scope === 'global' ? { global: list } : { page: list });
+    const writeList = (list: StyleRule[]) => {
+      this.commitStyles(this.t('编辑样式集'), scope === 'global' ? { global: list } : { page: list });
     };
 
     for (const row of container.querySelectorAll<HTMLElement>('.wp-rule')) {
-      const scope = row.dataset.ruleScope ?? 'page';
       const ruleId = row.dataset.ruleId ?? '';
       const selectorInput = row.querySelector<HTMLInputElement>('[data-rule-selector]');
       const declsArea = row.querySelector<HTMLTextAreaElement>('[data-rule-decls]');
@@ -4419,18 +4460,15 @@ export class EditorApp {
         const next = selectorInput.value.trim();
         if (!isValidSelector(next)) {
           this.toast('选择器不合法：只允许常规选择器字符，不能含 {} ; < > 或 @ 规则');
-          selectorInput.value = listOf(scope).find((rule) => rule.id === ruleId)?.selector ?? '';
+          selectorInput.value = listOf().find((rule) => rule.id === ruleId)?.selector ?? '';
           return;
         }
-        const clash = listOf(scope).some((rule) => rule.id !== ruleId && rule.selector.trim() === next);
+        const clash = listOf().some((rule) => rule.id !== ruleId && rule.selector.trim() === next);
         if (clash) {
           this.toast('同作用域里已有同名选择器，先改或删那条');
           return;
         }
-        writeList(
-          scope,
-          listOf(scope).map((rule) => (rule.id === ruleId ? { ...rule, selector: next, id: ruleIdOf(next) } : rule))
-        );
+        writeList(listOf().map((rule) => (rule.id === ruleId ? { ...rule, selector: next, id: ruleIdOf(next) } : rule)));
       });
       declsArea?.addEventListener('change', () => {
         let decls: Record<string, string>;
@@ -4440,21 +4478,20 @@ export class EditorApp {
           this.toast(error instanceof Error ? error.message : String(error));
           return;
         }
-        const list = listOf(scope).map((rule) => (rule.id === ruleId ? { ...rule, decls } : rule));
+        const list = listOf().map((rule) => (rule.id === ruleId ? { ...rule, decls } : rule));
         if (!Object.keys(decls).length) {
-          writeList(scope, listOf(scope).filter((rule) => rule.id !== ruleId));
+          writeList(listOf().filter((rule) => rule.id !== ruleId));
           return;
         }
-        writeList(scope, list);
+        writeList(list);
       });
       row.querySelector('[data-rule-del]')?.addEventListener('click', () => {
-        writeList(scope, listOf(scope).filter((rule) => rule.id !== ruleId));
+        writeList(listOf().filter((rule) => rule.id !== ruleId));
       });
     }
 
     container.querySelector('#wp-rule-add')?.addEventListener('click', () => {
       const selectorInput = container.querySelector<HTMLInputElement>('#wp-rule-selector');
-      const scopeSelect = container.querySelector<HTMLSelectElement>('#wp-rule-scope');
       const declsArea = container.querySelector<HTMLTextAreaElement>('#wp-rule-decls');
       if (!selectorInput || !declsArea) return;
       const selector = selectorInput.value.trim();
@@ -4473,11 +4510,10 @@ export class EditorApp {
         this.toast('至少写一条声明，例如 color: #0f766e;');
         return;
       }
-      const scope = scopeSelect?.value === 'global' ? 'global' : 'page';
       // 同选择器覆盖：先剔掉旧的，再追加新规则
-      const base = listOf(scope).filter((rule) => rule.selector.trim() !== selector);
+      const base = listOf().filter((rule) => rule.selector.trim() !== selector);
       const rule: StyleRule = { id: ruleIdOf(selector), selector, decls };
-      writeList(scope, [...base, rule]);
+      writeList([...base, rule]);
       this.toast(this.t('已添加到{scope}样式集', { scope: scope === 'global' ? this.t('全局') : this.t('本页') }));
     });
   }

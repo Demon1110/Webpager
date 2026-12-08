@@ -10,14 +10,15 @@
  */
 import { applyCommand, undoCommand, type Command } from '../commands/patch';
 import type { SiteTheme } from '../model/theme';
-import type { NavItem, Page, Project } from '../model/types';
+import type { NavItem, Page, Project, SiteMeta } from '../model/types';
 
 /** 撤销栈条目。`mergeKey` + `at` 用于把连续同类操作合成一步（见 `commit` 的 mergeWindowMs） */
 export type HistoryEntry =
   | { kind: 'node'; pageId: string; command: Command; inverse: Command; mergeKey?: string; at?: number }
   | { kind: 'nav'; before: NavItem[]; after: NavItem[] }
   | { kind: 'pages'; before: Page[]; after: Page[] }
-  | { kind: 'theme'; before: SiteTheme; after: SiteTheme };
+  | { kind: 'theme'; before: SiteTheme; after: SiteTheme }
+  | { kind: 'site'; before: { name: string; site?: SiteMeta }; after: { name: string; site?: SiteMeta } };
 
 /** 一次节点命令的入栈参数 */
 export interface NodeCommandInput {
@@ -141,5 +142,11 @@ export function applyHistoryEntry(project: Project, entry: HistoryEntry, directi
     case 'pages':
       project.pages = pick(entry);
       return project;
+    case 'site': {
+      const state = pick(entry);
+      project.name = state.name;
+      project.site = state.site;
+      return project;
+    }
   }
 }

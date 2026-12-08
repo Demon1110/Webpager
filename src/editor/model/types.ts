@@ -141,6 +141,14 @@ export interface NavItem {
   children: NavItem[];
 }
 
+/** 站点级公共信息：站点名称仍在 `Project.name`，这里只放跨页共享的元信息 */
+export interface SiteMeta {
+  /** 页面没有自己的 description 时，导出到这个站点的默认描述 */
+  description?: string;
+  /** 导出文档的语言标签，缺省 `zh-CN` */
+  lang?: string;
+}
+
 export type AssetOrigin = 'local' | 'url' | 'inline';
 export type AssetMime = 'image/webp' | 'image/svg+xml' | 'application/octet-stream';
 
@@ -168,6 +176,8 @@ export interface Project {
   schemaVersion: 1;
   id: string;
   name: string;
+  /** 站点描述与默认语言；老工程缺省时按空描述 / zh-CN 导出 */
+  site?: SiteMeta;
   updatedAt: string;
   pages: Page[];
   nav: NavItem[];

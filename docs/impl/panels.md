@@ -10,15 +10,16 @@
 | `editor.Panels.addPanel({ id, buttons, visible })` | `editor.addPanel({ id, label, icon, visible, order, buttons, render })`；`addPanelCategory` 同义（新增一个左侧分类 = 新增一个图标 tab） |
 | `editor.Panels.getPanels()` / `getPanel(id)` | `editor.getPanels()` / `editor.getPanel(id)` |
 | 当前激活项 | `editor.getActivePanel()`（不可见 / 被删时自动回落第一块可见面板） |
-| `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置四块返回 `false`） |
+| `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置五块返回 `false`） |
 | `panel.get('buttons').add({ id, label, command, active, togglable })` | `editor.addPanelButton(panelId, { id, label, command, active, onClick, icon, title, attributes })` |
 | 按钮 `active` 高亮 | `aria-pressed`，渲染时优先取命令 `isActive()`，否则用按钮自身 `active` |
 
 ## 结构
 
 - `src/editor/ui/panels.ts`：`PanelManager` + 单例 `panelManager`，方法：`addPanel / removePanel / setPanelVisible / setActivePanel / getActivePanel / getActiveId / addButton / removeButton / setButtonActive / getButton / onChange`。
-- 内置四块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
-  - `pages` 页面与图层：页面列表（新增 / 重命名 / 复制 / 删除）、页面设置抽屉（名称、浏览器标题、描述、网站图标、关键词、社交卡片、自定义 HTML）与站点导航，以及当前画布的 HTML 层级树（可展开折叠，点节点选中画布元素）。页面行悬停时出现齿轮，点开从左侧滑出的抽屉；样式集仍收在同面板下方。
+- 内置五块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
+  - `pages` 页面与图层：页面列表（新增 / 重命名 / 复制 / 删除）、页面设置抽屉（名称、浏览器标题、描述、网站图标、关键词、社交卡片、自定义 HTML）、当前画布的 HTML 层级树（可展开折叠，点节点选中画布元素）与本页样式集。页面行悬停时出现齿轮，点开从左侧滑出的抽屉。
+  - `site` 站点设置：站点名称、站点描述、站点语言，站点导航与全局样式集；页面列表和单页规则仍留在 `pages`。
   - `library` 片段库：搜索、粘贴建片段、分类折叠与片段卡片；
   - `assets` 素材库：上传、缩略图、点击插图、删除保护；
   - `elements` 任意元素：标签网格 + 自定义标签插入。
@@ -27,7 +28,7 @@
 - 左栏与画布之间有可拖动分隔条，宽度和左右范围由 `EditorConfig.layout` 控制，详见 `docs/impl/layout-resize.md`。收起时左分隔条隐藏，展开后恢复用户拖出来的宽度。
 - 分类 API：`addPanelCategory / removePanelCategory / getPanelCategories` 与 `addPanel / removePanel / getPanels` 同一套注册表；`icon` 为 SVG 或字符，缺省用标签首字作圆点。
 - 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
-- 插件面板：`order` 控制 tab 顺序（内置 `pages=-10`、`library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
+- 插件面板：`order` 控制 tab 顺序（内置 `pages=-10`、`site=-5`、`library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
 - 面板属于运行时注册，和插件方块一样不写进工程文件（工程里只存分类折叠状态）。
 
 ## 用法
@@ -54,6 +55,6 @@ editor.removePanelCategory('marketing');
 
 ## 验证
 
-- `npx tsc --noEmit` 通过；`npx vitest run` 全量通过（`tests/panels.test.ts` 12 例 + `tests/assets.test.ts` 7 例）。
-- 覆盖：内置三 tab、默认只渲染 library、图标点击切换（assets 隐藏搜索 / 粘贴）、再次点当前图标收起与重新展开、API 激活自动展开、插件面板切过去才渲染、命令按钮 `run/stop` 与 `aria-pressed`、`onClick`、隐藏回落与移除、激活 API 与变更通知。
+- `npx tsc --noEmit` 通过；`npx vitest run` 全量通过（46 文件 / 467 例）。
+- 覆盖：内置面板、默认只渲染 library、图标点击切换（assets 隐藏搜索 / 粘贴）、再次点当前图标收起与重新展开、API 激活自动展开、插件面板切过去才渲染、命令按钮 `run/stop` 与 `aria-pressed`、`onClick`、隐藏回落与移除、激活 API 与变更通知；`site` 面板的站点信息、导航、全局样式集在 `tests/style-set-panel.test.ts` 中单独覆盖。
 - 浏览器实测（`127.0.0.1:4317`）：`library` 展开时检查器宽 264px、画布 1305px；再次点击后 `wp-rail-main.hidden=true`、左栏 40px、画布 1529px，截图为 `docs/impl/rail-collapsed.png`；再点图标恢复，点 `assets` 切过去且展开，再点 `assets` 收起，点 `library` 展开并切回。

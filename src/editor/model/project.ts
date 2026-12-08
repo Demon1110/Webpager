@@ -100,6 +100,7 @@ export function createEmptyProject(name = '未命名站点'): Project {
     schemaVersion: 1,
     id: randomId('proj'),
     name,
+    site: { lang: 'zh-CN' },
     updatedAt: new Date().toISOString(),
     pages: [page],
     nav,
