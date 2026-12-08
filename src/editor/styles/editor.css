@@ -1484,20 +1484,6 @@ textarea {
   border-bottom: 1px solid var(--wp-border-soft);
 }
 
-.wp-inspector-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--wp-space-2);
-}
-
-.wp-node-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
 /* 检查器页签：页面设置 / 站点主题 / 元素设置 / 属性（插件页签追加在后） */
 .wp-insp-tabs {
   display: grid;
@@ -1546,23 +1532,6 @@ textarea {
 .wp-insp-tab:focus-visible {
   outline: 2px solid #0d9488;
   outline-offset: 1px;
-}
-
-.wp-node-actions .wp-icon-btn {
-  width: 26px;
-  height: 26px;
-  font-size: 12px;
-  color: var(--wp-muted-fg);
-}
-
-.wp-node-actions .wp-icon-btn:hover {
-  color: var(--wp-fg);
-  background: var(--wp-muted);
-}
-
-.wp-node-actions .wp-icon-btn--danger:hover {
-  color: #b91c1c;
-  background: #fef2f2;
 }
 
 .wp-inspector-title {
@@ -2248,6 +2217,10 @@ textarea {
   padding: var(--wp-space-3) 0 var(--wp-space-6);
 }
 
+.wp-insp-empty {
+  padding: 18px 14px;
+}
+
 /* 属性页签：属性段自带内边距，容器只管把超长属性值断行 */
 .wp-insp-props {
   overflow-wrap: anywhere;
@@ -2770,6 +2743,15 @@ body.wp-is-dragging * {
   padding: 2px 10px 6px;
 }
 
+.wp-site-theme-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 8px;
+  color: var(--wp-muted-fg);
+  font-size: 12px;
+}
+
 .wp-site-field {
   display: flex;
   flex-direction: column;
@@ -3162,6 +3144,21 @@ body.wp-is-dragging * {
 }
 
 .wp-page-drawer-layer.is-open .wp-page-drawer {
+  transform: translateX(0);
+}
+
+.wp-page-drawer.wp-site-theme-drawer {
+  right: 0;
+  left: auto;
+  width: 620px;
+  max-width: 96vw;
+  border-right: 0;
+  border-left: 1px solid #e2e8f0;
+  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.14);
+  transform: translateX(100%);
+}
+
+.wp-page-drawer-layer.is-open .wp-site-theme-drawer {
   transform: translateX(0);
 }
 

@@ -84,16 +84,16 @@ describe('配置与界面', () => {
     document.body.appendChild(host);
     const app = new EditorApp(host, createEmptyProject(), { locale: 'en-US' });
     const tabText = () =>
-      [...host.querySelectorAll<HTMLElement>('[data-insp-tab="theme"]')].map((el) => el.textContent?.trim())[0];
+      [...host.querySelectorAll<HTMLElement>('[data-insp-tab="element"]')].map((el) => el.textContent?.trim())[0];
     const exportBtn = () => host.querySelector<HTMLElement>('#wp-export')?.textContent?.trim();
 
-    expect(tabText()).toBe('Theme');
+    expect(tabText()).toBe('Element');
     expect(exportBtn()).toContain('Export site');
     expect(document.documentElement.lang).toBe('en-US');
 
     app.setLocale('zh-CN');
     expect(document.documentElement.lang).toBe('zh-CN');
-    expect(tabText()).toBe('站点主题');
+    expect(tabText()).toBe('元素设置');
     expect(exportBtn()).toContain('导出站点');
     app.destroy();
   });

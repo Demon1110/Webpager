@@ -83,12 +83,19 @@ describe('检查器页签与外壳', () => {
     expect(html.indexOf('data-insp-tab="props"')).toBeLessThan(html.indexOf('data-insp-tab="plugin:seo"'));
   });
 
-  it('头部带操作按钮时多一层 head-row', () => {
-    const plain = inspectorHeadHtml({ title: '检查器', sub: '未选中节点' });
-    expect(plain).not.toContain('wp-inspector-head-row');
-    const withActions = inspectorHeadHtml({ title: '&lt;div&gt;', sub: 'n1', actions: '<button data-node-action="up"></button>' });
-    expect(withActions).toContain('wp-inspector-head-row');
-    expect(withActions).toContain('data-node-action="up"');
+  it('showTheme=false 时右检查器不再出现主题页签', () => {
+    const html = inspectorTabsHtml({ t, activeTab: 'element', hasElement: true, showTheme: false, pluginTabs: [] });
+    expect(html).not.toContain('data-insp-tab="theme"');
+    expect(html).toContain('data-insp-tab="element"');
+  });
+
+  it('头部只有标题与副标题，不放节点操作按钮', () => {
+    const html = inspectorHeadHtml({ title: '&lt;div&gt;', sub: 'n1' });
+    expect(html).toContain('wp-inspector-head');
+    expect(html).not.toContain('wp-inspector-head-row');
+    expect(html).not.toContain('wp-node-actions');
+    // 节点操作只留在画布悬浮工具条与快捷键上
+    expect(elementInspectorHtml(elementInput())).not.toContain('data-node-action');
   });
 
   it('页面模式拼上页面设置与导航编辑器', () => {
@@ -142,7 +149,7 @@ describe('属性页签', () => {
 });
 
 describe('元素面板', () => {
-  it('图层、三个子面板按顺序插入，且带节点操作按钮', () => {
+  it('图层、三个子面板按顺序插入，头部不再有节点操作按钮', () => {
     const html = elementInspectorHtml(elementInput());
     expect(html).toContain('id="wp-layer-name"');
     expect(html).toContain('id="wp-layer-locked"');
@@ -152,8 +159,7 @@ describe('元素面板', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // 属性段搬去独立页签后，元素页不再出现
     expect(html).not.toContain('data-panel="attrs"');
-    expect(html).toContain('data-node-action="delete"');
-    expect(html).toContain('wp-icon-btn--danger');
+    expect(html).not.toContain('data-node-action');
   });
 
   it('片段实例多出参数与插槽，且不再显示响应式隐藏', () => {

@@ -103,9 +103,9 @@ import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
     elementPropsInspectorHtml,
+    emptyInspectorHtml,
     inspectorTabsHtml,
-    pluginInspectorHtml,
-    themeInspectorHtml
+    pluginInspectorHtml
 } from './ui/inspector';
 import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
 import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
@@ -267,7 +267,7 @@ export class EditorApp {
   /** 上一次已广播的选中，用来把选中变化变成 `editor:select` 事件 */
   private emittedSelection: string | null = null;
   /** 右侧检查器页签：`theme` / `element` / 插件页签（`plugin:<id>`） */
-  private inspectorTab: string = 'theme';
+  private inspectorTab: string = 'element';
   /** 用户手动点过页签后，不再跟随选中自动切 */
   private inspectorTabManual = false;
   /** 左栏图层树里被折叠的节点 id；默认全展开 */
@@ -3358,9 +3358,26 @@ export class EditorApp {
     </div>`;
   }
 
-  /** 左栏「站点设置」：站点基础信息、导航与全局样式集；页面相关项不放在这里 */
+  /** 左栏「站点设置」里的主题摘要，真正编辑在右侧宽抽屉 */
+  private siteThemeSummaryHtml(): string {
+    const theme = this.theme();
+    const preset = matchPreset(theme);
+    const scheme = theme.scheme === 'dark' ? this.t('深色') : theme.scheme === 'auto' ? this.t('跟随系统') : theme.scheme === 'switch' ? this.t('页内切换') : this.t('浅色');
+    const dots = [theme.colors.primary, theme.colors.accent, theme.body.background, theme.body.color]
+      .map((color) => `<i style="background:${escapeAttr(color)}"></i>`)
+      .join('');
+    return `<section class="wp-site-block" data-site-theme>
+      <div class="wp-pages-head"><span class="wp-pages-title">${this.t('站点主题')}</span><span class="wp-chip">${escapeHtml(
+        `${preset?.name ?? this.t('自定义')} · ${scheme}`
+      )}</span></div>
+      <div class="wp-site-theme-preview"><span class="wp-preset-dots">${dots}</span><span>${this.t('全局配色与排版默认值')}</span></div>
+      <button class="wp-btn wp-btn--sm" type="button" data-open-site-theme>${this.t('打开主题设置')}</button>
+    </section>`;
+  }
+
+  /** 左栏「站点设置」：站点基础信息、主题摘要、导航与全局样式集；页面相关项不放在这里 */
   private sitePanelHtml(): string {
-    return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
+    return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, themeHtml: this.siteThemeSummaryHtml(), navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
   }
 
   private countLayerNodes(node: ElementNode): number {
@@ -3677,6 +3694,56 @@ export class EditorApp {
     this.drawerPageId = null;
   }
 
+  /** 站点主题抽屉：从右侧滑出，宽度给配色卡与多组排版留出空间 */
+  private siteThemeDrawerHtml(): string {
+    return `<button class="wp-page-drawer-scrim" type="button" data-theme-drawer-close aria-label="${escapeAttr(
+      this.t('关闭')
+    )}" tabindex="-1"></button>
+    <aside class="wp-page-drawer wp-site-theme-drawer" role="dialog" aria-modal="true" aria-label="${escapeAttr(this.t('站点主题'))}">
+      <header class="wp-page-drawer-head">
+        <h2>${this.t('站点主题')}</h2>
+        <button class="wp-icon-btn" type="button" data-theme-drawer-close aria-label="${escapeAttr(this.t('关闭'))}" title="${escapeAttr(
+          this.t('关闭')
+        )}">×</button>
+      </header>
+      <div class="wp-page-drawer-body"><div class="wp-insp-theme">${this.themePanelHtml()}</div></div>
+    </aside>`;
+  }
+
+  private openSiteThemeDrawer(): void {
+    this.root.querySelectorAll('.wp-site-theme-layer').forEach((node) => node.remove());
+    const layer = document.createElement('div');
+    layer.className = 'wp-page-drawer-layer wp-site-theme-layer';
+    layer.innerHTML = this.siteThemeDrawerHtml();
+    this.root.appendChild(layer);
+    this.bindSiteThemeDrawer(layer);
+    requestAnimationFrame(() => layer.classList.add('is-open'));
+  }
+
+  private refreshSiteThemeDrawer(): void {
+    const layer = this.root.querySelector<HTMLElement>('.wp-site-theme-layer');
+    if (!layer) return;
+    const scrollTop = layer.querySelector<HTMLElement>('.wp-page-drawer-body')?.scrollTop ?? 0;
+    layer.innerHTML = this.siteThemeDrawerHtml();
+    this.bindSiteThemeDrawer(layer);
+    const body = layer.querySelector<HTMLElement>('.wp-page-drawer-body');
+    if (body) body.scrollTop = scrollTop;
+  }
+
+  private bindSiteThemeDrawer(layer: HTMLElement): void {
+    layer.querySelectorAll('[data-theme-drawer-close]').forEach((button) => {
+      button.addEventListener('click', () => this.closeSiteThemeDrawer());
+    });
+    this.bindThemePanel(layer, () => this.refreshSiteThemeDrawer());
+  }
+
+  private closeSiteThemeDrawer(): void {
+    const layer = this.root.querySelector<HTMLElement>('.wp-site-theme-layer');
+    if (!layer) return;
+    layer.remove();
+    if (this.panelTable.getActivePanel()?.id === 'site') this.renderRail();
+  }
+
   private bindPageDrawer(layer: HTMLElement): void {
     layer.querySelectorAll('[data-page-drawer-close]').forEach((button) => {
       button.addEventListener('click', () => this.closePageSettingsDrawer());
@@ -3990,21 +4057,21 @@ export class EditorApp {
       </div>`;
   }
 
-  private bindThemePanel(): void {
+  private bindThemePanel(container: HTMLElement, rerender: () => void): void {
     // 套用方案：整份主题入一次撤销
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-preset]')) {
+    for (const button of container.querySelectorAll<HTMLElement>('[data-theme-preset]')) {
       button.addEventListener('click', () => {
         const id = button.dataset.themePreset ?? '';
         const preset = getPreset(id);
         if (!preset) return;
         this.commitTheme((theme) => applyPreset(theme, preset));
-        this.renderInspector();
+        rerender();
         this.toast(this.t('已套用「{name}」', { name: preset.name }));
       });
     }
 
     // 色彩模式：浅色 / 深色 / 跟随系统 / 页内切换
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-scheme]')) {
+    for (const button of container.querySelectorAll<HTMLElement>('[data-theme-scheme]')) {
       button.addEventListener('click', () => {
         const scheme = button.dataset.themeScheme ?? '';
         if (scheme === this.theme().scheme) return;
@@ -4012,12 +4079,12 @@ export class EditorApp {
         this.commitTheme((theme) => ({ ...theme, scheme: scheme as ThemeScheme }));
         // 选「页内切换」就顺手把按钮放上去，用户不用再找一次；已放过的只重渲染面板
         if (scheme === 'switch') this.previewDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        this.renderInspector();
+        rerender();
         if (scheme === 'switch' && this.themeToggleIds().length === 0) this.placeThemeToggle();
       });
     }
 
-    this.inspector.querySelector<HTMLElement>('#wp-place-toggle')?.addEventListener('click', () => {
+    container.querySelector<HTMLElement>('#wp-place-toggle')?.addEventListener('click', () => {
       if (this.themeToggleIds().length > 0) {
         this.toast('页面上已有切换按钮，直接在画布上点它就能预览');
         return;
@@ -4025,7 +4092,7 @@ export class EditorApp {
       this.placeThemeToggle();
     });
 
-    for (const control of this.inspector.querySelectorAll<HTMLElement>('[data-theme]')) {
+    for (const control of container.querySelectorAll<HTMLElement>('[data-theme]')) {
       const path = control.dataset.theme ?? '';
       const kind = (control.dataset.themeKind ?? 'raw') as ThemeFieldKind;
       const fallback = control.dataset.themeFallback ?? '';
@@ -4033,46 +4100,46 @@ export class EditorApp {
         const raw = control instanceof HTMLInputElement || control instanceof HTMLSelectElement ? control.value : '';
         const next = sanitizeThemeField(kind, raw, fallback);
         this.commitTheme((theme) => setThemeValue(theme, path, next));
-        this.syncThemeRow(path, next);
+        this.syncThemeRow(path, next, container);
       });
     }
 
     // 取色器要实时跟手：`input` 每次拖动都触发，change 只在松手时触发
-    for (const picker of this.inspector.querySelectorAll<HTMLInputElement>('[data-theme-pick]')) {
+    for (const picker of container.querySelectorAll<HTMLInputElement>('[data-theme-pick]')) {
       const path = picker.dataset.themePick ?? '';
       picker.addEventListener('input', () => {
         this.commitTheme((theme) => setThemeValue(theme, path, picker.value));
-        this.syncThemeRow(path, picker.value);
+        this.syncThemeRow(path, picker.value, container);
       });
     }
 
-    for (const button of this.inspector.querySelectorAll<HTMLElement>('[data-theme-reset]')) {
+    for (const button of container.querySelectorAll<HTMLElement>('[data-theme-reset]')) {
       button.addEventListener('click', () => {
         const path = button.dataset.themeReset ?? '';
         const fallback = getThemeValue(DEFAULT_THEME, path);
         this.commitTheme((theme) => setThemeValue(theme, path, fallback));
-        this.syncThemeRow(path, fallback);
+        this.syncThemeRow(path, fallback, container);
       });
     }
 
-    this.inspector.querySelector<HTMLElement>('#wp-theme-reset-all')?.addEventListener('click', () => {
+    container.querySelector<HTMLElement>('#wp-theme-reset-all')?.addEventListener('click', () => {
       this.commitTheme(() => structuredClone(DEFAULT_THEME));
-      this.renderInspector();
+      rerender();
       this.toast('已恢复默认主题');
     });
   }
 
   /** 不重绘面板，只把同行控件与色卡对齐到新值——否则每改一项都会丢焦点 */
-  private syncThemeRow(path: string, value: string): void {
+  private syncThemeRow(path: string, value: string, container: HTMLElement): void {
     const preview = resolveColorPreview(this.theme(), value);
-    for (const el of this.inspector.querySelectorAll<HTMLElement>(`[data-theme="${path}"], [data-theme-pick="${path}"]`)) {
+    for (const el of container.querySelectorAll<HTMLElement>(`[data-theme="${path}"], [data-theme-pick="${path}"]`)) {
       if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement) {
         el.value = el.hasAttribute('data-theme-pick') ? hexColorOf(preview) : value;
       }
     }
-    const swatch = this.inspector.querySelector<HTMLElement>(`[data-theme-swatch="${path}"] .wp-theme-chip`);
+    const swatch = container.querySelector<HTMLElement>(`[data-theme-swatch="${path}"] .wp-theme-chip`);
     if (swatch) swatch.style.background = preview;
-    for (const row of this.inspector.querySelectorAll<HTMLElement>(`[data-theme="${path}"]`)) {
+    for (const row of container.querySelectorAll<HTMLElement>(`[data-theme="${path}"]`)) {
       row.closest('.wp-css-row')?.classList.toggle('is-set', value !== '');
     }
   }
@@ -4305,6 +4372,7 @@ export class EditorApp {
       activeTab: this.inspectorTab,
       hasElement,
       showPage: false,
+      showTheme: false,
       pluginTabs: this.slots.tabItems().map((item) => ({
         id: item.id,
         label: item.tab!.label,
@@ -4336,8 +4404,8 @@ export class EditorApp {
     const element = picked && picked.kind === 'element' ? picked : null;
     // 选中对象变了才自动切页签；用户手动选过页签后，重绘不会把人弹回元素页
     if (this.selectedId !== this.lastInspectedId) {
-      if (!this.inspectorTabManual) this.inspectorTab = this.selectedId ? 'element' : 'theme';
-      else if ((this.inspectorTab === 'element' || this.inspectorTab === 'props') && !this.selectedId) this.inspectorTab = 'theme';
+      if (!this.inspectorTabManual) this.inspectorTab = 'element';
+      else if ((this.inspectorTab === 'element' || this.inspectorTab === 'props') && !this.selectedId) this.inspectorTab = 'element';
       this.lastInspectedId = this.selectedId;
     }
 
@@ -4349,7 +4417,7 @@ export class EditorApp {
     const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === this.inspectorTab);
     if (pluginTab?.tab) {
       if (pluginTab.tab.needsSelection && !element) {
-        this.inspectorTab = 'theme';
+        this.inspectorTab = 'element';
       } else {
         this.inspector.innerHTML = pluginInspectorHtml({
           t,
@@ -4366,11 +4434,10 @@ export class EditorApp {
       }
     }
 
-    if (this.inspectorTab === 'theme' || !element) {
-      this.inspectorTab = 'theme';
-      this.inspector.innerHTML = themeInspectorHtml({ t, elementTag, tabs, themePanel: this.themePanelHtml() });
-      this.bindInspectorTabs(Boolean(element));
-      this.bindThemePanel();
+    if (!element) {
+      this.inspectorTab = 'element';
+      this.inspector.innerHTML = emptyInspectorHtml({ t, tabs });
+      this.bindInspectorTabs(false);
       return;
     }
 
@@ -4414,6 +4481,7 @@ export class EditorApp {
   }
 
   private bindSitePanel(container: HTMLElement): void {
+    container.querySelector<HTMLElement>('[data-open-site-theme]')?.addEventListener('click', () => this.openSiteThemeDrawer());
     const write = (): void => {
       const nameField = container.querySelector<HTMLInputElement>('[data-site-field="name"]');
       const descriptionField = container.querySelector<HTMLTextAreaElement>('[data-site-field="description"]');
@@ -4662,16 +4730,6 @@ export class EditorApp {
       });
     }
 
-    for (const btn of this.inspector.querySelectorAll<HTMLElement>('[data-node-action]')) {
-      btn.addEventListener('click', () => {
-        const action = btn.dataset.nodeAction;
-        if (action === 'up') this.nudge(node.id, -1);
-        else if (action === 'down') this.nudge(node.id, 1);
-        else if (action === 'duplicate') this.duplicateNode(node.id);
-        else if (action === 'delete') this.removeNode(node.id);
-      });
-    }
-
     for (const btn of this.inspector.querySelectorAll<HTMLElement>('[data-deinteracted-snippet]')) {
       btn.addEventListener('click', () => {
         this.insertFragment(btn.dataset.deinteractedSnippet!, node.id, undefined);
@@ -4683,10 +4741,6 @@ export class EditorApp {
       });
     });
 
-    this.inspector.querySelector('[data-action="up"]')?.addEventListener('click', () => this.nudge(node.id, -1));
-    this.inspector.querySelector('[data-action="down"]')?.addEventListener('click', () => this.nudge(node.id, 1));
-    this.inspector.querySelector('[data-action="duplicate"]')?.addEventListener('click', () => this.duplicateNode(node.id));
-    this.inspector.querySelector('[data-action="delete"]')?.addEventListener('click', () => this.removeNode(node.id));
     this.inspector.querySelector('[data-action="replace-image"]')?.addEventListener('click', () => {
       this.openImageReplaceDialog(node.id);
     });

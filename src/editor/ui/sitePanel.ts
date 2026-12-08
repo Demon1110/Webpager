@@ -9,6 +9,7 @@ export interface SitePanelContext {
   t: (key: string) => string;
   name: string;
   site: SiteMeta;
+  themeHtml?: string;
   navHtml: string;
   stylesHtml: string;
 }
@@ -21,11 +22,12 @@ const LANGUAGES: Array<[string, string]> = [
   ['ko', '한국어']
 ];
 
-export function sitePanelHtml({ t, name, site, navHtml, stylesHtml }: SitePanelContext): string {
+export function sitePanelHtml({ t, name, site, themeHtml, navHtml, stylesHtml }: SitePanelContext): string {
   const languageOptions = LANGUAGES.map(
     ([value, label]) => `<option value="${value}"${(site.lang ?? 'zh-CN') === value ? ' selected' : ''}>${label}</option>`
   ).join('');
   return `<div class="wp-site-panel">
+      ${themeHtml ?? ''}
       <section class="wp-site-block" data-site-info>
         <div class="wp-pages-head">
           <span class="wp-pages-title">${t('站点信息')}</span>

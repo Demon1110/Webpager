@@ -35,10 +35,13 @@ export function inspectorTabsHtml(opts: {
   hasElement: boolean;
   /** 页面设置搬到左栏后，右检查器不再显示 page 页签 */
   showPage?: boolean;
+  /** 站点主题搬到「站点设置」后，右检查器不再显示 theme 页签 */
+  showTheme?: boolean;
   pluginTabs: Array<InspectorTabSpec & { needsSelection?: boolean }>;
 }): string {
   const { t, activeTab, hasElement } = opts;
   const showPage = opts.showPage !== false;
+  const showTheme = opts.showTheme !== false;
   const tab = (id: string, label: string, hint: string, disabled = false) => `
       <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${escapeAttr(id)}"
         aria-selected="${activeTab === id}" aria-label="${escapeAttr(label)}" ${disabled ? 'disabled' : ''}
@@ -48,28 +51,19 @@ export function inspectorTabsHtml(opts: {
     .join('');
   return `<div class="wp-insp-tabs" role="tablist" aria-label="${escapeAttr(t('tabs.aria'))}">
       ${showPage ? tab('page', t('tabs.page'), t('tabHints.page')) : ''}
-      ${tab('theme', t('tabs.theme'), t('tabHints.theme'))}
+      ${showTheme ? tab('theme', t('tabs.theme'), t('tabHints.theme')) : ''}
       ${tab('element', t('tabs.element'), t('tabHints.element'), !hasElement)}
       ${tab('props', t('tabs.props'), t('tabHints.props'), !hasElement)}
       ${pluginTabs}
     </div>`;
 }
 
-/** 检查器头部：标题 + 副标题（元素模式另有节点操作按钮） */
-export function inspectorHeadHtml(opts: { title: string; sub: string; actions?: string }): string {
-  if (!opts.actions) {
-    return `<div class="wp-inspector-head">
+/** 检查器头部：标题 + 副标题（节点操作在画布悬浮工具条与快捷键上，头部不放按钮） */
+export function inspectorHeadHtml(opts: { title: string; sub: string }): string {
+  return `<div class="wp-inspector-head">
             <h2 class="wp-inspector-title">${opts.title}</h2>
             <p class="wp-inspector-sub">${opts.sub}</p>
           </div>`;
-  }
-  return `<div class="wp-inspector-head">
-        <div class="wp-inspector-head-row">
-          <h2 class="wp-inspector-title">${opts.title}</h2>
-          <div class="wp-node-actions">${opts.actions}</div>
-        </div>
-        <p class="wp-inspector-sub">${opts.sub}</p>
-      </div>`;
 }
 
 /** 片段实例的「来自 X · 节点 id」副标题 */
@@ -122,17 +116,6 @@ export interface ElementPropsInspectorInput {
 export function elementInspectorHtml(input: ElementInspectorInput): string {
   const { t, node, fragment, asset, features, breakpoints } = input;
   const intent = node.intent ?? {};
-
-  const actions = ['up', 'down', 'duplicate', 'delete']
-    .map((action) => {
-      const key = action === 'up' ? '上移' : action === 'down' ? '下移' : action === 'duplicate' ? '复制节点' : '删除节点';
-      const glyph = action === 'up' ? '↑' : action === 'down' ? '↓' : action === 'duplicate' ? '⧉' : '✕';
-      const extra = action === 'delete' ? ' wp-icon-btn--danger' : '';
-      return `<button class="wp-icon-btn${extra}" type="button" data-node-action="${action}" title="${escapeAttr(
-        t(key)
-      )}" aria-label="${escapeAttr(t(key))}">${glyph}</button>`;
-    })
-    .join('');
 
   const paramsHtml = fragment
     ? fragment.params
@@ -187,8 +170,7 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
 
   return `${inspectorHeadHtml({
     title: `&lt;${escapeHtml(node.tag)}&gt;`,
-    sub: elementSubtitle(node, input.sourceFragmentName),
-    actions
+    sub: elementSubtitle(node, input.sourceFragmentName)
   })}
 
       ${input.deinteractedNotice}
@@ -413,6 +395,19 @@ export function themeInspectorHtml(opts: { t: Translate; elementTag: string | nu
   })}
         ${opts.tabs}
         <div class="wp-insp-theme">${opts.themePanel}</div>`;
+}
+
+/** 未选中元素：右侧保持上下文语境，不再常驻站点主题 */
+export function emptyInspectorHtml(opts: { t: Translate; tabs: string }): string {
+  const { t } = opts;
+  return `${inspectorHeadHtml({
+    title: t('未选中元素'),
+    sub: t('在画布中选择元素后查看属性、样式与结构')
+  })}
+        ${opts.tabs}
+        <div class="wp-insp-empty">
+          <p class="wp-empty-hint">${t('站点主题与站点导航在左侧「站点设置」里。')}</p>
+        </div>`;
 }
 
 /** 插件页签模式：插件自己提供正文，app 只给外壳 */
