@@ -14,7 +14,7 @@ export function siteThemeSummaryHtml(opts: { t: Translate; theme: SiteTheme }): 
     .join('');
   return `<section class="wp-site-block" data-site-theme>
     <div class="wp-pages-head"><span class="wp-pages-title">${t('站点主题')}</span><span class="wp-chip">${escapeHtml(
-      `${preset?.name ?? t('自定义')} · ${scheme}`
+      `${preset ? t(preset.name) : t('自定义')} · ${scheme}`
     )}</span></div>
     <div class="wp-site-theme-preview"><span class="wp-preset-dots">${dots}</span><span>${t('全局配色与排版默认值')}</span></div>
     <button class="wp-btn wp-btn--sm" type="button" data-open-site-theme>${t('打开主题设置')}</button>

@@ -163,17 +163,18 @@ controlBind(row, field, ask): boolean                   // 宿主内部调 regis
 ## 页面与图层左栏
 
 - `pages` 面板由 `ui/panels.ts` 注册为内置面板（`order: -10`，不可删除），内容不像片段库那样走 `RailView` 专用分支，而是复用 `customPanelHtml` 的宿主渲染路径：`app.ts` 的 `pagePanelHtml()` 直接拼字符串，`RailView` 只负责外层壳。
-- `site` 面板同样走 `customPanelHtml`（`order: -5`），`sitePanelHtml()` 承载站点名称 / 描述 / 语言、站点导航和全局样式集；本页样式集已移进页面设置抽屉，不再占用 `pages` 面板正文。
+- `site` 面板同样走 `customPanelHtml`（`order: -5`），`sitePanelHtml()` 承载站点名称 / 描述 / 语言、站点主题摘要、站点导航和全局样式集；本页样式集已移进页面设置抽屉，不再占用 `pages` 面板正文。
 - 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（打开页面设置抽屉并聚焦名称）、复制、删除（最后一页禁用）。画布顶栏的 `#wp-pages` 页签已移除，`.wp-stage-bar` 只保留视口宽度分段、节点/类名统计与操作按钮。
 - 图层树从 `page.root` 递归生成：`children` 与 `slots` 都展开，文本节点跳过；点击行调用 `Selection.set(id)`，画布选中变化后 `render()` 只重绘左栏并同步高亮。折叠状态保存在 `layerCollapsed`（按节点 id），只影响展示，不写工程。
 - 页面设置改成行内齿轮 + 左侧抽屉：页面行悬停显示 `data-page-settings`，点击后 `openPageSettingsDrawer()` 动态挂 `.wp-page-drawer-layer`，字段对齐 GrapesJS Page settings（页面路径 / 名称 / 标题 / 描述 / 网站图标 / 关键词 / 社交标题 / 社交图片 / 社交描述 / 自定义 HTML Head / 自定义 HTML Body / 本页样式集），底部「更新」一次 `commitSnapshot('pages')` 写入。首页路径锁定为 `/`，其他页可改站内路径；抽屉内直接编辑样式规则时，提交后会自动重新打开抽屉并恢复滚动位置。
-- 页面设置、样式集、站点导航都从右检查器搬到左栏：本页样式集在页面设置抽屉里 `bindStyleSet(layer,'page')`、全局样式集 `bindStyleSet(container,'global')`、导航 `bindNavEditor(container)`，`renderRail()` 重绘后按激活面板重新绑定；右检查器只保留 `theme` / `element` / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false`。
-- 右检查器页签默认 `theme`；未手动点过页签时跟随选中自动切到 `element`，手动选过以后不再抢。`pageInspectorHtml` 仍作为纯函数保留（测试与潜在插件外壳用），但 `app.ts` 不再渲染它。
+- 页面设置、样式集、站点导航都从右检查器搬到左栏：本页样式集在页面设置抽屉里 `bindStyleSet(layer,'page')`、全局样式集 `bindStyleSet(container,'global')`、导航 `bindNavEditor(container)`，`renderRail()` 重绘后按激活面板重新绑定；右检查器只保留 `element` / 属性 / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false` 与 `showTheme?: false`。
+- 站点主题从右检查器迁出：`site` 面板顶部显示配色名、色彩模式与色板摘要，点「打开主题设置」由 `ui/siteTheme.ts` 挂出右侧 620px `wp-site-theme-drawer`，完整主题分组在抽屉里编辑；关闭抽屉后左栏摘要按新主题重绘。未选中元素时右检查器渲染 `emptyInspectorHtml` 空态，不再常驻全局主题。
+- 右检查器页签默认 `element`；未手动点过页签时跟随选中落到 `element`。`pageInspectorHtml` / `themeInspectorHtml` 仍作为纯函数保留（测试与潜在插件外壳用），但 `app.ts` 不再渲染它们。
 - 左栏滚动的 `#wp-frag-list` 在每次重绘前记录 `scrollTop`，重绘后还原，避免点深层图层时整栏跳回顶部。
 
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 46 文件 463 例全绿；`npx vite build` 通过。
+- `npx tsc --noEmit` 干净；`npx vitest run` 48 文件 485 例全绿；`npx vite build` 通过。
 - `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）→ 4897（P5 注册表三批）→ 4780（P5 批 3 下沉 CSS 段）→ 4920（页面与图层左栏）。
 
 P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。

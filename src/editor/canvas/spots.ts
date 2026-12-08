@@ -30,6 +30,16 @@ export type SpotReason =
   /** 撤销重做后 */
   | 'history';
 
+/**
+ * 把坐标夹进一个矩形（`min` 与 `max` 顺序混乱、或容器比浮层还窄时不会反跳）。
+ * 叠加层用它保证自己不越过画布边界。
+ */
+export function clampInto(value: number, min: number, max: number): number {
+  const low = Math.min(min, max);
+  const high = Math.max(min, max);
+  return Math.min(Math.max(value, low), high);
+}
+
 export interface SpotContext<E> {
   editor: E;
   reason: SpotReason;

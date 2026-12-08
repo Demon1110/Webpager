@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CanvasSpotRegistry } from '../src/editor/canvas/spots';
+import { CanvasSpotRegistry, clampInto } from '../src/editor/canvas/spots';
 import { CommandRegistry } from '../src/editor/core/commands';
 import { KeymapRegistry, normalizeCombo } from '../src/editor/core/keymaps';
 import { PluginManager } from '../src/editor/core/plugins';
@@ -194,6 +194,15 @@ describe('解析管线', () => {
 });
 
 describe('画布 Spot 注册表', () => {
+  it('clampInto 把叠加层夹进容器，容器过窄时不反跳', () => {
+    expect(clampInto(120, 0, 100)).toBe(100);
+    expect(clampInto(-5, 0, 100)).toBe(0);
+    expect(clampInto(40, 0, 100)).toBe(40);
+    // 容器比浮层还窄：min > max 时按 [max, min] 兜住，不抛错也不抖动
+    expect(clampInto(70, 90, 50)).toBe(70);
+    expect(clampInto(10, 90, 50)).toBe(50);
+  });
+
   it('同一帧多次 refresh 只执行一次', async () => {
     const spots = new CanvasSpotRegistry<{ n: number }>();
     let calls = 0;

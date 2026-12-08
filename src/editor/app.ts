@@ -16,7 +16,7 @@ import { TraitManager } from './api/traits';
 import { UndoManager } from './api/undo';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
-import { CanvasSpotRegistry, type SpotReason } from './canvas/spots';
+import { CanvasSpotRegistry, clampInto, type SpotReason } from './canvas/spots';
 import { applyCommand, type Command, type Patch } from './commands/patch';
 import { ChangeCoalescer, type CoalescedChange } from './core/changes';
 import { CommandRegistry } from './core/commands';
@@ -117,6 +117,7 @@ import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
 import { sitePanelHtml } from './ui/sitePanel';
+import { createSiteThemeDrawer, siteThemeSummaryHtml, type SiteThemeDrawer } from './ui/siteTheme';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { normalizePath, validate } from './validate/validators';
 
@@ -274,6 +275,7 @@ export class EditorApp {
   private readonly layerCollapsed = new Set<string>();
   /** 当前页面设置抽屉打开的页面；null = 未打开 */
   private drawerPageId: string | null = null;
+  private siteThemeUi?: SiteThemeDrawer;
   /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
@@ -2865,7 +2867,13 @@ export class EditorApp {
     else if (action === 'down') this.nudge(nodeId, 1);
     else if (action === 'duplicate') this.duplicateNode(nodeId);
     else if (action === 'delete') this.removeNode(nodeId);
-  }  private positionFloatBar(): void {
+  }
+
+  /**
+   * 定位悬浮工具条：位置必须落在画布可视区（`.wp-stage-scroll`）之内。
+   * 元素贴边、窗口变窄、面板被拖宽时，工具条整体推进可视区而不是溢到画布外。
+   */
+  private positionFloatBar(): void {
     const bar = this.ensureFloatBar();
     if (!this.selectedId) this.hideFloatMenu();
     const el = this.selectedId
@@ -2884,15 +2892,16 @@ export class EditorApp {
       this.hideFloatMenu();
       return;
     }
-    const height = 32;
-    const viewTop = (view?.top ?? 0) + 4;
-    const viewBottom = (view?.bottom ?? window.innerHeight) - height - 4;
-    const above = box.top - height - 6;
-    // 元素顶部滚出时把工具条吸附在可视区顶部，仍可点到；完全离开才隐藏
-    const top = Math.min(Math.max(above >= viewTop ? above : box.top + 4, viewTop), viewBottom);
+    // 先显示再量尺寸：宽度由按钮数量决定（插件插槽可能加按钮）
     bar.hidden = false;
+    const { offsetWidth: width, offsetHeight: height } = bar;
+    const v = view ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const above = box.top - height - 6;
+    // 元素顶部滚出时吸附在可视区顶部，仍可点到；完全离开才隐藏
+    const top = clampInto(above >= v.top + 4 ? above : box.top + 4, v.top + 4, v.bottom - height - 4);
+    const left = clampInto(box.right - width, v.left + 8, v.right - width - 8);
     bar.style.top = `${top}px`;
-    bar.style.left = `${Math.max(8, Math.min(box.right - 150, window.innerWidth - 160))}px`;
+    bar.style.left = `${left}px`;
   }
 
   // ---------- 片段库（内置 + 自建） ----------
@@ -3358,26 +3367,9 @@ export class EditorApp {
     </div>`;
   }
 
-  /** 左栏「站点设置」里的主题摘要，真正编辑在右侧宽抽屉 */
-  private siteThemeSummaryHtml(): string {
-    const theme = this.theme();
-    const preset = matchPreset(theme);
-    const scheme = theme.scheme === 'dark' ? this.t('深色') : theme.scheme === 'auto' ? this.t('跟随系统') : theme.scheme === 'switch' ? this.t('页内切换') : this.t('浅色');
-    const dots = [theme.colors.primary, theme.colors.accent, theme.body.background, theme.body.color]
-      .map((color) => `<i style="background:${escapeAttr(color)}"></i>`)
-      .join('');
-    return `<section class="wp-site-block" data-site-theme>
-      <div class="wp-pages-head"><span class="wp-pages-title">${this.t('站点主题')}</span><span class="wp-chip">${escapeHtml(
-        `${preset?.name ?? this.t('自定义')} · ${scheme}`
-      )}</span></div>
-      <div class="wp-site-theme-preview"><span class="wp-preset-dots">${dots}</span><span>${this.t('全局配色与排版默认值')}</span></div>
-      <button class="wp-btn wp-btn--sm" type="button" data-open-site-theme>${this.t('打开主题设置')}</button>
-    </section>`;
-  }
-
   /** 左栏「站点设置」：站点基础信息、主题摘要、导航与全局样式集；页面相关项不放在这里 */
   private sitePanelHtml(): string {
-    return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, themeHtml: this.siteThemeSummaryHtml(), navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
+    return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, themeHtml: siteThemeSummaryHtml({ t: (key) => this.t(key), theme: this.theme() }), navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
   }
 
   private countLayerNodes(node: ElementNode): number {
@@ -3694,54 +3686,8 @@ export class EditorApp {
     this.drawerPageId = null;
   }
 
-  /** 站点主题抽屉：从右侧滑出，宽度给配色卡与多组排版留出空间 */
-  private siteThemeDrawerHtml(): string {
-    return `<button class="wp-page-drawer-scrim" type="button" data-theme-drawer-close aria-label="${escapeAttr(
-      this.t('关闭')
-    )}" tabindex="-1"></button>
-    <aside class="wp-page-drawer wp-site-theme-drawer" role="dialog" aria-modal="true" aria-label="${escapeAttr(this.t('站点主题'))}">
-      <header class="wp-page-drawer-head">
-        <h2>${this.t('站点主题')}</h2>
-        <button class="wp-icon-btn" type="button" data-theme-drawer-close aria-label="${escapeAttr(this.t('关闭'))}" title="${escapeAttr(
-          this.t('关闭')
-        )}">×</button>
-      </header>
-      <div class="wp-page-drawer-body"><div class="wp-insp-theme">${this.themePanelHtml()}</div></div>
-    </aside>`;
-  }
-
-  private openSiteThemeDrawer(): void {
-    this.root.querySelectorAll('.wp-site-theme-layer').forEach((node) => node.remove());
-    const layer = document.createElement('div');
-    layer.className = 'wp-page-drawer-layer wp-site-theme-layer';
-    layer.innerHTML = this.siteThemeDrawerHtml();
-    this.root.appendChild(layer);
-    this.bindSiteThemeDrawer(layer);
-    requestAnimationFrame(() => layer.classList.add('is-open'));
-  }
-
-  private refreshSiteThemeDrawer(): void {
-    const layer = this.root.querySelector<HTMLElement>('.wp-site-theme-layer');
-    if (!layer) return;
-    const scrollTop = layer.querySelector<HTMLElement>('.wp-page-drawer-body')?.scrollTop ?? 0;
-    layer.innerHTML = this.siteThemeDrawerHtml();
-    this.bindSiteThemeDrawer(layer);
-    const body = layer.querySelector<HTMLElement>('.wp-page-drawer-body');
-    if (body) body.scrollTop = scrollTop;
-  }
-
-  private bindSiteThemeDrawer(layer: HTMLElement): void {
-    layer.querySelectorAll('[data-theme-drawer-close]').forEach((button) => {
-      button.addEventListener('click', () => this.closeSiteThemeDrawer());
-    });
-    this.bindThemePanel(layer, () => this.refreshSiteThemeDrawer());
-  }
-
-  private closeSiteThemeDrawer(): void {
-    const layer = this.root.querySelector<HTMLElement>('.wp-site-theme-layer');
-    if (!layer) return;
-    layer.remove();
-    if (this.panelTable.getActivePanel()?.id === 'site') this.renderRail();
+  private siteThemeDrawer(): SiteThemeDrawer {
+    return (this.siteThemeUi ??= createSiteThemeDrawer({ root: this.root, t: (key) => this.t(key), themePanel: () => this.themePanelHtml(), bindPanel: (container, rerender) => this.bindThemePanel(container, rerender), onClose: () => this.panelTable.getActivePanel()?.id === 'site' && this.renderRail() }));
   }
 
   private bindPageDrawer(layer: HTMLElement): void {
@@ -3902,14 +3848,7 @@ export class EditorApp {
   /** 站点主题面板：色彩 / 正文 / 标题 / 按钮 / 链接 / 边框，字段对齐 GrapesJS Studio 的 Global Styles */
   private themePanelHtml(): string {
     const theme = this.theme();
-    const colorKeys: Array<[string, string]> = [
-      ['colors.primary', '主色'],
-      ['colors.secondary', '辅色'],
-      ['colors.accent', '强调'],
-      ['colors.success', '成功'],
-      ['colors.warning', '警告'],
-      ['colors.error', '错误']
-    ];
+    const colorKeys: Array<[string, string]> = [['colors.primary', '主色'], ['colors.secondary', '辅色'], ['colors.accent', '强调'], ['colors.success', '成功'], ['colors.warning', '警告'], ['colors.error', '错误']];
 
     const swatches = colorKeys
       .map(([path, label]) => {
@@ -4481,7 +4420,7 @@ export class EditorApp {
   }
 
   private bindSitePanel(container: HTMLElement): void {
-    container.querySelector<HTMLElement>('[data-open-site-theme]')?.addEventListener('click', () => this.openSiteThemeDrawer());
+    container.querySelector<HTMLElement>('[data-open-site-theme]')?.addEventListener('click', () => this.siteThemeDrawer().open());
     const write = (): void => {
       const nameField = container.querySelector<HTMLInputElement>('[data-site-field="name"]');
       const descriptionField = container.querySelector<HTMLTextAreaElement>('[data-site-field="description"]');
