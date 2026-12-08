@@ -12,6 +12,8 @@ import type { Translate } from '../inspector';
 export interface AttrsHost {
   t: Translate;
   node: ElementNode;
+  /** 独立页签里默认展开（`<details open>`），嵌在元素页时保持折叠 */
+  open?: boolean;
   /** 改一个 HTML 属性；`null` = 删除 */
   setAttr(key: string, value: string | boolean | null, keepInspector: boolean): void;
   /** 改一个节点字段（`prop: 'field'` 的 trait）；`null` = 删除 */
@@ -71,7 +73,7 @@ export function attrsHtml(host: AttrsHost): string {
     )
     .join('');
 
-  return `<details class="wp-section"><summary>${t('section.attrs')} · &lt;${escapeHtml(node.tag)}&gt;<span class="wp-chip">${
+  return `<details class="wp-section"${host.open ? ' open' : ''}><summary>${t('section.attrs')} · &lt;${escapeHtml(node.tag)}&gt;<span class="wp-chip">${
     Object.keys(node.attrs).length
   }</span></summary>
     <div class="wp-section-body wp-css-panel">

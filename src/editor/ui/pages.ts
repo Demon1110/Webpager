@@ -1,22 +1,20 @@
 /**
- * 页面视图：舞台顶部的页面页签 + 检查器里的导航编辑器。
+ * 页面视图：检查器里的导航编辑器。
  *
- * 两件事放一起，是因为它们是同一份数据（`project.pages` / `project.nav`）的两个视图，
- * 改动都走同一个快照撤销入口（`commitNav` / `host.selectPage`）。
+ * 页面切换与页面管理在左栏 `pages` 面板完成；这里只负责同一份 `project.nav`
+ * 的树形编辑，改动走宿主的快照撤销入口 `commitNav`。
  *
  * 依赖窄端口 `PagesHost`，不引用 `EditorApp`。
  */
 import { newNavItemId } from '../model/project';
-import type { NavItem, Page } from '../model/types';
-import { escapeAttr, escapeHtml } from '../util/escape';
+import type { NavItem } from '../model/types';
+import { escapeAttr } from '../util/escape';
 
 export interface PagesHost {
   t(path: string, params?: Record<string, string | number>): string;
-  pages(): Page[];
   currentPageId(): string;
   /** 切页：走 PageManager（与公开 API 同一条路径） */
   selectPage(id: string): void;
-  addPage(): void;
   /** 导航数据（活引用：调用方在 `commitNav` 里直接改它） */
   nav(): NavItem[];
   /** 导航改动的快照撤销入口；检查器不重绘，避免输入框失焦 */
@@ -30,32 +28,6 @@ export function countNav(items: NavItem[]): number {
 
 export class PagesView {
   constructor(private readonly host: PagesHost) {}
-
-  /** 舞台顶部的页面页签（`#wp-pages`） */
-  renderTabs(root: HTMLElement): void {
-    const host = root.querySelector<HTMLElement>('#wp-pages');
-    if (!host) return;
-    const current = this.host.currentPageId();
-    const tabs = this.host
-      .pages()
-      .map(
-        (page) =>
-          `<button class="wp-page-tab" type="button" role="tab" aria-selected="${
-            page.id === current
-          }" data-page="${page.id}">${escapeHtml(page.title || '未命名页面')}<span class="wp-page-path">${escapeHtml(
-            page.path
-          )}</span></button>`
-      )
-      .join('');
-    host.innerHTML =
-      tabs +
-      `<button class="wp-page-add" type="button" id="wp-add-page" title="${escapeAttr(this.host.t('新增页面'))}">＋</button>`;
-
-    for (const button of host.querySelectorAll<HTMLElement>('[data-page]')) {
-      button.addEventListener('click', () => this.host.selectPage(button.dataset.page!));
-    }
-    host.querySelector('#wp-add-page')?.addEventListener('click', () => this.host.addPage());
-  }
 
   /** 检查器「导航」段：`<details>` 折叠 + 树形编辑 */
   navEditorHtml(): string {

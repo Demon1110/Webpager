@@ -46,12 +46,14 @@ const zhCN: Messages = {
     page: '页面设置',
     theme: '站点主题',
     element: '元素设置',
+    props: '属性',
     aria: '检查器视图'
   },
   tabHints: {
     page: '页面标题、路径与站点导航',
     theme: '全局配色、正文、标题、按钮与链接',
-    element: '选中节点的样式、属性与内容'
+    element: '选中节点的样式、类名与内容',
+    props: '选中节点的 HTML 标签属性：href、alt、data-*、aria-*'
   },
   section: {
     nav: '站点导航',
@@ -136,12 +138,14 @@ const enUS: Messages = {
     page: 'Page',
     theme: 'Theme',
     element: 'Element',
+    props: 'Props',
     aria: 'Inspector tabs'
   },
   tabHints: {
     page: 'Title, path and site navigation',
     theme: 'Global colors, body, headings, buttons and links',
-    element: 'Styles, attributes and content of the selected node'
+    element: 'Styles, classes and content of the selected node',
+    props: 'HTML attributes of the selected node: href, alt, data-*, aria-*'
   },
   section: {
     nav: 'Site navigation',

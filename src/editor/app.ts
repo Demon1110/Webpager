@@ -92,7 +92,7 @@ import { probeTailwindRuntime, type RuntimeMode } from './runtime/probe';
 import type { ImportResult } from './storage/projectIO';
 import { downloadProject, importProject, projectFileName, serializeProject } from './storage/projectIO';
 import { ProjectStore } from './storage/projectStore';
-import { BOOLEAN_ATTRS, isValidAttrName, registerTraits, urlAttrsOf, type AttrField } from './style/attrsSchema';
+import { BOOLEAN_ATTRS, isValidAttrName, registerTraits, type AttrField } from './style/attrsSchema';
 import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from './style/controls';
 import { registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
 import { baseCss, buildBaseCss } from './styles/base';
@@ -102,11 +102,13 @@ import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header'
 import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
+    elementPropsInspectorHtml,
     inspectorTabsHtml,
     pluginInspectorHtml,
     themeInspectorHtml
 } from './ui/inspector';
 import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
+import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
@@ -116,7 +118,7 @@ import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel
 import { RailView } from './ui/rail';
 import { sitePanelHtml } from './ui/sitePanel';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
-import { validate } from './validate/validators';
+import { normalizePath, validate } from './validate/validators';
 
 /** 类名 token 里已经设置了该档隐藏（`sm:hidden` 之类），面板要提示冲突 */
 function classHiddenBps(node: ElementNode, table: DeviceBreakpoint[]): Breakpoint[] {
@@ -567,10 +569,8 @@ export class EditorApp {
     });
     this.pagesView = new PagesView({
       t: (path, params) => this.t(path, params),
-      pages: () => this.project.pages,
       currentPageId: () => this.page().id,
       selectPage: (id) => this.Pages.select(id),
-      addPage: () => this.Pages.add(),
       nav: () => this.project.nav,
       commitNav: (mutate) => this.commitSnapshot('nav', mutate, true),
       toast: (text) => this.toast(text)
@@ -620,7 +620,6 @@ export class EditorApp {
       },
       afterRender: () => {
         this.header.updateHistory();
-        this.renderPages();
         this.refreshSpots('frame');
       }
     });
@@ -1277,7 +1276,7 @@ export class EditorApp {
       run: (_editor, args) => {
         const tab = typeof args === 'string' ? args : (args as { tab?: string } | undefined)?.tab;
         if (!tab || tab === this.inspectorTab) return false;
-        if (tab === 'element' && !this.selectedId) return false;
+        if ((tab === 'element' || tab === 'props') && !this.selectedId) return false;
         this.inspectorTab = tab;
         this.renderInspector();
         return true;
@@ -1477,7 +1476,6 @@ export class EditorApp {
     <main class="wp-stage">
       ${layoutSplittersHtml(this.config.layout.resizable, (key) => this.t(key))}
       <div class="wp-stage-bar">
-        <div class="wp-pages" id="wp-pages" role="tablist" aria-label="${escapeAttr(this.t('页面'))}"></div>
         <div class="wp-seg" id="wp-viewport-seg" role="group" aria-label="${escapeAttr(this.t('画布宽度'))}">
           ${this.viewportPresetsHtml()}
         </div>
@@ -2908,7 +2906,6 @@ export class EditorApp {
     const activeId = this.panelTable.getActivePanel()?.id;
     if (activeId === 'pages' && nextList) {
       this.bindPagePanel();
-      this.bindStyleSet(nextList, 'page');
     } else if (activeId === 'site' && nextList) {
       this.bindSitePanel(nextList);
       this.bindStyleSet(nextList, 'global');
@@ -3256,10 +3253,6 @@ export class EditorApp {
   }
 
   // ---------- 页面与导航 ----------
-  private renderPages(): void {
-    this.pagesView.renderTabs(this.root);
-  }
-
   private selectPage(id: string): void {
     if (!this.project.pages.some((page) => page.id === id)) return;
     const previous = this.selectedPageId;
@@ -3358,7 +3351,6 @@ export class EditorApp {
           }</div>
         </div>
       </section>
-      ${this.styleSetPanelHtml('page', false)}
     </div>`;
   }
 
@@ -3555,6 +3547,7 @@ export class EditorApp {
   private pageDrawerHtml(page: Page): string {
     const meta = page.meta ?? {};
     const pages = this.project.pages;
+    const isHome = pages[0]?.id === page.id;
     return `<button class="wp-page-drawer-scrim" type="button" data-page-drawer-close aria-label="${escapeAttr(
       this.t('关闭')
     )}" tabindex="-1"></button>
@@ -3585,6 +3578,13 @@ export class EditorApp {
           <span class="wp-page-drawer-label">${this.t('名称')}</span>
           <p class="wp-page-drawer-hint">${this.t('显示在页面标签与页面列表里的名字。')}</p>
           <input class="wp-input" data-page-field="name" maxlength="80" value="${escapeAttr(page.title)}">
+        </label>
+        <label class="wp-page-drawer-field">
+          <span class="wp-page-drawer-label">${this.t('页面路径')}</span>
+          <p class="wp-page-drawer-hint">${this.t(isHome ? '首页路径固定为 /。' : '以 / 开头的站内路径，例如 /about。')}</p>
+          <input class="wp-input" data-page-field="path" value="${escapeAttr(page.path || '/')}"${
+            isHome ? ' disabled' : ''
+          } placeholder="/about">
         </label>
         <label class="wp-page-drawer-field">
           <span class="wp-page-drawer-label">${this.t('标题')}</span>
@@ -3641,6 +3641,7 @@ export class EditorApp {
             meta.customBody ?? ''
           )}</textarea>
         </label>
+        <div class="wp-page-drawer-styles">${this.styleSetPanelHtml('page', true)}</div>
       </div>
       <footer class="wp-page-drawer-foot">
         <button class="wp-btn wp-page-drawer-save" type="button" data-page-drawer-save>${this.t('更新')}</button>
@@ -3693,6 +3694,16 @@ export class EditorApp {
         if (preview) preview.innerHTML = '<span aria-hidden="true">▧</span>';
       });
     });
+    const pageId = layer.dataset.pageId ?? '';
+    this.bindStyleSet(layer, 'page', () => {
+      if (!pageId) return;
+      const scrollTop = layer.querySelector<HTMLElement>('.wp-page-drawer-body')?.scrollTop ?? 0;
+      this.openPageSettingsDrawer(pageId);
+      requestAnimationFrame(() => {
+        const body = this.root.querySelector<HTMLElement>('.wp-page-drawer-body');
+        if (body) body.scrollTop = scrollTop;
+      });
+    });
   }
 
   private savePageDrawer(layer: HTMLElement): void {
@@ -3703,6 +3714,20 @@ export class EditorApp {
     const name = value('name').trim();
     if (!name) {
       this.toast(this.t('页面名称不能为空'));
+      return;
+    }
+    const pages = this.project.pages;
+    const target = pages.find((item) => item.id === pageId);
+    if (!target) return;
+    const isHome = pages[0]?.id === pageId;
+    const rawPath = isHome ? '/' : value('path').trim();
+    const nextPath = rawPath ? normalizePath(rawPath) : target.path;
+    if (!/^\/[^\s?#]*$/.test(nextPath) || nextPath.includes('//')) {
+      this.toast(this.t('页面路径只能是以 / 开头的站内路径，不能包含空格、? 或 #'));
+      return;
+    }
+    if (pages.some((item) => item.id !== pageId && normalizePath(item.path) === nextPath)) {
+      this.toast(this.t('这个页面路径已经被其他页面占用'));
       return;
     }
     const nextMeta = {
@@ -3720,6 +3745,7 @@ export class EditorApp {
       const page = this.project.pages.find((item) => item.id === pageId);
       if (!page) return;
       page.title = name.slice(0, 80);
+      page.path = nextPath;
       page.meta = { ...page.meta, ...nextMeta };
     });
     this.closePageSettingsDrawer();
@@ -4204,64 +4230,20 @@ export class EditorApp {
     return attrsHtml(this.attrsHost(node));
   }
 
+  private bindAttrsPanel(node: ElementNode): void {
+    bindAttrs(this.inspector, this.attrsHost(node));
+  }
+
   private attrsHost(node: ElementNode): AttrsHost {
-    return {
-      t: (path, params) => this.t(path, params),
+    return createAttrsHost(
+      {
+        update: (nodeId, mutate, keepInspector) => this.updateNode(nodeId, mutate, keepInspector),
+        toast: (message) => this.toast(message),
+        rerender: () => this.renderInspector()
+      },
       node,
-      setAttr: (key, value, keepInspector) => this.writeAttr(node.id, key, value, keepInspector),
-      setField: (key, value) => this.writeField(node.id, key, value),
-      addAttr: (key, value) => this.addAttr(node.id, key, value)
-    };
-  }
-
-  /** 写一个 HTML 属性：布尔属性用空串（HTML 语义），URL 属性清空时保留空值 */
-  private writeAttr(nodeId: string, key: string, value: string | boolean | null, keepInspector: boolean): void {
-    this.updateNode(
-      nodeId,
-      (clone) => {
-        const next = { ...clone.attrs };
-        if (value === null) delete next[key];
-        else if (typeof value === 'boolean') {
-          if (value) next[key] = BOOLEAN_ATTRS.has(key) ? '' : 'true';
-          else delete next[key];
-        } else if (value.trim() === '' && !urlAttrsOf(clone.tag).has(key)) delete next[key];
-        else next[key] = value;
-        clone.attrs = next;
-      },
-      keepInspector
+      (path, params) => this.t(path, params)
     );
-  }
-
-  /** 写节点字段（`prop: 'field'` 的 trait）：空串 / false 视为删除 */
-  private writeField(nodeId: string, key: string, value: string | number | boolean | null): void {
-    this.updateNode(
-      nodeId,
-      (clone) => {
-        const target = clone as unknown as Record<string, unknown>;
-        if (value === '' || value === false || value === null) delete target[key];
-        else target[key] = value;
-      },
-      true
-    );
-  }
-
-  private addAttr(nodeId: string, key: string, value: string): void {
-    if (!isValidAttrName(key)) {
-      this.toast('属性名不合法（小写字母开头，不能是事件或 style/class）');
-      return;
-    }
-    if (/^(javascript|vbscript):/i.test(value)) {
-      this.toast('该值不允许');
-      return;
-    }
-    this.updateNode(
-      nodeId,
-      (clone) => {
-        clone.attrs = { ...clone.attrs, [key]: value };
-      },
-      true
-    );
-    this.renderInspector();
   }
 
   /** 文字段：唯一文本子节点的就地编辑 */
@@ -4332,9 +4314,9 @@ export class EditorApp {
     for (const button of this.inspector.querySelectorAll<HTMLButtonElement>('[data-insp-tab]')) {
       button.addEventListener('click', () => {
         const next = button.dataset.inspTab ?? '';
-        if (next === 'element' && !hasElement) return;
+        if ((next === 'element' || next === 'props') && !hasElement) return;
         const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === next);
-        if (next !== 'theme' && next !== 'element' && !pluginTab) return;
+        if (next !== 'theme' && next !== 'element' && next !== 'props' && !pluginTab) return;
         if (pluginTab?.tab?.needsSelection && !hasElement) return;
         if (this.inspectorTab === next) return;
         this.inspectorTab = next;
@@ -4351,7 +4333,7 @@ export class EditorApp {
     // 选中对象变了才自动切页签；用户手动选过页签后，重绘不会把人弹回元素页
     if (this.selectedId !== this.lastInspectedId) {
       if (!this.inspectorTabManual) this.inspectorTab = this.selectedId ? 'element' : 'theme';
-      else if (this.inspectorTab === 'element' && !this.selectedId) this.inspectorTab = 'theme';
+      else if ((this.inspectorTab === 'element' || this.inspectorTab === 'props') && !this.selectedId) this.inspectorTab = 'theme';
       this.lastInspectedId = this.selectedId;
     }
 
@@ -4389,6 +4371,21 @@ export class EditorApp {
     }
 
     const node = element;
+
+    // 属性页签：只写 HTML 标签属性，与「元素设置」的样式面板互不越界
+    if (this.inspectorTab === 'props') {
+      this.inspector.innerHTML = elementPropsInspectorHtml({
+        t,
+        node,
+        sourceFragmentName: node.sourceFragmentId ? getFragment(node.sourceFragmentId)?.name ?? node.sourceFragmentId : null,
+        tabs,
+        attrsPanel: this.attrsPanelHtml(node)
+      });
+      this.bindInspectorTabs(true);
+      this.bindAttrsPanel(node);
+      return;
+    }
+
     const fragment = node.fragment ? getFragment(node.fragment.id) : null;
     this.inspector.innerHTML = elementInspectorHtml({
       t,
@@ -4405,7 +4402,6 @@ export class EditorApp {
       tabs,
       classPanel: this.classPanelHtml(node),
       cssPanel: this.cssPanelHtml(node),
-      attrsPanel: this.attrsPanelHtml(node),
       textPanel: this.textPanelHtml(node)
     });
 
@@ -4444,12 +4440,13 @@ export class EditorApp {
     }
   }
 
-  private bindStyleSet(container: HTMLElement, scope: 'page' | 'global'): void {
+  private bindStyleSet(container: HTMLElement, scope: 'page' | 'global', afterCommit?: () => void): void {
     // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增，作用域由所在面板决定 ----
     const listOf = (): StyleRule[] =>
       scope === 'global' ? [...(this.project.globalStyles ?? [])] : [...(this.page().styles ?? [])];
     const writeList = (list: StyleRule[]) => {
       this.commitStyles(this.t('编辑样式集'), scope === 'global' ? { global: list } : { page: list });
+      afterCommit?.();
     };
 
     for (const row of container.querySelectorAll<HTMLElement>('.wp-rule')) {
@@ -4518,7 +4515,7 @@ export class EditorApp {
     });
   }
 
-  /** 样式（CSS 原生属性）/ 标签属性 / 文本内容三块面板的交互 */
+  /** 样式（CSS 原生属性）/ 文本内容两块面板的交互（属性段已独立成页签，见 `bindAttrsPanel`） */
   private bindStyleEditor(node: ElementNode): void {
     // 图层：改名（可撤销且合并连续输入）、锁定、可见性
     const layerName = this.inspector.querySelector<HTMLInputElement>('#wp-layer-name');
@@ -4555,7 +4552,6 @@ export class EditorApp {
 
     bindCssPanel(this.inspector, this.cssHost(node));
 
-    bindAttrs(this.inspector, this.attrsHost(node));
     bindText(this.inspector, this.textHost(node));
   }
 

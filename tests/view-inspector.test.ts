@@ -5,12 +5,14 @@ import { describe, expect, it } from 'vitest';
 import type { AssetMeta, ElementNode } from '../src/editor/model/types';
 import {
     elementInspectorHtml,
+    elementPropsInspectorHtml,
     inspectorHeadHtml,
     inspectorTabsHtml,
     pageInspectorHtml,
     pluginInspectorHtml,
     themeInspectorHtml,
-    type ElementInspectorInput
+    type ElementInspectorInput,
+    type ElementPropsInspectorInput
 } from '../src/editor/ui/inspector';
 
 const t = (path: string, params?: Record<string, string | number>) =>
@@ -43,14 +45,24 @@ function elementInput(overrides: Partial<ElementInspectorInput> = {}): ElementIn
     tabs: '<div class="wp-insp-tabs"></div>',
     classPanel: '<section data-panel="class">类名</section>',
     cssPanel: '<section data-panel="css">属性</section>',
-    attrsPanel: '<section data-panel="attrs">属性表</section>',
     textPanel: '<section data-panel="text">文字</section>',
     ...overrides
   };
 }
 
+function propsInput(overrides: Partial<ElementPropsInspectorInput> = {}): ElementPropsInspectorInput {
+  return {
+    t,
+    node: node(),
+    sourceFragmentName: null,
+    tabs: '<div class="wp-insp-tabs"></div>',
+    attrsPanel: '<details data-panel="attrs">属性表</details>',
+    ...overrides
+  };
+}
+
 describe('检查器页签与外壳', () => {
-  it('三个内置页签 + 插件页签，未选中时元素页禁用', () => {
+  it('内置页签 + 插件页签，未选中时元素页与属性页都禁用', () => {
     const html = inspectorTabsHtml({
       t,
       activeTab: 'page',
@@ -60,11 +72,15 @@ describe('检查器页签与外壳', () => {
     expect(html).toContain('data-insp-tab="page"');
     expect(html).toContain('data-insp-tab="theme"');
     expect(html).toContain('data-insp-tab="element"');
+    expect(html).toContain('data-insp-tab="props"');
     expect(html).toContain('data-insp-tab="plugin:seo"');
     expect(html).toContain('data-insp-tab="plugin:need"');
-    // 未选中：元素页与 needsSelection 插件页都禁用
+    // 元素页、属性页、needsSelection 插件页三处禁用
     expect(html).toMatch(/aria-selected="true" aria-label="tabs\.page"/);
-    expect(html.match(/disabled/g)?.length).toBe(2);
+    expect(html.match(/disabled/g)?.length).toBe(3);
+    // 属性页签紧挨着元素设置
+    expect(html.indexOf('data-insp-tab="element"')).toBeLessThan(html.indexOf('data-insp-tab="props"'));
+    expect(html.indexOf('data-insp-tab="props"')).toBeLessThan(html.indexOf('data-insp-tab="plugin:seo"'));
   });
 
   it('头部带操作按钮时多一层 head-row', () => {
@@ -108,17 +124,34 @@ describe('检查器页签与外壳', () => {
   });
 });
 
+describe('属性页签', () => {
+  it('头部沿用节点标签，正文只放属性段', () => {
+    const html = elementPropsInspectorHtml(propsInput());
+    expect(html).toContain('&lt;section&gt;');
+    expect(html).toContain('data-panel="attrs"');
+    expect(html).toContain('wp-insp-props');
+    // 样式与类名留在元素设置页，不在这里出现
+    expect(html).not.toContain('data-panel="css"');
+    expect(html).not.toContain('data-panel="class"');
+  });
+
+  it('副标题带片段来源', () => {
+    const html = elementPropsInspectorHtml(propsInput({ sourceFragmentName: '英雄区' }));
+    expect(html).toContain('来自 英雄区');
+  });
+});
+
 describe('元素面板', () => {
-  it('图层、四个子面板按顺序插入，且带节点操作按钮', () => {
+  it('图层、三个子面板按顺序插入，且带节点操作按钮', () => {
     const html = elementInspectorHtml(elementInput());
     expect(html).toContain('id="wp-layer-name"');
     expect(html).toContain('id="wp-layer-locked"');
     expect(html).toContain('id="wp-layer-visible"');
-    const order = ['data-panel="class"', 'data-panel="css"', 'data-panel="attrs"', 'data-panel="text"'].map((needle) =>
-      html.indexOf(needle)
-    );
+    const order = ['data-panel="class"', 'data-panel="css"', 'data-panel="text"'].map((needle) => html.indexOf(needle));
     expect(order.every((index) => index > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // 属性段搬去独立页签后，元素页不再出现
+    expect(html).not.toContain('data-panel="attrs"');
     expect(html).toContain('data-node-action="delete"');
     expect(html).toContain('wp-icon-btn--danger');
   });

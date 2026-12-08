@@ -87,6 +87,24 @@ describe('页面与图层左栏', () => {
     expect(app.Pages.length).toBe(1);
   });
 
+  it('页面路径在名称下方可改，首页路径锁定为 /', () => {
+    const { app, host } = mount();
+    const home = app.Pages.getSelected()!;
+    host.querySelector<HTMLElement>(`[data-page-settings="${home.id}"]`)!.click();
+    const homePath = host.querySelector<HTMLInputElement>('[data-page-field="path"]')!;
+    expect(homePath.value).toBe('/');
+    expect(homePath.disabled).toBe(true);
+    host.querySelector<HTMLElement>('[data-page-drawer-close]')!.click();
+
+    const second = app.Pages.add({ title: '关于', path: '/about.html' })!;
+    host.querySelector<HTMLElement>(`[data-page-settings="${second.id}"]`)!.click();
+    const pathInput = host.querySelector<HTMLInputElement>('[data-page-field="path"]')!;
+    expect(pathInput.disabled).toBe(false);
+    pathInput.value = 'about-us';
+    host.querySelector<HTMLElement>('[data-page-drawer-save]')!.click();
+    expect(app.Pages.get(second.id)?.path).toBe('/about-us');
+  });
+
   it('HTML 层级树可展开折叠，点击节点选中画布元素', () => {
     const { app, host } = mount();
     const section = app.Nodes.add('section')!;

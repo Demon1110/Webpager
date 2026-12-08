@@ -25,14 +25,14 @@ P2 的第一次视图搬迁。目标不是"把行数挪走"，而是**让视图�
 `PagesView` 的公开方法：`renderTabs(root)` / `navEditorHtml()` / `bindNav(inspector)`。
 `RailView` 的公开方法：`render()` / `filter(keyword)`。
 `CanvasView` 的公开方法：`render()` / `applyScheme()` / `applyBreakpoint()` / `applyFrameSize()`。
-`ui/inspector.ts` 的导出：`inspectorTabsHtml()` / `inspectorHeadHtml()` / `elementInspectorHtml()` / `pageInspectorHtml()` / `themeInspectorHtml()` / `pluginInspectorHtml()`。
+`ui/inspector.ts` 的导出：`inspectorTabsHtml()` / `inspectorHeadHtml()` / `elementInspectorHtml()` / `elementPropsInspectorHtml()` / `pageInspectorHtml()` / `themeInspectorHtml()` / `pluginInspectorHtml()`。
 
 `RailView` 的端口偏宽（15 个成员），是因为左栏本来就是"四份数据的汇总视图"：片段库、素材、面板注册表、插槽。这里刻意**不做**"把数据整理也搬进视图"——`libraryItemsByCategory` / `assetUsage` / `customPanelHtml` 都留在宿主，视图只接收算好的数据。这样组件库那条线（`model/defaultComponents.ts`、`fragments/registry.ts`）继续调整时，改的是宿主一侧，不会撞进视图。
 
 ## DOM 契约（未变）
 
 顶栏 id 全部原样保留：`#wp-project-name` `#wp-status` `#wp-undo` `#wp-redo` `#wp-paste` `#wp-import` `#wp-save-json` `#wp-fingerprint` `#wp-export` `#wp-header-slot`。
-页面栏：`#wp-pages` `#wp-add-page` `#wp-nav-list` `#wp-nav-add`。
+页面与导航：`#wp-nav-list` `#wp-nav-add`；画布顶栏不再渲染 `#wp-pages` 页面页签。
 
 插件与测试都按 id 找元素，所以这次搬动对它们零影响——`i18n.test.ts` 里"切换语言后 `#wp-export` 文案变化"这条断言仍然直接跑过。
 
@@ -163,11 +163,11 @@ controlBind(row, field, ask): boolean                   // 宿主内部调 regis
 ## 页面与图层左栏
 
 - `pages` 面板由 `ui/panels.ts` 注册为内置面板（`order: -10`，不可删除），内容不像片段库那样走 `RailView` 专用分支，而是复用 `customPanelHtml` 的宿主渲染路径：`app.ts` 的 `pagePanelHtml()` 直接拼字符串，`RailView` 只负责外层壳。
-- `site` 面板同样走 `customPanelHtml`（`order: -5`），`sitePanelHtml()` 承载站点名称 / 描述 / 语言、站点导航和全局样式集；本页样式集仍留在 `pages`。
-- 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（打开页面设置抽屉并聚焦名称）、复制、删除（最后一页禁用）。
+- `site` 面板同样走 `customPanelHtml`（`order: -5`），`sitePanelHtml()` 承载站点名称 / 描述 / 语言、站点导航和全局样式集；本页样式集已移进页面设置抽屉，不再占用 `pages` 面板正文。
+- 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（打开页面设置抽屉并聚焦名称）、复制、删除（最后一页禁用）。画布顶栏的 `#wp-pages` 页签已移除，`.wp-stage-bar` 只保留视口宽度分段、节点/类名统计与操作按钮。
 - 图层树从 `page.root` 递归生成：`children` 与 `slots` 都展开，文本节点跳过；点击行调用 `Selection.set(id)`，画布选中变化后 `render()` 只重绘左栏并同步高亮。折叠状态保存在 `layerCollapsed`（按节点 id），只影响展示，不写工程。
-- 页面设置改成行内齿轮 + 左侧抽屉：页面行悬停显示 `data-page-settings`，点击后 `openPageSettingsDrawer()` 动态挂 `.wp-page-drawer-layer`，字段对齐 GrapesJS Page settings（名称 / 标题 / 描述 / 网站图标 / 关键词 / 社交标题 / 社交图片 / 社交描述 / 自定义 HTML Head / 自定义 HTML Body），底部「更新」一次 `commitSnapshot('pages')` 写入。
-- 页面设置、样式集、站点导航都从右检查器搬到左栏：本页样式集 `bindStyleSet(container,'page')`、全局样式集 `bindStyleSet(container,'global')`、导航 `bindNavEditor(container)`，`renderRail()` 重绘后按激活面板重新绑定；右检查器只保留 `theme` / `element` / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false`。
+- 页面设置改成行内齿轮 + 左侧抽屉：页面行悬停显示 `data-page-settings`，点击后 `openPageSettingsDrawer()` 动态挂 `.wp-page-drawer-layer`，字段对齐 GrapesJS Page settings（页面路径 / 名称 / 标题 / 描述 / 网站图标 / 关键词 / 社交标题 / 社交图片 / 社交描述 / 自定义 HTML Head / 自定义 HTML Body / 本页样式集），底部「更新」一次 `commitSnapshot('pages')` 写入。首页路径锁定为 `/`，其他页可改站内路径；抽屉内直接编辑样式规则时，提交后会自动重新打开抽屉并恢复滚动位置。
+- 页面设置、样式集、站点导航都从右检查器搬到左栏：本页样式集在页面设置抽屉里 `bindStyleSet(layer,'page')`、全局样式集 `bindStyleSet(container,'global')`、导航 `bindNavEditor(container)`，`renderRail()` 重绘后按激活面板重新绑定；右检查器只保留 `theme` / `element` / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false`。
 - 右检查器页签默认 `theme`；未手动点过页签时跟随选中自动切到 `element`，手动选过以后不再抢。`pageInspectorHtml` 仍作为纯函数保留（测试与潜在插件外壳用），但 `app.ts` 不再渲染它。
 - 左栏滚动的 `#wp-frag-list` 在每次重绘前记录 `scrollTop`，重绘后还原，避免点深层图层时整栏跳回顶部。
 

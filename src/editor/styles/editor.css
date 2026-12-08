@@ -1341,63 +1341,11 @@ textarea {
 }
 
 /* 页面标签 */
-.wp-pages {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.wp-page-tab {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--wp-radius-sm);
-  background: transparent;
-  color: var(--wp-muted-fg);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
-}
-
-.wp-page-tab:hover {
-  background: var(--wp-muted);
-}
-
-.wp-page-tab[aria-selected='true'] {
-  border-color: var(--wp-border);
-  background: #fff;
-  color: var(--wp-fg);
-}
-
 .wp-page-path {
   font-family: var(--wp-mono);
   font-size: 10px;
   font-weight: 500;
   opacity: 0.65;
-}
-
-.wp-page-add {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border: 1px dashed var(--wp-border);
-  border-radius: var(--wp-radius-sm);
-  background: transparent;
-  color: var(--wp-primary-strong);
-  font-size: 14px;
-  cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
-}
-
-.wp-page-add:hover {
-  border-color: var(--wp-primary);
-  background: var(--wp-muted);
 }
 
 .wp-seg {
@@ -1529,7 +1477,7 @@ textarea {
   flex: none;
 }
 
-/* 检查器页签：页面设置 / 元素设置 */
+/* 检查器页签：页面设置 / 站点主题 / 元素设置 / 属性（插件页签追加在后） */
 .wp-insp-tabs {
   display: grid;
   /* 页签数量由插件决定：等分当前列数，第三页签不会掉到下一行 */
@@ -2277,6 +2225,11 @@ textarea {
   flex-direction: column;
   gap: var(--wp-space-3);
   padding: var(--wp-space-3) 0 var(--wp-space-6);
+}
+
+/* 属性页签：属性段自带内边距，容器只管把超长属性值断行 */
+.wp-insp-props {
+  overflow-wrap: anywhere;
 }
 
 .wp-theme-grid {
@@ -3238,6 +3191,18 @@ body.wp-is-dragging * {
 .wp-page-drawer-field .wp-select {
   width: 100%;
   box-sizing: border-box;
+}
+
+.wp-page-drawer-field .wp-input:disabled {
+  color: #64748b;
+  background: #f8fafc;
+  cursor: not-allowed;
+}
+
+.wp-page-drawer-styles {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
 }
 
 .wp-page-drawer-code {

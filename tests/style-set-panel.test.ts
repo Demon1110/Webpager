@@ -27,17 +27,22 @@ afterEach(() => {
 });
 
 describe('样式集面板', () => {
-  it('页面设置里有样式集分区与新增表单', () => {
+  it('页面设置抽屉里有样式集分区与新增表单', () => {
     const { app, host } = mount();
     app.setActivePanel('pages');
-    expect(host.innerHTML).toContain('样式集');
+    host.querySelector<HTMLElement>('[data-page-settings]')!.click();
+
+    const drawer = document.querySelector('.wp-page-drawer');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain('本页样式集');
     expect(document.getElementById('wp-rule-add')).not.toBeNull();
-    expect(document.getElementById('wp-page-styles')).not.toBeNull();
+    expect(document.querySelectorAll('.wp-rule-add').length).toBe(1);
   });
 
-  it('新增通用规则写进 wp-page-styles，删掉后清空', () => {
+  it('抽屉里新增页面规则，写入当前页并可在抽屉内删除', () => {
     const { app, host } = mount();
     app.setActivePanel('pages');
+    host.querySelector<HTMLElement>('[data-page-settings]')!.click();
     const setValue = (id: string, value: string) => {
       const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
       el.value = value;
@@ -49,14 +54,18 @@ describe('样式集面板', () => {
 
     (document.getElementById('wp-rule-add') as HTMLButtonElement).click();
 
-    expect(host.innerHTML).toContain('.hero');
-    expect(document.getElementById('wp-page-styles')?.textContent).toContain('.hero');
-    expect(document.getElementById('wp-page-styles')?.textContent).toContain('padding: 96px 24px;');
+    const data = JSON.parse(app.Project.toJSON()) as { pages: Array<{ styles: Array<{ selector: string; decls: unknown }> }> };
+    expect(data.pages[0].styles.some((rule) => rule.selector === '.hero')).toBe(true);
+    const drawer = document.querySelector('.wp-page-drawer');
+    const selector = drawer?.querySelector<HTMLInputElement>('[data-rule-selector]');
+    expect(selector?.value).toBe('.hero');
 
-    const del = host.querySelector<HTMLButtonElement>('[data-rule-del]');
+    const del = drawer?.querySelector<HTMLButtonElement>('[data-rule-del]');
     expect(del).not.toBeNull();
     del?.click();
-    expect(document.getElementById('wp-page-styles')?.textContent ?? '').not.toContain('.hero');
+    const after = JSON.parse(app.Project.toJSON()) as { pages: Array<{ styles?: Array<{ selector: string }> }> };
+    expect((after.pages[0].styles ?? []).some((rule) => rule.selector === '.hero')).toBe(false);
+    expect(document.querySelector('.wp-page-drawer [data-rule-selector]')).toBeNull();
   });
 
   it('站点设置独立承载站点信息、导航与全局样式集', () => {

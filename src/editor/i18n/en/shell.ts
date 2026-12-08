@@ -279,6 +279,12 @@ export const SHELL_MORE: Record<string, string> = {
   '素材库还没有图片，先到素材库上传一张吧。': 'No images yet — upload one in the Assets panel first.',
   页面名称不能为空: 'Page name is required',
   页面设置已更新: 'Page settings updated',
+  页面路径: 'Page path',
+  '首页路径固定为 /。': 'The home page path is fixed at /.',
+  '以 / 开头的站内路径，例如 /about。': 'A site path starting with /, e.g. /about.',
+  '页面路径只能是以 / 开头的站内路径，不能包含空格、? 或 #':
+    'Page path must be a site path starting with / and cannot contain spaces, ? or #',
+  这个页面路径已经被其他页面占用: 'This page path is already used by another page',
   '＋ 子项': '+ Child',
   '还没有导航项，加一条试试。': 'No nav items yet — add one.',
   '＋ 新增导航项': '+ Add nav item',

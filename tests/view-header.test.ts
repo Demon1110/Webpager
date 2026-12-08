@@ -3,7 +3,7 @@
  * 不需要起整个 EditorApp。这里同时把 DOM `id` 契约钉住——插件和 i18n 都按它找元素。
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { NavItem, Page } from '../src/editor/model/types';
+import type { NavItem } from '../src/editor/model/types';
 import { HeaderView, type HeaderHost } from '../src/editor/ui/header';
 import { countNav, PagesView, type PagesHost } from '../src/editor/ui/pages';
 
@@ -181,48 +181,24 @@ describe('HeaderView', () => {
   });
 });
 
-function page(id: string, title: string, path = `/${id}.html`): Page {
-  return { id, title, path } as Page;
-}
-
-function pagesHost(overrides: Partial<PagesHost> = {}): PagesHost & { calls: string[]; pagesList: Page[]; navList: NavItem[] } {
+function pagesHost(overrides: Partial<PagesHost> = {}): PagesHost & { calls: string[]; navList: NavItem[] } {
   const calls: string[] = [];
-  const pagesList = [page('p1', '首页'), page('p2', '关于')];
   const navList: NavItem[] = [{ id: 'n1', label: '首页', href: '/', children: [{ id: 'n2', label: '子项', href: '/a.html', children: [] }] }];
   const base: PagesHost = {
     t: (path) => path,
-    pages: () => pagesList,
     currentPageId: () => 'p1',
     selectPage: (id) => calls.push(`select:${id}`),
-    addPage: () => calls.push('add-page'),
     nav: () => navList,
     commitNav: (mutate) => mutate(),
     toast: (text) => calls.push(`toast:${text}`)
   };
-  return { ...base, ...overrides, calls, pagesList, navList };
+  return { ...base, ...overrides, calls, navList };
 }
 
 describe('PagesView', () => {
   it('countNav 递归统计子项', () => {
     expect(countNav([])).toBe(0);
     expect(countNav([{ id: 'a', label: 'A', href: '/', children: [{ id: 'b', label: 'B', href: '/b', children: [] }] }])).toBe(2);
-  });
-
-  it('页签渲染当前页选中态，点击切页、加页都走端口', () => {
-    const host = pagesHost();
-    const view = new PagesView(host);
-    const stage = document.createElement('div');
-    stage.innerHTML = '<div id="wp-pages"></div>';
-    view.renderTabs(stage);
-
-    const tabs = [...stage.querySelectorAll<HTMLElement>('[data-page]')];
-    expect(tabs.map((tab) => tab.dataset.page)).toEqual(['p1', 'p2']);
-    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    expect(tabs[1].getAttribute('aria-selected')).toBe('false');
-
-    tabs[1].click();
-    stage.querySelector<HTMLElement>('#wp-add-page')!.click();
-    expect(host.calls).toEqual(['select:p2', 'add-page']);
   });
 
   it('导航编辑器输出导航项数，删除时原地改数组（宿主拿到的是同一引用）', () => {

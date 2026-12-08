@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElementNode } from '../src/editor/model/types';
 import { attrsHtml, bindAttrs, type AttrsHost } from '../src/editor/ui/inspector-sections/attrs';
+import { createAttrsHost, type AttrWritePort } from '../src/editor/ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from '../src/editor/ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from '../src/editor/ui/inspector-sections/css';
 import { bindText, soleTextChild, textHtml, type TextHost } from '../src/editor/ui/inspector-sections/text';
@@ -141,6 +142,11 @@ describe('属性段', () => {
     expect(html).toContain('type="checkbox"');
   });
 
+  it('独立页签里默认展开，嵌在元素页时保持折叠', () => {
+    expect(attrsHtml(attrsHost(node(), { open: true }))).toMatch(/<details class="wp-section" open>/);
+    expect(attrsHtml(attrsHost(node()))).not.toMatch(/<details class="wp-section" open>/);
+  });
+
   it('改属性走 setAttr，且保留检查器', () => {
     const target = node({ attrs: { id: 'hero' } });
     const host = attrsHost(target);
@@ -172,6 +178,75 @@ describe('属性段', () => {
     document.querySelector<HTMLInputElement>('#wp-attr-value')!.value = ' bar ';
     document.querySelector<HTMLElement>('#wp-attr-add')!.click();
     expect(host.addAttr).toHaveBeenCalledWith('data-foo', 'bar');
+  });
+});
+
+describe('属性写回口径', () => {
+  /** 记录 update 调用，并能在测试里把 mutate 应用到一份克隆上 */
+  function writePort() {
+    const queue: Array<{ nodeId: string; mutate: (clone: ElementNode) => void; keep: boolean }> = [];
+    const port: AttrWritePort = {
+      update: (nodeId, mutate, keep) => queue.push({ nodeId, mutate, keep }),
+      toast: vi.fn(),
+      rerender: vi.fn()
+    };
+    const apply = (target: ElementNode): ElementNode => {
+      const clone = structuredClone(target);
+      for (const call of queue) call.mutate(clone);
+      queue.length = 0;
+      return clone;
+    };
+    return { port, queue, apply };
+  }
+
+  it('布尔属性写空串，其他属性写 true', () => {
+    const { port, apply } = writePort();
+
+    createAttrsHost(port, node({ tag: 'input' }), t).setAttr('required', true, true);
+    expect(apply(node({ tag: 'input' })).attrs).toEqual({ required: '' });
+
+    createAttrsHost(port, node(), t).setAttr('data-on', true, true);
+    expect(apply(node()).attrs).toEqual({ 'data-on': 'true' });
+  });
+
+  it('清空值：URL 属性保留空值，其余删除；null 一律删除', () => {
+    const { port, apply } = writePort();
+    const link = node({ tag: 'a', attrs: { href: '/x', title: 't' } });
+
+    createAttrsHost(port, link, t).setAttr('href', '', true);
+    expect(apply(link).attrs).toEqual({ href: '', title: 't' });
+
+    createAttrsHost(port, link, t).setAttr('title', '', true);
+    expect(apply(link).attrs).toEqual({ href: '/x' });
+
+    createAttrsHost(port, link, t).setAttr('href', null, true);
+    expect(apply(link).attrs).toEqual({ title: 't' });
+  });
+
+  it('节点字段空串 / false 视为删除', () => {
+    const { port, apply } = writePort();
+    const field = node({ tag: 'button', disabled: true } as Partial<ElementNode>);
+    createAttrsHost(port, field, t).setField('disabled', false);
+    expect((apply(field) as unknown as Record<string, unknown>).disabled).toBeUndefined();
+  });
+
+  it('新增属性：非法名与脚本值只提示，不写回', () => {
+    const { port, queue } = writePort();
+    const host = createAttrsHost(port, node(), t);
+
+    host.addAttr('onclick', 'x');
+    host.addAttr('data-x', 'javascript:alert(1)');
+    expect(queue).toHaveLength(0);
+    expect(port.toast).toHaveBeenCalledTimes(2);
+
+    host.addAttr('data-x', '1');
+    expect(queue).toHaveLength(1);
+    expect(port.rerender).toHaveBeenCalledOnce();
+  });
+
+  it('面板宿主默认展开属性段', () => {
+    const { port } = writePort();
+    expect(createAttrsHost(port, node(), t).open).toBe(true);
   });
 });
 

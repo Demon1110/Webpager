@@ -367,6 +367,22 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
       <p class="wp-empty-hint">${t('站点导航在「页面设置」页签里维护。')}</p>`;
 }
 
+/** 属性模式：只放 HTML 标签属性，外观仍在「元素设置」页签 */
+export function elementPropsInspectorHtml(input: ElementPropsInspectorInput): string {
+  const { t, node } = input;
+  return `${inspectorHeadHtml({
+    title: `&lt;${escapeHtml(node.tag)}&gt;`,
+    sub: elementSubtitle(node, input.sourceFragmentName)
+  })}
+        ${input.tabs}
+        <div class="wp-insp-props">
+          ${input.attrsPanel}
+          <p class="wp-empty-hint">${t(
+            '这里只写 HTML 标签属性（href、alt、data-*、aria-*），外观与布局请回「元素设置」的样式面板。'
+          )}</p>
+        </div>`;
+}
+
 /** 页面模式：页面设置 + 导航编辑器 */
 export function pageInspectorHtml(opts: {
   t: Translate;
