@@ -100,6 +100,49 @@ describe('左栏面板渲染', () => {
     expect(host.querySelector<HTMLInputElement>('#wp-search')!.hidden).toBe(false);
   });
 
+  it('再次点击当前图标收起左栏内容区，点任一图标重新展开', () => {
+    const { app, host } = mount();
+    const main = host.querySelector<HTMLElement>('.wp-rail-main')!;
+    const tab = (id: string) => host.querySelector<HTMLElement>(`[data-panel-tab="${id}"]`)!;
+
+    expect(main.hidden).toBe(false);
+    tab('library').click();
+    expect(main.hidden).toBe(true);
+    expect(host.classList.contains('is-rail-collapsed')).toBe(true);
+    expect(app.getActivePanel()?.id).toBe('library');
+
+    // 再点当前图标：展开，不切换面板
+    tab('library').click();
+    expect(main.hidden).toBe(false);
+    expect(host.classList.contains('is-rail-collapsed')).toBe(false);
+    expect(app.getActivePanel()?.id).toBe('library');
+
+    // 展开后点别的图标：切换面板；再点该图标才收起
+    tab('assets').click();
+    expect(main.hidden).toBe(false);
+    expect(app.getActivePanel()?.id).toBe('assets');
+    tab('assets').click();
+    expect(main.hidden).toBe(true);
+
+    // 收起后点别的图标：直接展开并切过去
+    tab('elements').click();
+    expect(main.hidden).toBe(false);
+    expect(app.getActivePanel()?.id).toBe('elements');
+    expect(host.querySelector('[data-panel="elements"]')).not.toBeNull();
+  });
+
+  it('API 激活面板会展开已收起的左栏', () => {
+    const { app, host } = mount();
+    const main = host.querySelector<HTMLElement>('.wp-rail-main')!;
+    host.querySelector<HTMLElement>('[data-panel-tab="library"]')!.click();
+    expect(main.hidden).toBe(true);
+
+    expect(app.setActivePanel('assets')).toBe(true);
+    expect(main.hidden).toBe(false);
+    expect(app.getActivePanel()?.id).toBe('assets');
+    expect(host.querySelector('[data-panel="assets"]')).not.toBeNull();
+  });
+
   it('addPanelCategory 新增分类：只多一个图标 tab，切过去才渲染', () => {
     const { app, host } = mount();
     const panel = app.addPanelCategory({

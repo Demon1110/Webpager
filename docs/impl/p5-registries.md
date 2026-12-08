@@ -71,3 +71,74 @@ npx vite build        # 通过
 ```
 
 `app.ts` 4853 → 4856（两个字段 + 注释），`LINE_BUDGET` 同步。
+---
+
+# 注册表实例化（P5 第二批：组件类型表）
+
+## 为什么组件表要先动
+
+`componentTypes` 是四个单例里影响面最广的一个：它不只被 `app.ts` 读写，还被渲染层和片段层直接 `import` 当成环境在用——
+
+- `render/renderNode.ts` 靠它判断 `can('removable')`、`can('draggable')`，决定拖拽把手和删除按钮；
+- `fragments/expand.ts` 的 `htmlToNodes / toNode / cleanAttrs / expandFragment` 靠它把粘贴进来的 HTML 认回组件；
+- `fragments/componentInstance.ts` 的 `createComponentInstance` 靠它拿默认结构和属性；
+- `api/blocks.ts` 靠 `componentBlocks()` 生成“基础组件”分类的库条目。
+
+只要其中任何一处读的仍是模块单例，“两个编辑器互不干扰”就是假的：B 注册一个类型，A 的画布上会立刻多出对应的把手。所以这一批的做法不是“让 `app.ts` 少 import 一次”，而是**把注册表变成渲染/片段函数的显式参数，并给一个可选回落**。
+
+## 三条改动线
+
+### 1. 工厂 + 默认实例
+
+`model/components.ts`：
+
+```ts
+export class ComponentTypeRegistry { ... }        // 原来是 class，未导出
+export function createComponentRegistry(): ComponentTypeRegistry
+export function registerBuiltinComponentTypes(registry: ComponentTypeRegistry): void
+export const componentTypes = createComponentRegistry();   // 兼容老插件
+```
+
+`createComponentRegistry()` 内部就是 `new ComponentTypeRegistry()` 后调 `registerBuiltinComponentTypes`，避免调用方忘记注册内置类型。
+
+`model/defaultComponents.ts` 把 `registerElementTypes(registry)`、`registerBlocks()` 合并成 `registerDefaultComponents(registry)`，模块加载时仍对默认实例跑一次，`componentBlocks(registry = componentTypes)`。
+
+### 2. 渲染 / 片段层改成显式注入 + 可选回落
+
+| 位置 | 改法 |
+| --- | --- |
+| `RenderContext` | 新增 `components?: ComponentTypeRegistry`，`renderNode` 内 `const registry = ctx.components ?? componentTypes` |
+| `htmlToNodes(html, registry = componentTypes)` | 尾参数可选，粘贴、导入等老调用点不用改 |
+| `toNode / cleanAttrs / expandFragment / createComponentInstance` | 同上，尾参数可选 |
+
+这条路子是本项目一贯的处理方式（设备表已经这么做了）：**新增参数带默认值，先接通再清理**。好处是改动可以分文件验证，不会一次性把 20 个调用点改炸。
+
+### 3. `app.ts` 换成实例
+
+- 新增 `private readonly componentTable = createComponentRegistry()`；
+- 构造函数**第一句**就 `registerDefaultComponents(this.componentTable)`——不能靠模块加载副作用，否则先 `new` 后 import 的时序会拿到空表；
+- 20 处 `componentTypes.` 换成 `this.componentTable.`；
+- `BlockManagerApi` 构造改为 `new BlockManagerApi(this.componentTable)`；
+- 两处 `expandFragment(...)` 补第 4 参数，`createComponentInstance(typeId, this.componentTable)`。
+
+## 还剩什么
+
+`blockManager` 仍然没有实例化。它比组件表更麻烦：`fragments/library.ts` 里的 `pluginItems`（模块级 `Map`）、`registry.ts` 里的 `customFragments`（工程态）、以及 `app.ts` 第 918 行 `registerComponentType` 里写全局 `blockManager.addCategory()` 的路径缠在一起，搬一半会得到“分类各管各的、条目还是共享”的畸形状态。这一项留到第三批，连同 `api/blocks.ts` 一起改。
+
+## 测试
+
+`tests/multi-instance.test.ts` 5 → 8 例，新增：
+
+- `A` 注册 `callout` 类型后 `B.getComponentTypes()` 长度不变；
+- 内置类型（`section` / `carousel` / `basic-2-columns`）在两份表里都存在——防止 `registerDefaultComponents` 只在默认实例上跑；
+- `A.unregisterComponentType('callout')` 不影响 `B` 的同名类型。
+
+## 验收
+
+```
+npx tsc --noEmit      # 通过
+npx vitest run        # 44 文件 / 439 例全绿
+npx vite build        # 通过
+```
+
+`app.ts` 4856 → 4888（字段 + 构造函数一行 + 三处新参数），`LINE_BUDGET` 同步改 4888。行数上涨是因为这批**只做注入不做抽取**，等 `blockManager` 搬完、渲染层回落参数清理掉之后再一起收。

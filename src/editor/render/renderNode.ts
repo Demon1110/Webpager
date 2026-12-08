@@ -4,7 +4,7 @@
  */
 import { getFragment } from '../fragments/registry';
 import { applyScopeClass, renderFragment } from '../fragments/template';
-import { componentTypes } from '../model/components';
+import { componentTypes, type ComponentTypeRegistry } from '../model/components';
 import { devices, type DeviceBreakpoint } from '../model/devices';
 import type { SiteTheme } from '../model/theme';
 import { themeBootScript } from '../model/themeSwitch';
@@ -54,6 +54,11 @@ export interface RenderContext {
    * 编辑器会显式传入自己的实例；纯函数调用方（片段快照 / 单测）不传就用内置四档。
    */
   devices?: DeviceBreakpoint[];
+  /**
+   * 组件类型表：决定标记属性怎么序列化回 HTML。
+   * 编辑器传自己的实例；纯函数调用方不传就用默认表。
+   */
+  components?: ComponentTypeRegistry;
 }
 
 const VOID_TAGS = new Set(['img', 'br', 'hr', 'input', 'source', 'meta', 'link']);
@@ -157,7 +162,8 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   const navVariant = node.attrs['data-wp-nav'];
   const keepNav = Boolean(navVariant) && ctx.keepNavPlaceholder === true;
   // 组件类型：导出 / 画布都写回标记属性，保证 HTML 再导入时还能认回同一个类型
-  const attrsSource = { ...node.attrs, ...componentTypes.serializeAttrs(node) };
+  const registry = ctx.components ?? componentTypes;
+  const attrsSource = { ...node.attrs, ...registry.serializeAttrs(node) };
   const attrs = attrsToHtml(
     navVariant && !keepNav
       ? Object.fromEntries(Object.entries(attrsSource).filter(([key]) => key !== 'data-wp-nav'))

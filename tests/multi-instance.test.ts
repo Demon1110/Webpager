@@ -84,4 +84,44 @@ describe('同页两个编辑器', () => {
     b.removePanel('elements');
     expect(a.getPanel('elements')).not.toBeNull();
   });
+
+  it('组件类型表各自独立：A 注册的类型不会出现在 B', () => {
+    const a = mount('A');
+    const b = mount('B');
+    const baseline = b.getComponentTypes().length;
+
+    a.registerComponentType({
+      id: 'callout',
+      label: '提示块',
+      marker: { attr: 'data-callout' },
+      defaults: { attrs: { 'data-callout': '' } }
+    });
+
+    expect(a.getComponentTypes().some((type) => type.id === 'callout')).toBe(true);
+    expect(b.getComponentTypes().some((type) => type.id === 'callout')).toBe(false);
+    expect(b.getComponentTypes()).toHaveLength(baseline);
+  });
+
+  it('内置类型两份表都有：拖动 / 删除能力不因实例化而丢失', () => {
+    const a = mount('A');
+    const b = mount('B');
+    for (const app of [a, b]) {
+      const ids = app.getComponentTypes().map((type) => type.id);
+      expect(ids).toContain('section');
+      expect(ids).toContain('carousel');
+      expect(ids).toContain('basic-2-columns');
+    }
+  });
+
+  it('A 注销类型不影响 B 的同名类型', () => {
+    const a = mount('A');
+    const b = mount('B');
+    const def = { id: 'callout', label: '提示块', marker: { attr: 'data-callout' } };
+    a.registerComponentType(def);
+    b.registerComponentType(def);
+
+    expect(a.unregisterComponentType('callout')).toBe(true);
+    expect(a.getComponentTypes().some((type) => type.id === 'callout')).toBe(false);
+    expect(b.getComponentTypes().some((type) => type.id === 'callout')).toBe(true);
+  });
 });

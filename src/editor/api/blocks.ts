@@ -6,10 +6,12 @@
  */
 import type { BlockCategory, LibraryItem } from '../fragments/library';
 import { blockManager, libraryItemsByCategory } from '../fragments/library';
-import type { ComponentTypeDefinition } from '../model/components';
+import { componentTypes, type ComponentTypeDefinition, type ComponentTypeRegistry } from '../model/components';
 import { componentBlocks } from '../model/defaultComponents';
 
 export class BlockManagerApi {
+  constructor(private readonly components: ComponentTypeRegistry = componentTypes) {}
+
   getCategories(): BlockCategory[] {
     return blockManager.getCategories();
   }
@@ -33,7 +35,7 @@ export class BlockManagerApi {
 
   /** 已注册且带 block 元数据的组件块（Blocks 面板实际使用的来源） */
   getComponents(): ComponentTypeDefinition[] {
-    return componentBlocks();
+    return componentBlocks(this.components);
   }
 
   setCategoryOpen(id: string, open: boolean): void {

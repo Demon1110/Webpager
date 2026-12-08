@@ -6,7 +6,7 @@
  * - 每个块都是一个已注册的 Component 类型，只有注册过的类型才能拖拽 / 被拖入；
  * - 布局容器显式声明 `capabilities.droppable = true`，文本、图片等叶子节点不能接收子节点。
  */
-import { componentTypes, type ComponentTypeDefinition } from './components';
+import { componentTypes, type ComponentTypeDefinition, type ComponentTypeRegistry } from './components';
 
 const imgPlaceholder =
   'data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%271200%27 height=%27720%27 viewBox=%270 0 1200 720%27%3E%3Crect width=%271200%27 height=%27720%27 fill=%27%23e2e8f0%27/%3E%3Cpath d=%27M240 540l220-260 170 190 130-150 200 220z%27 fill=%27%23cbd5e1%27/%3E%3Ccircle cx=%27860%27 cy=%27220%27 r=%2758%27 fill=%27%23cbd5e1%27/%3E%3C/svg%3E';
@@ -170,9 +170,9 @@ const ELEMENT_TYPES: Array<{
   { id: 'svg', label: '图标', tags: ['svg'] }
 ];
 
-function registerElementTypes(): void {
+function registerElementTypes(registry: ComponentTypeRegistry): void {
   for (const spec of ELEMENT_TYPES) {
-    componentTypes.register(
+    registry.register(
       {
         id: spec.id,
         label: spec.label,
@@ -184,18 +184,17 @@ function registerElementTypes(): void {
   }
 }
 
-function registerBlocks(): void {
-  for (const block of BASIC_BLOCKS) {
-    componentTypes.register(block, { builtin: true });
-  }
+/** 把内置元素类型与基础块灌进一份注册表（编辑器各自一份，模块加载时也给默认实例灌一遍） */
+export function registerDefaultComponents(registry: ComponentTypeRegistry): void {
+  registerElementTypes(registry);
+  for (const block of BASIC_BLOCKS) registry.register(block, { builtin: true });
 }
 
-registerElementTypes();
-registerBlocks();
+registerDefaultComponents(componentTypes);
 
 /** 已注册的 Blocks（按 block.order 排序） */
-export function componentBlocks(): ComponentTypeDefinition[] {
-  return componentTypes
+export function componentBlocks(registry: ComponentTypeRegistry = componentTypes): ComponentTypeDefinition[] {
+  return registry
     .list()
     .filter((type) => type.block)
     .sort((a, b) => (a.block?.order ?? 100) - (b.block?.order ?? 100));

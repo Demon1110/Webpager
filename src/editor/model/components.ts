@@ -81,7 +81,7 @@ interface RegisteredType extends ComponentTypeDefinition {
   builtin: boolean;
 }
 
-class ComponentTypeRegistry {
+export class ComponentTypeRegistry {
   private types = new Map<string, RegisteredType>();
 
   register(definition: ComponentTypeDefinition, options: { override?: boolean; builtin?: boolean } = {}): boolean {
@@ -241,30 +241,45 @@ class ComponentTypeRegistry {
   }
 }
 
-export const componentTypes = new ComponentTypeRegistry();
+/**
+ * 建一份带内置类型的注册表。
+ *
+ * 编辑器各持一份（`EditorApp.componentTable`），这样同页两个编辑器的插件类型不会互相串味；
+ * 不经过编辑器的纯函数调用方用下面那个默认实例。
+ */
+export function createComponentRegistry(): ComponentTypeRegistry {
+  const registry = new ComponentTypeRegistry();
+  registerBuiltinComponentTypes(registry);
+  return registry;
+}
 
 /**
  * 内置类型：目前只有两个"带运行时行为"的片段，识别标记与片段模板里的属性一致。
  * 插件可以用 `editor.registerComponentType(...)` 继续加。
  */
-componentTypes.register(
-  {
-    id: 'carousel',
-    label: '轮播',
-    marker: { attr: 'data-wp-carousel' },
-    defaults: { attrs: { 'data-wp-carousel': '' } },
-    capabilities: { copyable: true }
-  },
-  { builtin: true }
-);
+export function registerBuiltinComponentTypes(registry: ComponentTypeRegistry): void {
+  registry.register(
+    {
+      id: 'carousel',
+      label: '轮播',
+      marker: { attr: 'data-wp-carousel' },
+      defaults: { attrs: { 'data-wp-carousel': '' } },
+      capabilities: { copyable: true }
+    },
+    { builtin: true }
+  );
 
-componentTypes.register(
-  {
-    id: 'drawer',
-    label: '移动端抽屉',
-    marker: { attr: 'data-wp-drawer' },
-    defaults: { attrs: { 'data-wp-drawer': '' } },
-    capabilities: { copyable: true }
-  },
-  { builtin: true }
-);
+  registry.register(
+    {
+      id: 'drawer',
+      label: '移动端抽屉',
+      marker: { attr: 'data-wp-drawer' },
+      defaults: { attrs: { 'data-wp-drawer': '' } },
+      capabilities: { copyable: true }
+    },
+    { builtin: true }
+  );
+}
+
+/** 默认实例：只给不经过编辑器的调用方用（片段快照、单测、老的 import 语句） */
+export const componentTypes = createComponentRegistry();

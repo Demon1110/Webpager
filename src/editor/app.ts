@@ -42,7 +42,8 @@ import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragment
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
 import { AssetManager } from './model/assets';
-import { componentTypes, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
+import { createComponentRegistry, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
+import { registerDefaultComponents } from './model/defaultComponents';
 import { DeviceManager, type DeviceBreakpoint } from './model/devices';
 import { PageManager } from './model/pages';
 import {
@@ -327,9 +328,19 @@ export class EditorApp {
 
   /** 本编辑器自己的左栏面板表（图标条 + 面板内容 + 面板按钮），同样不再共用单例 */
   private readonly panelTable = new PanelManager();
+  /** 左栏内容区是否收起为纯图标条：点当前图标两次由 `bindChrome` 切换 */
+  private railCollapsed = false;
+
+  /**
+   * 本编辑器自己的组件类型表：内置元素类型 + 基础块 + 插件注册的类型。
+   * 以前读 `model/components.ts` 的单例，同页两个编辑器会共用一份类型表。
+   */
+  private readonly componentTable = createComponentRegistry();
 
   constructor(private readonly root: HTMLElement, project: Project, config: EditorConfig<EditorApp> = {}) {
     this.config = resolveEditorConfig<EditorApp>(config);
+    // 内置元素类型与基础块灌进本实例的组件表（不能靠模块加载时的副作用，那是单例的）
+    registerDefaultComponents(this.componentTable);
     // 内置文案包打底，宿主 / 插件的 messages 覆盖同名键
     this.i18n = new I18n({ locale: this.config.locale, messages: {...DEFAULT_MESSAGES} });
     for (const [locale, messages] of Object.entries(this.config.messages)) this.i18n.addMessages(locale, messages);
@@ -494,7 +505,7 @@ export class EditorApp {
       getSelected: () => this.viewportId,
       setSelected: (id) => this.setApiViewport(id)
     });
-    this.Blocks = new BlockManagerApi();
+    this.Blocks = new BlockManagerApi(this.componentTable);
     this.Project = new ProjectManager({
       current: () => this.project,
       serialize: () => serializeProject(this.project),
@@ -610,11 +621,11 @@ export class EditorApp {
       pathOf: (nodeId) => this.pathOf(nodeId),
       findNode: (nodeId) => this.nodeOf(nodeId),
       rootInfo: () => ({ id: this.page().root.id, count: this.page().root.children?.length ?? 0 }),
-      canDragNode: (nodeId) => componentTypes.can(this.nodeOf(nodeId), 'draggable'),
+      canDragNode: (nodeId) => this.componentTable.can(this.nodeOf(nodeId), 'draggable'),
       canDropInto: (nodeId) => {
         // 页面根永远可以接收块；其余容器必须是已注册且 droppable 的组件
         if (nodeId === this.page().root.id) return true;
-        return componentTypes.can(this.nodeOf(nodeId), 'droppable');
+        return this.componentTable.can(this.nodeOf(nodeId), 'droppable');
       },
       onDrop: (payload, target) => this.drop(payload, target),
       onDragStateChange: (active) => {
@@ -735,7 +746,7 @@ export class EditorApp {
 
   /** 运行时改组件类型能力（`draggable / copyable / removable / styleable / layerable`） */
   setComponentCapabilities(typeId: string, patch: Partial<ComponentCapabilities>): boolean {
-    return componentTypes.updateCapabilities(typeId, patch);
+    return this.componentTable.updateCapabilities(typeId, patch);
   }
 
   getPluginRecords(): PluginRecord[] {
@@ -852,7 +863,19 @@ export class EditorApp {
 
   /** 左侧图标条切换：同一时刻只显示一块面板内容（片段 / 素材 / 插件面板各自独立） */
   setActivePanel(id: string): boolean {
-    return this.panelTable.setActivePanel(id);
+    const ok = this.panelTable.setActivePanel(id);
+    // 通过 API 切面板时总是展开内容区；再次点击当前图标收起由 bindChrome 单独处理
+    if (ok) this.setRailCollapsed(false);
+    return ok;
+  }
+
+  /** 收起 / 展开左栏内容区，只留图标条；纯 UI 状态，不写工程也不入撤销栈 */
+  private setRailCollapsed(collapsed: boolean): void {
+    if (this.railCollapsed === collapsed) return;
+    this.railCollapsed = collapsed;
+    this.root.classList.toggle('is-rail-collapsed', collapsed);
+    const main = this.root.querySelector<HTMLElement>('.wp-rail-main');
+    if (main) main.hidden = collapsed;
   }
 
   getActivePanel(): RailPanel | null {
@@ -902,14 +925,14 @@ export class EditorApp {
    * 注册组件类型（GrapesJS `Components.addType` 的对应物）：标记识别、默认属性、
    * 能力开关、生命周期钩子，全部作用在普通节点上，不引入第二套结构。
    */  registerComponentType(definition: ComponentTypeDefinition, options: { override?: boolean } = {}): boolean {
-    const ok = componentTypes.register(definition, options);
+    const ok = this.componentTable.register(definition, options);
     if (ok) {
       const category = definition.block?.category;
       if (category && typeof category !== 'string') {
         blockManager.addCategory({ id: category.id, label: category.label, open: category.open });
       }
       // 新类型可能命中现有节点：补打标后重绘
-      for (const page of this.project.pages) componentTypes.recognize(page.root);
+      for (const page of this.project.pages) this.componentTable.recognize(page.root);
       this.renderRail();
       this.render();
     }
@@ -917,20 +940,20 @@ export class EditorApp {
   }
 
   unregisterComponentType(id: string): boolean {
-    const ok = componentTypes.unregister(id);
+    const ok = this.componentTable.unregister(id);
     if (ok) this.renderRail();
     return ok;
   }
 
   /** 已注册的组件类型（插件可据此判断是否已有同名类型） */
   getComponentTypes(): ComponentTypeDefinition[] {
-    return componentTypes.list();
+    return this.componentTable.list();
   }
 
   /** 节点当前识别到的类型（没有则 null） */
   componentTypeOf(nodeId: string): ComponentTypeDefinition | null {
     const node = this.nodeOf(nodeId);
-    return node?.kind === 'element' ? componentTypes.resolve(node) : null;
+    return node?.kind === 'element' ? this.componentTable.resolve(node) : null;
   }
 
   /** 给某标签（或 `*`）追加 trait 字段，面板下次渲染即生效 */
@@ -1152,7 +1175,7 @@ export class EditorApp {
         const payload = typeof args === 'string' ? { type: args } : ((args ?? {}) as { type?: string; containerId?: string; index?: number });
         const typeId = payload.type?.trim();
         const containerId = payload.containerId ?? this.page().root.id;
-        if (!typeId || !componentTypes.get(typeId)?.templateHtml || !this.pathOf(containerId)) return false;
+        if (!typeId || !this.componentTable.get(typeId)?.templateHtml || !this.pathOf(containerId)) return false;
         this.insertComponent(typeId, containerId, payload.index);
         return true;
       }
@@ -1360,7 +1383,7 @@ export class EditorApp {
   private applyProject(next: Project): number {
     this.project = next;
     for (const device of next.customDevices ?? []) this.deviceTable.add(device);
-    for (const page of this.project.pages) componentTypes.recognize(page.root);
+    for (const page of this.project.pages) this.componentTable.recognize(page.root);
     for (const [categoryId, open] of Object.entries(this.project.libraryOpen ?? {})) {
       blockManager.setCategoryOpen(categoryId, open, { silent: true });
     }
@@ -1521,7 +1544,13 @@ export class EditorApp {
     this.must<HTMLElement>('#wp-rail-tabs').addEventListener('click', (event) => {
       const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-panel-tab]');
       if (!tab) return;
-      this.panelTable.setActivePanel(tab.dataset.panelTab!);
+      const id = tab.dataset.panelTab!;
+      // 已展开时再点当前图标 = 收起内容区；收起状态下点任一图标 = 展开（切到该面板）
+      if (!this.railCollapsed && this.panelTable.getActiveId() === id) {
+        this.setRailCollapsed(true);
+        return;
+      }
+      this.setActivePanel(id);
     });
 
     this.must<HTMLInputElement>('#wp-search').addEventListener('input', (event) => {
@@ -1564,7 +1593,7 @@ export class EditorApp {
         this.toast('该图层已锁定，先在右侧「图层」里解锁');
         return;
       }
-      if (!componentTypes.can(targetNode, 'draggable')) {
+      if (!this.componentTable.can(targetNode, 'draggable')) {
         this.toast('这个组件类型不允许拖动');
         return;
       }
@@ -1663,7 +1692,7 @@ export class EditorApp {
     if (saved) {
       this.project = saved;
       // 组件类型识别：老工程 / 外部导入的节点按标记补 componentType 与默认属性
-      for (const page of this.project.pages) componentTypes.recognize(page.root);
+      for (const page of this.project.pages) this.componentTable.recognize(page.root);
       // 工程里存的自定义设备先注册，顶栏尺寸档与检查器才能跟上
       for (const device of saved.customDevices ?? []) this.deviceTable.add(device);
       // 片段库分类折叠状态：静默灌入，等 render() 统一重绘
@@ -1766,7 +1795,8 @@ export class EditorApp {
           params: fragment.params
         },
         copy.props ?? {},
-        slotsHtml
+        slotsHtml,
+        this.componentTable
       );
       if (!expanded) return copy;
       if (copy.anim) expanded.anim = copy.anim;
@@ -1880,13 +1910,13 @@ export class EditorApp {
       const hook = patch.op === 'insert' ? 'insert' : 'remove';
       const visit = (node: Node) => {
         if (node.kind !== 'element') return;
-        const componentType = componentTypes.resolve(node)?.id ?? node.componentType ?? null;
+        const componentType = this.componentTable.resolve(node)?.id ?? node.componentType ?? null;
         this.events.emit(hook === 'insert' ? 'editor:node-inserted' : 'editor:node-removed', {
           node,
           componentType,
           pageId
         });
-        componentTypes.runHook(node, hook, this);
+        this.componentTable.runHook(node, hook, this);
         for (const child of node.children ?? []) visit(child);
         for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
       };
@@ -2048,7 +2078,9 @@ export class EditorApp {
         scopeClass: fragment.scopeClass,
         params: fragment.params
       },
-      props
+      props,
+      {},
+      this.componentTable
     );
     if (!node) return;
     // 粘贴来的片段当时剥离过脚本 / 按钮：给展开后的根节点留标记，选中时提示
@@ -2065,8 +2097,8 @@ export class EditorApp {
 
   /** 插入一个已注册的 Component 块（模板直接展开成普通节点） */
   private insertComponent(typeId: string, containerId: string, index?: number): void {
-    const type = componentTypes.get(typeId);
-    const node = createComponentInstance(typeId);
+    const type = this.componentTable.get(typeId);
+    const node = createComponentInstance(typeId, this.componentTable);
     const parentPath = this.pathOf(containerId);
     if (!type || !node || !parentPath) return;
     this.commit(this.t('插入 {name}', { name: type.block?.label ?? type.label ?? typeId }), [{ op: 'insert', path: parentPath, index, after: node }]);
@@ -2163,7 +2195,7 @@ export class EditorApp {
     const location = this.locationOf(nodeId);
     const node = this.nodeOf(nodeId);
     if (!path || !location || !node) return;
-    if (!componentTypes.can(node, 'removable')) {
+    if (!this.componentTable.can(node, 'removable')) {
       this.toast('这个组件类型不允许删除');
       return;
     }
@@ -2650,7 +2682,7 @@ export class EditorApp {
       const move = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action="move"]');
       if (!move || !this.selectedId) return;
       const node = this.nodeOf(this.selectedId);
-      if (!componentTypes.can(node, 'draggable')) {
+      if (!this.componentTable.can(node, 'draggable')) {
         this.toast('这个组件类型不允许拖动');
         return;
       }
@@ -4428,7 +4460,7 @@ export class EditorApp {
     const location = this.locationOf(nodeId);
     const source = findNode(this.page().root, nodeId);
     if (!location || !source) return;
-    if (!componentTypes.can(source, 'copyable')) {
+    if (!this.componentTable.can(source, 'copyable')) {
       this.toast('这个组件类型不允许复制');
       return;
     }

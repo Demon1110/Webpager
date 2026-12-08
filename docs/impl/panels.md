@@ -22,6 +22,7 @@
   - `assets` 素材库：上传、缩略图、点击插图、删除保护；
   - `elements` 任意元素：标签网格 + 自定义标签插入。
 - 内容区同一时刻只渲染当前激活面板；`#wp-frag-list` 容器稳定存在，拖拽 / 点击委托不会因切换而失效。
+- 图标条支持收起：再次点击当前激活图标 → `.wp-rail-main` 加 `hidden`，左栏网格列收到 40px，画布自动变宽；点任一图标（当前或其它）重新展开。收起是纯 UI 状态（`app.ts` 的 `railCollapsed`），不写工程、不入撤销栈；通过 `editor.setActivePanel(id)` 激活面板时总会展开。
 - 分类 API：`addPanelCategory / removePanelCategory / getPanelCategories` 与 `addPanel / removePanel / getPanels` 同一套注册表；`icon` 为 SVG 或字符，缺省用标签首字作圆点。
 - 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
 - 插件面板：`order` 控制 tab 顺序（内置 `library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
@@ -51,5 +52,6 @@ editor.removePanelCategory('marketing');
 
 ## 验证
 
-- `npx tsc --noEmit` 通过；`npx vitest run` 全量通过（`tests/panels.test.ts` 9 例 + `tests/assets.test.ts` 7 例）。
-- 覆盖：内置三 tab、默认只渲染 library、图标点击切换（assets 隐藏搜索 / 粘贴）、插件面板切过去才渲染、命令按钮 `run/stop` 与 `aria-pressed`、`onClick`、隐藏回落与移除、激活 API 与变更通知。
+- `npx tsc --noEmit` 通过；`npx vitest run` 全量通过（`tests/panels.test.ts` 12 例 + `tests/assets.test.ts` 7 例）。
+- 覆盖：内置三 tab、默认只渲染 library、图标点击切换（assets 隐藏搜索 / 粘贴）、再次点当前图标收起与重新展开、API 激活自动展开、插件面板切过去才渲染、命令按钮 `run/stop` 与 `aria-pressed`、`onClick`、隐藏回落与移除、激活 API 与变更通知。
+- 浏览器实测（`127.0.0.1:4317`）：`library` 展开时检查器宽 264px、画布 1305px；再次点击后 `wp-rail-main.hidden=true`、左栏 40px、画布 1529px，截图为 `docs/impl/rail-collapsed.png`；再点图标恢复，点 `assets` 切过去且展开，再点 `assets` 收起，点 `library` 展开并切回。

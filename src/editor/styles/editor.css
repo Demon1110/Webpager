@@ -97,6 +97,10 @@ textarea {
   .wp-app {
     grid-template-columns: 220px 1fr 280px;
   }
+
+  .wp-app.is-rail-collapsed {
+    grid-template-columns: 40px 1fr 280px;
+  }
 }
 
 /* 窄屏：单列堆叠，画布在最上，片段库与检查器依次向下 */
@@ -540,7 +544,7 @@ textarea {
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 8px;
+  border-radius: 2px;
   background: transparent;
   color: var(--wp-muted-fg);
   cursor: pointer;
@@ -628,6 +632,15 @@ textarea {
   padding: var(--wp-space-4) 12px var(--wp-space-4) 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* 再次点击当前面板图标：内容区收起，只留图标条；画布让出来的宽度由网格列同步收缩 */
+.wp-rail-main[hidden] {
+  display: none;
+}
+
+.wp-app.is-rail-collapsed {
+  --wp-rail-w: 40px;
 }
 
 .wp-rail-title {

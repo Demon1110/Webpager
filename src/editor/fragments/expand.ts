@@ -9,7 +9,7 @@
  * - class → `classList`，style → `inlineStyle`，其余属性进 `attrs`（危险属性剔除）
  * - 根节点记 `sourceFragmentId`，仅用于导出时收集片段脚本与样式溯源
  */
-import { componentTypes } from '../model/components';
+import { componentTypes, type ComponentTypeRegistry } from '../model/components';
 import { createElementNode, createTextNode } from '../model/project';
 import type { ElementNode, FragmentManifest, Node, PropValue } from '../model/types';
 import { applyScopeClass, renderFragment } from './template';
@@ -41,14 +41,14 @@ function safeUrl(value: string): boolean {
   return true;
 }
 
-function cleanAttrs(el: Element): Record<string, string> {
+function cleanAttrs(el: Element, registry: ComponentTypeRegistry = componentTypes): Record<string, string> {
   const out: Record<string, string> = {};
   for (const attr of Array.from(el.attributes)) {
     const name = attr.name.toLowerCase();
     if (name === 'class' || name === 'style') continue;
     // data-wp-nav 是导航装配占位，必须保留（导航项来自工程 nav，不落到节点树里）
     // 组件类型的识别标记（data-wp-carousel 等）也要保留，否则粘贴/展开后就认不回来
-    if (name === 'data-wp-nav' || componentTypes.isMarkerAttr(name)) {
+    if (name === 'data-wp-nav' || registry.isMarkerAttr(name)) {
       out[name] = attr.value;
       continue;
     }
@@ -79,7 +79,7 @@ function classListOf(el: Element): string[] {
   return (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
 }
 
-function toNode(node: globalThis.Node): Node[] {
+function toNode(node: globalThis.Node, registry: ComponentTypeRegistry = componentTypes): Node[] {
   if (node.nodeType === 3) {
     const raw = node.textContent ?? '';
     // 模板缩进产生纯空白文本：只在含换行时丢弃（避免把 `<span>a</span> <span>b</span>` 的间隙吃掉）
@@ -93,10 +93,10 @@ function toNode(node: globalThis.Node): Node[] {
   if (node.nodeType !== 1) return [];
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
-  const children = VOID_TAGS.has(tag) ? [] : Array.from(el.childNodes).flatMap(toNode);
+  const children = VOID_TAGS.has(tag) ? [] : Array.from(el.childNodes).flatMap((child) => toNode(child, registry));
   return [
     createElementNode(tag, {
-      attrs: cleanAttrs(el),
+      attrs: cleanAttrs(el, registry),
       classList: classListOf(el),
       inlineStyle: parseInlineStyleText(el.getAttribute('style')),
       children
@@ -105,11 +105,11 @@ function toNode(node: globalThis.Node): Node[] {
 }
 
 /** HTML 字符串 → 节点数组（多根时原样返回，由调用方决定容器） */
-export function htmlToNodes(html: string): Node[] {
+export function htmlToNodes(html: string, registry: ComponentTypeRegistry = componentTypes): Node[] {
   const doc = new DOMParser().parseFromString(`<div id="__wp_expand">${html}</div>`, 'text/html');
   const root = doc.getElementById('__wp_expand');
   if (!root) return [];
-  return Array.from(root.childNodes).flatMap(toNode);
+  return Array.from(root.childNodes).flatMap((node) => toNode(node, registry));
 }
 
 export interface ExpandInput {
@@ -123,7 +123,8 @@ export interface ExpandInput {
 export function expandFragment(
   input: ExpandInput,
   props: Record<string, PropValue> = {},
-  slotsHtml: Record<string, string> = {}
+  slotsHtml: Record<string, string> = {},
+  registry: ComponentTypeRegistry = componentTypes
 ): ElementNode | null {
   const manifest: FragmentManifest = {
     id: input.id,
@@ -137,7 +138,7 @@ export function expandFragment(
   let html = renderFragment({ manifest, template: input.templateHtml, props, slots: slotsHtml });
   if (input.scopeClass) html = applyScopeClass(html, input.scopeClass);
 
-  let nodes = htmlToNodes(html);
+  let nodes = htmlToNodes(html, registry);
   if (nodes.length === 0) return null;
   if (nodes.length === 1 && nodes[0].kind === 'text') {
     nodes = [createElementNode('p', { children: nodes })];
@@ -148,6 +149,6 @@ export function expandFragment(
 
   root.sourceFragmentId = input.id;
   // 展开即打标：模板里的 data-wp-* 标记对应已注册组件类型时，挂上 componentType
-  componentTypes.recognize(root);
+  registry.recognize(root);
   return root;
 }

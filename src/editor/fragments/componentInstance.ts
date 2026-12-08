@@ -1,23 +1,23 @@
 /** 组件块实例化：把已注册类型的 `templateHtml` 展开成普通节点树 */
-import { componentTypes } from '../model/components';
+import { componentTypes, type ComponentTypeRegistry } from '../model/components';
 import type { ElementNode, Node } from '../model/types';
 import { htmlToNodes } from './expand';
 
-export function createComponentInstance(typeId: string): ElementNode | null {
-  const type = componentTypes.get(typeId);
+export function createComponentInstance(typeId: string, registry: ComponentTypeRegistry = componentTypes): ElementNode | null {
+  const type = registry.get(typeId);
   if (!type?.templateHtml) return null;
-  const nodes = htmlToNodes(type.templateHtml);
+  const nodes = htmlToNodes(type.templateHtml, registry);
   const elements = nodes.filter((node): node is ElementNode => node.kind === 'element');
   const root = elements[0];
   if (!root) return null;
 
   root.componentType = typeId;
-  componentTypes.apply(root);
+  registry.apply(root);
   const applyChildren = (node: Node) => {
     if (node.kind !== 'element') return;
     for (const child of node.children ?? []) {
       if (child.kind !== 'element') continue;
-      if (!child.componentType) componentTypes.apply(child);
+      if (!child.componentType) registry.apply(child);
       applyChildren(child);
     }
   };
