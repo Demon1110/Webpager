@@ -1542,8 +1542,14 @@ export class EditorApp {
       this.applyRuntimeMode('normal');
       return;
     }
-    const available = await probeTailwindRuntime(this.canvas);
+    // 探针用的 `p-4` 先让运行时生成出来：运行时只按画布现有类名增量产 CSS，
+    // 空工程 / 不含 p-4 的工程里这条规则本来就不存在，不 prepare 会稳定误判受限。
+    const available = await probeTailwindRuntime(this.canvas, {
+      prepare: () => this.runtime.ensure(['p-4'])
+    });
     if (this.lifecycle.is('destroyed')) return;
+    // 探针往 style 里塞了类，测完按当前画布重算一次，别把探测痕迹留在产物里
+    this.renderCanvas();
     this.applyRuntimeMode(available ? 'normal' : 'restricted');
   }
 

@@ -15,6 +15,12 @@ export interface ProbeOptions {
   timeoutMs?: number;
   /** 轮询间隔（ms），默认 50 */
   intervalMs?: number;
+  /**
+   * 探测前先确保 `.p-4` 规则真的被生成。
+   * 运行时是按「画布现有类名」增量生成 CSS 的：空工程 / 不用 p-4 的工程里
+   * `p-4` 根本不存在规则。不先 prepare 就会永远测不到 16px，误判成受限。
+   */
+  prepare?: () => void;
 }
 
 /** 单次判定：读 `padding-top` 是否为 16px（`p-4` = 1rem） */
@@ -42,6 +48,12 @@ function paddingReady(host: HTMLElement): boolean {
  */
 export async function probeTailwindRuntime(host: HTMLElement, options: ProbeOptions = {}): Promise<boolean> {
   if (typeof host.ownerDocument?.defaultView?.getComputedStyle !== 'function') return false;
+  // 先请运行时把 `p-4` 写进 style，否则空工程里这条规则压根不存在
+  try {
+    options.prepare?.();
+  } catch {
+    // prepare 失败就按原样测；调用方可以从返回 false 里判断降级
+  }
   if (paddingReady(host)) return true;
   const timeoutMs = options.timeoutMs ?? 1200;
   const intervalMs = options.intervalMs ?? 50;

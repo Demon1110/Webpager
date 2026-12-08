@@ -9,7 +9,9 @@
 **探针**（`src/editor/runtime/probe.ts`）
 
 - 往画布放一个 `<div class="p-4">`（绝对定位、不可见），轮询 `getComputedStyle().paddingTop` 是否为 `16px`；
+- **必须先 `prepare()` 让运行时把 `.p-4` 生成出来**：运行时是按「画布现有类名」增量产 CSS 的，空工程 / 不含 `p-4` 的工程里这条规则本来就不存在，直接测会稳定读到 `0px` 并误判受限（首版就踩了这个坑，一进编辑器就黄条）；
 - 默认 1200ms 超时、50ms 间隔；环境没有 `getComputedStyle` 直接判失败；
+- 测完 `app.detectRuntime()` 会立刻 `renderCanvas()` 重算一次，把探测用的 `p-4` 从 `<style data-tw>` 里清掉，不留痕迹；
 - 返回 `boolean`，由 `EditorApp.applyRuntimeMode()` 换成 `RuntimeMode = 'normal' | 'restricted'`。
 
 **配置**：`EditorConfig.runtimeProbe: 'auto' | 'off'`，默认 `off`（`main.ts` 显式开 `'auto'`）。默认关掉是为了 jsdom 测试与「已知环境正常」的宿主不被误降级；要自动探测的宿主自己打开。
