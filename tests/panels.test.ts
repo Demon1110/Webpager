@@ -35,9 +35,10 @@ afterEach(() => {
 describe('PanelManager', () => {
   it('内置面板齐备，内置面板不可删除', () => {
     const mgr = new PanelManager();
-    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['library', 'assets', 'elements']);
+    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['pages', 'library', 'assets', 'elements']);
     expect(mgr.removePanel('library')).toBe(false);
     expect(mgr.removePanel('elements')).toBe(false);
+    expect(mgr.removePanel('pages')).toBe(false);
   });
 
   it('新增面板、按钮与激活态，变更会通知监听者', () => {
@@ -66,7 +67,8 @@ describe('PanelManager', () => {
     expect(mgr.getActivePanel()?.id).toBe('assets');
     expect(mgr.setActivePanel('nope')).toBe(false);
     mgr.setPanelVisible('assets', false);
-    expect(mgr.getActivePanel()?.id).toBe('library');
+    // 第一块可见面板现在是 pages（order -10）
+    expect(mgr.getActivePanel()?.id).toBe('pages');
     const listener = vi.fn();
     mgr.onChange(listener);
     mgr.setActivePanel('elements');
@@ -75,10 +77,10 @@ describe('PanelManager', () => {
 });
 
 describe('左栏面板渲染', () => {
-  it('左侧图标条列出三块内置面板，默认只渲染 library', () => {
+  it('左侧图标条列出内置面板，默认只渲染 library', () => {
     const { host } = mount();
     const tabs = [...host.querySelectorAll<HTMLElement>('[data-panel-tab]')].map((el) => el.dataset.panelTab);
-    expect(tabs).toEqual(['library', 'assets', 'elements']);
+    expect(tabs).toEqual(['pages', 'library', 'assets', 'elements']);
     expect(host.querySelector('[data-panel="library"]')).not.toBeNull();
     expect(host.querySelector('[data-panel="assets"]')).toBeNull();
     expect(host.querySelector('[data-panel="elements"]')).toBeNull();
@@ -213,8 +215,8 @@ describe('左栏面板渲染', () => {
     host.querySelector<HTMLElement>('[data-panel-btn="cb-panel::cb"]')!.click();
     expect(hits).toEqual(['ok']);
     app.setPanelVisible('cb-panel', false);
-    // 当前激活面板被隐藏 → 回落到 library
-    expect(app.getActivePanel()?.id).toBe('library');
+    // 当前激活面板被隐藏 → 回落到第一块可见面板 pages
+    expect(app.getActivePanel()?.id).toBe('pages');
     expect(host.querySelector('[data-panel="cb-panel"]')).toBeNull();
     app.setPanelVisible('cb-panel', true);
     expect(host.querySelector('[data-panel-tab="cb-panel"]')).not.toBeNull();

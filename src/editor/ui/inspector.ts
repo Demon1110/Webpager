@@ -33,9 +33,12 @@ export function inspectorTabsHtml(opts: {
   t: Translate;
   activeTab: string;
   hasElement: boolean;
+  /** 页面设置搬到左栏后，右检查器不再显示 page 页签 */
+  showPage?: boolean;
   pluginTabs: Array<InspectorTabSpec & { needsSelection?: boolean }>;
 }): string {
   const { t, activeTab, hasElement } = opts;
+  const showPage = opts.showPage !== false;
   const tab = (id: string, label: string, hint: string, disabled = false) => `
       <button class="wp-insp-tab" type="button" role="tab" data-insp-tab="${escapeAttr(id)}"
         aria-selected="${activeTab === id}" aria-label="${escapeAttr(label)}" ${disabled ? 'disabled' : ''}
@@ -44,7 +47,7 @@ export function inspectorTabsHtml(opts: {
     .map((item) => tab(`plugin:${item.id}`, item.label, item.title, Boolean(item.needsSelection) && !hasElement))
     .join('');
   return `<div class="wp-insp-tabs" role="tablist" aria-label="${escapeAttr(t('tabs.aria'))}">
-      ${tab('page', t('tabs.page'), t('tabHints.page'))}
+      ${showPage ? tab('page', t('tabs.page'), t('tabHints.page')) : ''}
       ${tab('theme', t('tabs.theme'), t('tabHints.theme'))}
       ${tab('element', t('tabs.element'), t('tabHints.element'), !hasElement)}
       ${pluginTabs}

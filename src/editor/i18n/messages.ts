@@ -89,7 +89,7 @@ const zhCN: Messages = {
   page: {
     title: '页面标题',
     path: '站内路径',
-    pages: '{count}/3 页',
+    pages: '{count} 页',
     delete: '删除本页',
     untitled: '未命名页面'
   },
@@ -179,7 +179,7 @@ const enUS: Messages = {
   page: {
     title: 'Page title',
     path: 'Site path',
-    pages: '{count}/3 pages',
+    pages: '{count} pages',
     delete: 'Delete page',
     untitled: 'Untitled page'
   },

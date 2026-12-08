@@ -28,14 +28,16 @@ afterEach(() => {
 
 describe('样式集面板', () => {
   it('页面设置里有样式集分区与新增表单', () => {
-    const { host } = mount();
+    const { app, host } = mount();
+    app.setActivePanel('pages');
     expect(host.innerHTML).toContain('样式集');
     expect(document.getElementById('wp-rule-add')).not.toBeNull();
     expect(document.getElementById('wp-page-styles')).not.toBeNull();
   });
 
   it('新增通用规则写进 wp-page-styles，删掉后清空', () => {
-    const { host } = mount();
+    const { app, host } = mount();
+    app.setActivePanel('pages');
     const setValue = (id: string, value: string) => {
       const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
       el.value = value;

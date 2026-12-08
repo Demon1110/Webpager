@@ -103,7 +103,6 @@ import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
     inspectorTabsHtml,
-    pageInspectorHtml,
     pluginInspectorHtml,
     themeInspectorHtml
 } from './ui/inspector';
@@ -263,8 +262,12 @@ export class EditorApp {
   private selectedId: string | null = null;
   /** 上一次已广播的选中，用来把选中变化变成 `editor:select` 事件 */
   private emittedSelection: string | null = null;
-  /** 右侧检查器页签：`page` / `element` / 插件页签（`plugin:<id>`） */
-  private inspectorTab: string = 'page';
+  /** 右侧检查器页签：`theme` / `element` / 插件页签（`plugin:<id>`） */
+  private inspectorTab: string = 'theme';
+  /** 用户手动点过页签后，不再跟随选中自动切 */
+  private inspectorTabManual = false;
+  /** 左栏图层树里被折叠的节点 id；默认全展开 */
+  private readonly layerCollapsed = new Set<string>();
   /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
   private lastInspectedId: string | null = null;
   /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
@@ -2442,6 +2445,8 @@ export class EditorApp {
     }
     this.events.emit('editor:render', { pageId: this.selectedPageId, selectedId: this.selectedId });
     this.Selection.notifyIfChanged();
+    // 左栏页面 / 图层树跟画布是同一份状态：结构或选中变化后同步高亮与树形
+    if (this.panelTable.getActivePanel()?.id === 'pages') this.renderRail();
   }
 
   /**
@@ -2889,7 +2894,19 @@ export class EditorApp {
 
   private renderRail(): void {
     if (this.lifecycle.is('destroyed')) return;
+    const main = this.root.querySelector<HTMLElement>('.wp-rail-main');
+    const mainScroll = main?.scrollTop ?? 0;
+    const list = this.root.querySelector<HTMLElement>('#wp-frag-list');
+    const scrollTop = list?.scrollTop ?? 0;
     this.rail.render();
+    if (main) main.scrollTop = mainScroll;
+    const nextList = this.root.querySelector<HTMLElement>('#wp-frag-list');
+    if (nextList) nextList.scrollTop = scrollTop;
+    if (this.panelTable.getActivePanel()?.id === 'pages' && nextList) {
+      this.bindPagePanel();
+      this.bindPageSettings(nextList);
+      this.bindNavEditor(nextList);
+    }
   }
 
   /** 插件 / 宿主自定义面板：按钮列 + `render` 返回的自定义内容 */
@@ -2917,7 +2934,9 @@ export class EditorApp {
       .join('');
 
     let custom = '';
-    if (panel.render) {
+    if (panel.id === 'pages') {
+      custom = this.pagePanelHtml();
+    } else if (panel.render) {
       const out = panel.render(ctx);
       if (typeof out === 'string') custom = out;
       else pendingNodes.push({ panelId: panel.id, node: out });
@@ -3254,12 +3273,209 @@ export class EditorApp {
     return this.pagesView.navEditorHtml();
   }
 
-  private bindNavEditor(): void {
-    this.pagesView.bindNav(this.inspector);
+  private bindNavEditor(container: HTMLElement = this.inspector): void {
+    this.pagesView.bindNav(container);
+  }
+
+  /** 左栏「页面与图层」：页面管理在上、画布结构树在下，页面设置 / 页面样式 / 导航收在下方折叠区 */
+  private pagePanelHtml(): string {
+    const pages = this.project.pages;
+    const current = this.page();
+    const row = (page: Page) => {
+      const active = page.id === current.id;
+      return `<div class="wp-page-item${active ? ' is-active' : ''}" data-page-item="${escapeAttr(page.id)}">
+        <button class="wp-page-main" type="button" data-page-select="${escapeAttr(page.id)}"${
+          active ? ' aria-current="page"' : ''
+        } title="${escapeAttr(page.path || '/')}">
+          <span class="wp-page-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/></svg></span>
+          <span class="wp-page-text"><span class="wp-page-name">${escapeHtml(page.title)}</span><span class="wp-page-path">${escapeHtml(
+            page.path || '/'
+          )}</span></span>
+        </button>
+        <details class="wp-page-more">
+          <summary aria-label="${escapeAttr(this.t('页面操作'))}" title="${escapeAttr(this.t('页面操作'))}">⋯</summary>
+          <div class="wp-page-menu" role="menu">
+            <button type="button" role="menuitem" data-page-action="rename" data-page-id="${escapeAttr(page.id)}">${this.t(
+              '重命名'
+            )}</button>
+            <button type="button" role="menuitem" data-page-action="duplicate" data-page-id="${escapeAttr(page.id)}">${this.t(
+              '复制页面'
+            )}</button>
+            <button type="button" role="menuitem" data-page-action="delete" data-page-id="${escapeAttr(page.id)}"${
+              pages.length > 1 ? '' : ' disabled'
+            }>${this.t('page.delete')}</button>
+          </div>
+        </details>
+      </div>`;
+    };
+
+    const root = current.root;
+    return `<div class="wp-pages-panel">
+      <section class="wp-pages-block" data-pages-block>
+        <div class="wp-pages-head">
+          <span class="wp-pages-title">${this.t('页面')}</span>
+          <span class="wp-chip">${pages.length}</span>
+          <button class="wp-icon-btn wp-pages-add" type="button" data-page-add aria-label="${escapeAttr(
+            this.t('新增页面')
+          )}" title="${escapeAttr(this.t('新增页面'))}">+</button>
+        </div>
+        <div class="wp-page-list" data-page-list>${pages.map(row).join('')}</div>
+      </section>
+      <section class="wp-layers-block" data-layers-block>
+        <div class="wp-pages-head">
+          <span class="wp-pages-title">${this.t('section.layers')}</span>
+          <span class="wp-chip">${this.countLayerNodes(root as ElementNode)}</span>
+        </div>
+        <div class="wp-layer-tree" data-layer-tree role="tree">
+          <div class="wp-layer-row wp-layer-root" style="--depth:0">
+            <button class="wp-layer-arrow" type="button" data-layer-toggle="${escapeAttr(root.id)}" aria-expanded="${
+              this.layerCollapsed.has(root.id) ? 'false' : 'true'
+            }" aria-label="${escapeAttr(this.t('展开 / 折叠'))}">${
+              this.layerCollapsed.has(root.id) ? '▸' : '▾'
+            }</button>
+            <button class="wp-layer-main" type="button" data-layer-root title="${escapeAttr(current.title)}">
+              <span class="wp-layer-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg></span>
+              <span class="wp-layer-name">Body</span>
+            </button>
+          </div>
+          <div class="wp-layer-children">${
+            this.layerCollapsed.has(root.id)
+              ? ''
+              : (root as ElementNode).children?.some((child) => child.kind === 'element') ||
+                  Object.keys((root as ElementNode).slots ?? {}).length
+                ? this.layerChildrenHtml(root as ElementNode, 1)
+                : `<div class="wp-layer-empty">${this.t('画布里还没有内容')}</div>`
+          }</div>
+        </div>
+      </section>
+      ${this.pageSettingsHtml()}
+      ${this.styleSetPanelHtml(false)}
+      ${this.navEditorHtml()}
+    </div>`;
+  }
+
+  private countLayerNodes(node: ElementNode): number {
+    let count = 1;
+    for (const child of node.children ?? []) if (child.kind === 'element') count += this.countLayerNodes(child);
+    for (const list of Object.values(node.slots ?? {})) {
+      for (const child of list) if (child.kind === 'element') count += this.countLayerNodes(child);
+    }
+    return count;
+  }
+
+  private layerChildrenHtml(node: ElementNode, depth: number): string {
+    const rows: string[] = [];
+    for (const child of node.children ?? []) {
+      if (child.kind === 'element') rows.push(this.layerNodeHtml(child, depth));
+    }
+    // 插槽内容不是 children，单独标出来，仍然可以被点选
+    for (const [slot, list] of Object.entries(node.slots ?? {})) {
+      for (const child of list) {
+        if (child.kind !== 'element') continue;
+        rows.push(this.layerNodeHtml(child, depth, slot));
+      }
+    }
+    return rows.join('');
+  }
+
+  private layerNodeHtml(node: ElementNode, depth: number, slot?: string): string {
+    const hasChildren = (node.children ?? []).some((child) => child.kind === 'element') || Boolean(
+      node.slots && Object.values(node.slots).some((list) => list.some((child) => child.kind === 'element'))
+    );
+    const collapsed = this.layerCollapsed.has(node.id);
+    const name = node.name?.trim();
+    const selected = this.selectedId === node.id;
+    return `<div class="wp-layer-node" data-layer-node="${escapeAttr(node.id)}">
+      <div class="wp-layer-row${selected ? ' is-selected' : ''}" style="--depth:${depth}" role="treeitem" aria-level="${depth + 1}" aria-expanded="${
+        hasChildren ? (!collapsed).toString() : ''
+      }">
+        ${
+          hasChildren
+            ? `<button class="wp-layer-arrow" type="button" data-layer-toggle="${escapeAttr(node.id)}" aria-label="${escapeAttr(
+                this.t('展开 / 折叠')
+              )}">${collapsed ? '▸' : '▾'}</button>`
+            : `<span class="wp-layer-arrow" aria-hidden="true"></span>`
+        }
+        <button class="wp-layer-main" type="button" data-layer-select="${escapeAttr(node.id)}" title="${escapeAttr(
+          `<${node.tag}>${name ? ` ${name}` : ''}`
+        )}">
+          <span class="wp-layer-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 5-4 7 4 7"/><path d="m16 5 4 7-4 7"/></svg></span>
+          <span class="wp-layer-name">${escapeHtml(name || node.tag)}</span>
+          ${name ? `<span class="wp-layer-tag">${escapeHtml(node.tag)}</span>` : ''}
+          ${slot ? `<span class="wp-layer-slot">${escapeHtml(slot)}</span>` : ''}
+        </button>
+      </div>
+      ${
+        hasChildren && !collapsed
+          ? `<div class="wp-layer-children" role="group">${this.layerChildrenHtml(node, depth + 1)}</div>`
+          : ''
+      }
+    </div>`;
+  }
+
+  /** 页面列表 / 图层树的事件：整块委托，重绘后重新绑定即可 */
+  private bindPagePanel(): void {
+    const list = this.root.querySelector<HTMLElement>('[data-page-list]');
+    list?.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const select = target.closest<HTMLElement>('[data-page-select]');
+      if (select?.dataset.pageSelect) {
+        this.selectPage(select.dataset.pageSelect);
+        return;
+      }
+      const action = target.closest<HTMLButtonElement>('[data-page-action]');
+      if (action && !action.disabled) {
+        const id = action.dataset.pageId ?? '';
+        if (action.dataset.pageAction === 'rename') this.focusPageTitle(id);
+        else if (action.dataset.pageAction === 'duplicate') {
+          this.Pages.duplicate(id);
+          this.renderRail();
+          this.toast(this.t('已复制页面'));
+        } else if (action.dataset.pageAction === 'delete') this.removePage(id);
+      }
+    });
+    this.root.querySelector('[data-page-add]')?.addEventListener('click', () => {
+      this.Pages.add();
+      this.renderRail();
+      this.toast(this.t('已新增页面'));
+    });
+
+    const tree = this.root.querySelector<HTMLElement>('[data-layer-tree]');
+    tree?.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      const toggle = target.closest<HTMLElement>('[data-layer-toggle]');
+      if (toggle?.dataset.layerToggle) {
+        const id = toggle.dataset.layerToggle;
+        if (this.layerCollapsed.has(id)) this.layerCollapsed.delete(id);
+        else this.layerCollapsed.add(id);
+        this.renderRail();
+        return;
+      }
+      const row = target.closest<HTMLElement>('[data-layer-select]');
+      if (row?.dataset.layerSelect) {
+        this.Selection.set(row.dataset.layerSelect);
+        return;
+      }
+      if (target.closest('[data-layer-root]')) {
+        this.Selection.clear();
+        this.render();
+      }
+    });
+  }
+
+  /** 让页面设置里的标题输入框获得焦点（重命名菜单用） */
+  private focusPageTitle(pageId: string): void {
+    if (pageId && pageId !== this.page().id) this.selectPage(pageId);
+    else this.renderRail();
+    const input = this.root.querySelector<HTMLInputElement>('#wp-page-title');
+    input?.focus();
+    input?.select();
   }
 
   /** 样式集面板：本页规则 + 全局规则，可改选择器 / 改声明 / 删规则 / 新增 */
-  private styleSetPanelHtml(): string {
+  private styleSetPanelHtml(open = true): string {
     const page = this.page();
     const pageRules = page.styles ?? [];
     const globalRules = this.project.globalStyles ?? [];
@@ -3273,7 +3489,7 @@ export class EditorApp {
           declsToText(rule.decls)
         )}</textarea>
       </div>`;
-    return `<details class="wp-section" open><summary>${this.t('section.styleSet')} · ${this.t('section.styleSetCount', { page: pageRules.length, global: globalRules.length })}</summary>
+    return `<details class="wp-section"${open ? ' open' : ''}><summary>${this.t('section.styleSet')} · ${this.t('section.styleSetCount', { page: pageRules.length, global: globalRules.length })}</summary>
       <div class="wp-section-body">
         <p class="wp-empty-hint">${this.t('样式面板现在写规则（选择器 ')}<code>${this.t('.wp-n-&lt;节点&gt;')}</code>${this.t('），不再写节点内联。页面规则只影响本页，导出成 ')}<code>css/pages/…css</code>${this.t('；全局规则并进 ')}<code>css/site.css</code>。</p>
         ${
@@ -3297,20 +3513,14 @@ export class EditorApp {
 
   private pageSettingsHtml(): string {
     const page = this.page();
-    return `<details class="wp-section" open><summary>${this.t('section.pageSettings')}</summary><div class="wp-section-body">
+    return `<details class="wp-section" open><summary>${this.t('section.pageSettings')} <span class="wp-chip">${this.t(
+      'page.pages',
+      { count: this.project.pages.length }
+    )}</span></summary><div class="wp-section-body">
       <label class="wp-field"><span>${this.t('page.title')}</span>
         <input class="wp-input" id="wp-page-title" value="${escapeAttr(page.title)}"></label>
       <label class="wp-field"><span>${this.t('page.path')}</span>
         <input class="wp-input" id="wp-page-path" value="${escapeAttr(page.path)}" placeholder="/about.html"></label>
-      <div class="wp-row">
-        <span class="wp-chip">${this.t('page.pages', { count: this.project.pages.length })}</span>
-        ${
-          this.project.pages.length > 1
-            ? `<button class="wp-btn" type="button" id="wp-page-delete" style="color:#b91c1c">${this.t('page.delete')}</button>`
-            : ''
-        }
-      </div>
-      ${this.styleSetPanelHtml()}
     </div></details>`;
   }
 
@@ -3870,6 +4080,7 @@ export class EditorApp {
       t: (path, params) => this.t(path, params),
       activeTab: this.inspectorTab,
       hasElement,
+      showPage: false,
       pluginTabs: this.slots.tabItems().map((item) => ({
         id: item.id,
         label: item.tab!.label,
@@ -3885,10 +4096,11 @@ export class EditorApp {
         const next = button.dataset.inspTab ?? '';
         if (next === 'element' && !hasElement) return;
         const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === next);
-        if (next !== 'page' && next !== 'theme' && next !== 'element' && !pluginTab) return;
+        if (next !== 'theme' && next !== 'element' && !pluginTab) return;
         if (pluginTab?.tab?.needsSelection && !hasElement) return;
         if (this.inspectorTab === next) return;
         this.inspectorTab = next;
+        this.inspectorTabManual = true;
         this.renderInspector();
       });
     }
@@ -3898,11 +4110,10 @@ export class EditorApp {
     this.unmountSlot('inspector-tab');
     const picked = this.selectedId ? this.nodeOf(this.selectedId) : null;
     const element = picked && picked.kind === 'element' ? picked : null;
-    // 选中对象变了才自动切页签；手动切到“页面设置 / 站点主题”后，重绘不会把人弹回元素页
+    // 选中对象变了才自动切页签；用户手动选过页签后，重绘不会把人弹回元素页
     if (this.selectedId !== this.lastInspectedId) {
-      if (this.inspectorTab === 'page' || this.inspectorTab === 'element') {
-        this.inspectorTab = this.selectedId ? 'element' : 'page';
-      }
+      if (!this.inspectorTabManual) this.inspectorTab = this.selectedId ? 'element' : 'theme';
+      else if (this.inspectorTab === 'element' && !this.selectedId) this.inspectorTab = 'theme';
       this.lastInspectedId = this.selectedId;
     }
 
@@ -3914,7 +4125,7 @@ export class EditorApp {
     const pluginTab = this.slots.tabItems().find((item) => `plugin:${item.id}` === this.inspectorTab);
     if (pluginTab?.tab) {
       if (pluginTab.tab.needsSelection && !element) {
-        this.inspectorTab = element ? 'element' : 'page';
+        this.inspectorTab = 'theme';
       } else {
         this.inspector.innerHTML = pluginInspectorHtml({
           t,
@@ -3931,24 +4142,11 @@ export class EditorApp {
       }
     }
 
-    if (this.inspectorTab === 'theme') {
+    if (this.inspectorTab === 'theme' || !element) {
+      this.inspectorTab = 'theme';
       this.inspector.innerHTML = themeInspectorHtml({ t, elementTag, tabs, themePanel: this.themePanelHtml() });
       this.bindInspectorTabs(Boolean(element));
       this.bindThemePanel();
-      return;
-    }
-
-    if (!element || this.inspectorTab === 'page') {
-      this.inspector.innerHTML = pageInspectorHtml({
-        t,
-        elementTag,
-        tabs,
-        pageSettings: this.pageSettingsHtml(),
-        navEditor: this.navEditorHtml()
-      });
-      this.bindInspectorTabs(Boolean(element));
-      this.bindPageSettings();
-      this.bindNavEditor();
       return;
     }
 
@@ -3977,9 +4175,9 @@ export class EditorApp {
     this.bindInspector(node, fragment);
   }
 
-  private bindPageSettings(): void {
-    const title = this.inspector.querySelector<HTMLInputElement>('#wp-page-title');
-    const path = this.inspector.querySelector<HTMLInputElement>('#wp-page-path');
+  private bindPageSettings(container: HTMLElement = this.inspector): void {
+    const title = container.querySelector<HTMLInputElement>('#wp-page-title');
+    const path = container.querySelector<HTMLInputElement>('#wp-page-path');
     const pageId = this.page().id;
     title?.addEventListener('change', () => {
       this.updatePage(pageId, { title: title.value.trim() || '未命名页面' });
@@ -3989,7 +4187,7 @@ export class EditorApp {
       const normalized = value === '' ? pageId && this.page().path : value.startsWith('/') ? value : `/${value}`;
       this.updatePage(pageId, { path: normalized });
     });
-    this.inspector.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
+    container.querySelector('#wp-page-delete')?.addEventListener('click', () => this.removePage(pageId));
 
     // ---- 样式集：改选择器 / 改声明 / 删规则 / 新增 ----
     const listOf = (scope: string): StyleRule[] =>
@@ -3998,7 +4196,7 @@ export class EditorApp {
       this.commitStyles('编辑样式集', scope === 'global' ? { global: list } : { page: list });
     };
 
-    for (const row of this.inspector.querySelectorAll<HTMLElement>('.wp-rule')) {
+    for (const row of container.querySelectorAll<HTMLElement>('.wp-rule')) {
       const scope = row.dataset.ruleScope ?? 'page';
       const ruleId = row.dataset.ruleId ?? '';
       const selectorInput = row.querySelector<HTMLInputElement>('[data-rule-selector]');
@@ -4040,10 +4238,10 @@ export class EditorApp {
       });
     }
 
-    this.inspector.querySelector('#wp-rule-add')?.addEventListener('click', () => {
-      const selectorInput = this.inspector.querySelector<HTMLInputElement>('#wp-rule-selector');
-      const scopeSelect = this.inspector.querySelector<HTMLSelectElement>('#wp-rule-scope');
-      const declsArea = this.inspector.querySelector<HTMLTextAreaElement>('#wp-rule-decls');
+    container.querySelector('#wp-rule-add')?.addEventListener('click', () => {
+      const selectorInput = container.querySelector<HTMLInputElement>('#wp-rule-selector');
+      const scopeSelect = container.querySelector<HTMLSelectElement>('#wp-rule-scope');
+      const declsArea = container.querySelector<HTMLTextAreaElement>('#wp-rule-decls');
       if (!selectorInput || !declsArea) return;
       const selector = selectorInput.value.trim();
       if (!isValidSelector(selector)) {

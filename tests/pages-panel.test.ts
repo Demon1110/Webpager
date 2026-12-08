@@ -1,0 +1,92 @@
+/**
+ * 左栏「页面与图层」：页面列表、页面设置、HTML 结构树与画布选中联动。
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { EditorApp } from '../src/editor/app';
+import { createEmptyProject } from '../src/editor/model/project';
+
+const apps: EditorApp[] = [];
+
+function mount() {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const app = new EditorApp(host, createEmptyProject('页面与图层烟测'), {});
+  apps.push(app);
+  app.setActivePanel('pages');
+  return { app, host };
+}
+
+afterEach(() => {
+  for (const app of apps.splice(0)) {
+    try {
+      app.destroy();
+    } catch {
+      // 容器可能已销毁
+    }
+  }
+});
+
+describe('页面与图层左栏', () => {
+  it('页面列表显示全部页面，点击 + 新增页面', () => {
+    const { app, host } = mount();
+    expect(host.querySelectorAll('[data-page-item]').length).toBe(1);
+    host.querySelector<HTMLElement>('[data-page-add]')!.click();
+    expect(app.Pages.length).toBe(2);
+    expect(host.querySelectorAll('[data-page-item]').length).toBe(2);
+    expect(host.querySelector('[data-page-item].is-active')).not.toBeNull();
+  });
+
+  it('页面菜单支持重命名选中与复制页面', () => {
+    const { app, host } = mount();
+    const second = app.Pages.add({ title: '关于', path: '/about.html' })!;
+    const rename = host.querySelector<HTMLElement>(
+      `[data-page-action="rename"][data-page-id="${second.id}"]`
+    )!;
+    rename.click();
+    expect(app.Pages.getSelected()?.id).toBe(second.id);
+    expect(host.querySelector<HTMLInputElement>('#wp-page-title')!.value).toBe('关于');
+
+    host
+      .querySelector<HTMLElement>(`[data-page-action="duplicate"][data-page-id="${second.id}"]`)!
+      .click();
+    expect(app.Pages.length).toBe(3);
+    expect(app.Pages.getSelected()?.title).toBe('关于 副本');
+  });
+
+  it('页面设置输入改标题与路径，删除页面按钮在菜单里', () => {
+    const { app, host } = mount();
+    const title = host.querySelector<HTMLInputElement>('#wp-page-title')!;
+    title.value = '首页改';
+    title.dispatchEvent(new Event('change'));
+    expect(app.Pages.getSelected()?.title).toBe('首页改');
+
+    const path = host.querySelector<HTMLInputElement>('#wp-page-path')!;
+    path.value = 'home.html';
+    path.dispatchEvent(new Event('change'));
+    expect(app.Pages.getSelected()?.path).toBe('/home.html');
+
+    app.Pages.add({ title: '第二页', path: '/second.html' });
+    const id = app.Pages.getSelected()!.id;
+    host.querySelector<HTMLElement>(`[data-page-action="delete"][data-page-id="${id}"]`)!.click();
+    expect(app.Pages.length).toBe(1);
+  });
+
+  it('HTML 层级树可展开折叠，点击节点选中画布元素', () => {
+    const { app, host } = mount();
+    const section = app.Nodes.add('section')!;
+    const heading = app.Nodes.add('h2', section.id)!;
+    expect(host.querySelector(`[data-layer-select="${section.id}"]`)).not.toBeNull();
+    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).not.toBeNull();
+
+    host.querySelector<HTMLElement>(`[data-layer-select="${heading.id}"]`)!.click();
+    expect(app.Selection.get()).toBe(heading.id);
+    expect(
+      host.querySelector<HTMLElement>(`[data-layer-node="${heading.id}"] .wp-layer-row`)!.classList.contains('is-selected')
+    ).toBe(true);
+
+    host.querySelector<HTMLElement>(`[data-layer-toggle="${section.id}"]`)!.click();
+    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).toBeNull();
+    host.querySelector<HTMLElement>(`[data-layer-toggle="${section.id}"]`)!.click();
+    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).not.toBeNull();
+  });
+});

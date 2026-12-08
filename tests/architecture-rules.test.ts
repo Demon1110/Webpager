@@ -143,8 +143,10 @@ describe('文件体积预算', () => {
     // P1 已把撤销栈与副作用管线搬到 core/，P2 把顶栏与页面栏搬到 ui/，这里只降不升
     // P4 曾上调到 4980（batch 约 50 行）；P3 批 3b 把类名/属性/文字三段搬到
     // ui/inspector-sections/ 后降回 4840；P5 设备表实例化 +13（字段、`breakpointLabel`、注释）
-    'editor/app.ts': 4780,
-    'editor/styles/editor.css': 2572,
+    // 页面设置搬进左栏「页面与图层」：页面列表 / 图层树 / 设置折叠区 +130 行
+    'editor/app.ts': 4920,
+    // 页面与图层左栏样式（GrapesJS Pages & Layers 风格）
+    'editor/styles/editor.css': 3100,
     // P5 批 3 之后：取值刻度 / 整类规则 / 变体表搬进同目录，runtime.ts 只留解析与生成
     'editor/tailwind/runtime.ts': 548,
     'editor/tailwind/exact.ts': 382,

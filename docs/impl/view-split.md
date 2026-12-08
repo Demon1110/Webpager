@@ -160,10 +160,19 @@ controlBind(row, field, ask): boolean                   // 宿主内部调 regis
 
 `tests/view-inspector.test.ts`，12 例：页签条（插件页、未选中禁用两个）、头部带/不带操作按钮、页面与主题外壳、插件插槽原样落位、元素面板四段顺序、片段实例多出参数与插槽且不出响应式段、响应式断点勾选与类名冲突提示、更换图片按钮的三种触发条件、另存为片段随特性开关、图片节点 alt 面板、动效段有/无两态。
 
+## 页面与图层左栏
+
+- `pages` 面板由 `ui/panels.ts` 注册为内置面板（`order: -10`，不可删除），内容不像片段库那样走 `RailView` 专用分支，而是复用 `customPanelHtml` 的宿主渲染路径：`app.ts` 的 `pagePanelHtml()` 直接拼字符串，`RailView` 只负责外层壳。
+- 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（聚焦下方「页面设置」的标题输入）、复制、删除（最后一页禁用）。
+- 图层树从 `page.root` 递归生成：`children` 与 `slots` 都展开，文本节点跳过；点击行调用 `Selection.set(id)`，画布选中变化后 `render()` 只重绘左栏并同步高亮。折叠状态保存在 `layerCollapsed`（按节点 id），只影响展示，不写工程。
+- 页面设置、样式集、站点导航都从右检查器搬到这个面板：`bindPageSettings(container)` / `bindNavEditor(container)` 改为接收容器，`renderRail()` 重绘后重新绑定；右检查器只保留 `theme` / `element` / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false`。
+- 右检查器页签默认 `theme`；未手动点过页签时跟随选中自动切到 `element`，手动选过以后不再抢。`pageInspectorHtml` 仍作为纯函数保留（测试与潜在插件外壳用），但 `app.ts` 不再渲染它。
+- 左栏滚动的 `#wp-frag-list` 在每次重绘前记录 `scrollTop`，重绘后还原，避免点深层图层时整栏跳回顶部。
+
 ## 验收
 
-- `npx tsc --noEmit` 干净；`npx vitest run` 45 文件 455 例全绿；`npx vite build` 通过。
-- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）→ 4897（P5 注册表三批）→ 4780（P5 批 3 下沉 CSS 段）。
+- `npx tsc --noEmit` 干净；`npx vitest run` 46 文件 463 例全绿；`npx vite build` 通过。
+- `LINE_BUDGET['editor/app.ts']`：5416 → 5335（P2 后）→ 5133（P3 批 1）→ 5130（批 2）→ 4929（批 3）→ 4980（P4 加 batch）→ 4840（批 3b 后）→ 4897（P5 注册表三批）→ 4780（P5 批 3 下沉 CSS 段）→ 4920（页面与图层左栏）。
 
 P2 只降了 81 行，原因写在明处：同期工作区里还有一份**组件库 / 拖动能力**的改动在并行推进（`model/defaultComponents.ts` 等），它往 `app.ts` 里加了行。P2 自身净减去约 130 行（顶栏骨架 + 绑定 + 图标常量 + `countNav` + `addPage`），被新增部分抵掉了。行数不是这步的目标，视图不再认识 `EditorApp` 才是。P3 批 1 则实打实减掉 202 行。
 

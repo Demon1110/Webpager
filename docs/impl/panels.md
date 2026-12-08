@@ -10,14 +10,15 @@
 | `editor.Panels.addPanel({ id, buttons, visible })` | `editor.addPanel({ id, label, icon, visible, order, buttons, render })`；`addPanelCategory` 同义（新增一个左侧分类 = 新增一个图标 tab） |
 | `editor.Panels.getPanels()` / `getPanel(id)` | `editor.getPanels()` / `editor.getPanel(id)` |
 | 当前激活项 | `editor.getActivePanel()`（不可见 / 被删时自动回落第一块可见面板） |
-| `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置三块返回 `false`） |
+| `editor.Panels.removePanel(id)` | `editor.removePanel(id)`（内置四块返回 `false`） |
 | `panel.get('buttons').add({ id, label, command, active, togglable })` | `editor.addPanelButton(panelId, { id, label, command, active, onClick, icon, title, attributes })` |
 | 按钮 `active` 高亮 | `aria-pressed`，渲染时优先取命令 `isActive()`，否则用按钮自身 `active` |
 
 ## 结构
 
 - `src/editor/ui/panels.ts`：`PanelManager` + 单例 `panelManager`，方法：`addPanel / removePanel / setPanelVisible / setActivePanel / getActivePanel / getActiveId / addButton / removeButton / setButtonActive / getButton / onChange`。
-- 内置三块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
+- 内置四块面板（`builtin: true`，不可删除，带内置 SVG 图标）：
+  - `pages` 页面与图层：页面列表（新增 / 重命名 / 复制 / 删除）、页面标题与路径、样式集、站点导航，以及当前画布的 HTML 层级树（可展开折叠，点节点选中画布元素）；
   - `library` 片段库：搜索、粘贴建片段、分类折叠与片段卡片；
   - `assets` 素材库：上传、缩略图、点击插图、删除保护；
   - `elements` 任意元素：标签网格 + 自定义标签插入。
@@ -26,7 +27,7 @@
 - 左栏与画布之间有可拖动分隔条，宽度和左右范围由 `EditorConfig.layout` 控制，详见 `docs/impl/layout-resize.md`。收起时左分隔条隐藏，展开后恢复用户拖出来的宽度。
 - 分类 API：`addPanelCategory / removePanelCategory / getPanelCategories` 与 `addPanel / removePanel / getPanels` 同一套注册表；`icon` 为 SVG 或字符，缺省用标签首字作圆点。
 - 搜索框与「＋ 粘贴 HTML 建片段」只在 `library` 面板显示，其他面板隐藏。
-- 插件面板：`order` 控制 tab 顺序（内置 `library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
+- 插件面板：`order` 控制 tab 顺序（内置 `pages=-10`、`library=0`、`assets=5`、`elements=10`，插件缺省从 100 起）。给 `render` 就自带内容，只给 `buttons` 就渲染按钮列。
 - 面板属于运行时注册，和插件方块一样不写进工程文件（工程里只存分类折叠状态）。
 
 ## 用法

@@ -59,6 +59,15 @@ export interface RailPanel extends RailPanelInput {
 
 const SEED_PANELS: RailPanel[] = [
   {
+    id: 'pages',
+    label: '页面与图层',
+    icon: `<svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>`,
+    visible: true,
+    order: -10,
+    builtin: true,
+    buttons: []
+  },
+  {
     id: 'library',
     label: '片段库',
     icon: `<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="15" width="7" height="5" rx="1"/><rect x="14" y="15" width="7" height="5" rx="1"/></svg>`,
