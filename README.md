@@ -23,7 +23,8 @@ npm run build:lib  # 构建可被外部集成的 lib（dist-lib/）
 npm run typecheck  # 类型检查
 npm test           # 单测（jsdom）
 npm run test:e2e   # 真浏览器 e2e（Playwright，系统 Edge/Chrome，无需下载浏览器）
-npm run verify     # 类型 + 单测 + lib 构建 + 包内容校验，一条命令过闸
+npm run verify     # 类型 + 单测 + lock 体检 + lib 构建 + 包内容校验，一条命令过闸
+npm run check:lock # 只查 package-lock 的 resolved 是否都指向官方 registry（镜像地址会让 npm 12 的 ci 直接失败）
 npm run check:pack # 只跑包内容校验：exports 的每个路径是否真在 npm pack 的清单里
 npm run verify:all # 再加 e2e
 npm run measure:css # 首屏 CSS 实测：分片体积 + 浏览器命中率（写 docs/metrics/first-screen-css.json）
