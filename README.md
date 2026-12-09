@@ -409,6 +409,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **改动合并**：`editor:change` 由 `ChangeCoalescer` 做 trailing debounce（默认 60ms）+ `maxWaitMs`（默认 400ms）上限，拖拽连续改动只广播一次，payload 扩为 `{ label, labels[], patches, count }`；撤销与重做也广播（`label` 为 `撤销` / `重做`）；`exportSite()` 前自动 `flush`，`destroy()` 时 `cancel`
 - **内置命令**：`element:insert` / `fragment:insert` / `node:select` / `node:delete` / `node:duplicate` / `inspector:tab` / `project:flush`，插件不必碰私有方法；同 id 重复注册打告警并保留先注册者（要替换传 `{ override: true }`）
 - 示例插件 `plugins/stats.ts`（顶栏插槽 + `mount/update` 就地刷新 + `stats:report` 命令 + `editor:change` 计数 + 软依赖 notes + 自带样式）与 `plugins/notes.ts`（检查器「结构」页签 + 片段库「快捷结构」分组 + 悬浮 `⊞` 插入容器 + `⋯` 菜单统计），仅 dev 启用。设计说明见 `docs/impl/editor-lifecycle-and-plugins.md`
+- **图标库插件** `plugins/icons/`（说明见 `docs/impl/icons.md`）：左栏「图标」面板搜 Iconify、预览、点选插入，产物是 `<img assetId>`——图标字节进素材库（SHA-256 去重 + IndexedDB / 远端 OSS），导出内联真字节、离线可用；颜色由 Iconify 直接烤进 `fill`，尺寸写进节点 `width/height`；命令 `icons:open` / `icons:search` / `icons:insert`，`baseUrl` + `fetchImpl` 可换自建代理。demo 里 dev 才装
 
 - **类名 token 编辑器**（设计 §2.3 逃生舱）：元素设置里新增「类名 · Tailwind」面板，可增删 token，支持变体前缀（`hover:` / `md:` / `dark:`）与任意值写法（`w-[calc(100%-2rem)]`）；空格 / 逗号 / 分号都能一次贴多个；非法 token（含引号、空白、`md:` 后面空）直接拒绝并给原因；同组冲突以后加的为准（`md:p-6` → `md:p-12` 自动替换并提示）；chip 按类型着色——Tailwind 可解析（白）、主题语义类 `wp-t-*` / `wp-f-*`（青）、运行时未识别（黄，`title` 说明不会生效）
 - **净化计数真实化**：`sanitizeHtml` 新增注释与 `loading="lazy"` 统计；粘贴建片段时把脚本 / 标签 / 属性 / 样式 / 注释 / 按钮 / 懒加载的计数累计进 `project.sanitize`（只增不减），`report.json` 的 `strippedScripts` 等字段直接读它，不再是硬编码 0
