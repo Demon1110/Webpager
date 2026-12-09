@@ -132,6 +132,11 @@ export class CollabDoc {
     return () => this.listeners.delete(listener);
   }
 
+  /** 当前订阅者数量（诊断用：临时投影器必须成对 `dispose()`，否则这里会一直涨） */
+  get subscriberCount(): number {
+    return this.listeners.size;
+  }
+
   /** 本地写操作要用的戳：本地时钟 +1 */
   stamp(): Stamp {
     this.clock += 1;

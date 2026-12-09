@@ -140,3 +140,40 @@ describe('Patch → CRDT 翻译', () => {
     expect(children.some((node) => node.id === headingId)).toBe(true);
   });
 });
+
+describe('opsFromCommand 的游标重建', () => {
+  it('多 patch 命令用增量投影重建游标，且不留下监听器', () => {
+    const { project, pageId, rootId } = base();
+    const doc = new CollabDoc('solo');
+    seedDocFromProject(doc, project);
+
+    // 一条命令里三条 patch：后一条的 path 依赖前一条的结果（插了两个块再插第三个）
+    const page = project.pages.find((entry) => entry.id === pageId)!;
+    const path = pathOf(page.root, rootId)!;
+    const command: Command = {
+      id: 'multi',
+      label: '批量插入',
+      patches: [
+        { op: 'insert', path, index: 0, after: createElementNode('nav') },
+        { op: 'insert', path, index: 1, after: createElementNode('main') },
+        { op: 'insert', path, index: 2, after: createElementNode('footer') }
+      ]
+    };
+
+    const before = doc.subscriberCount;
+    const ops = opsFromCommand(doc, project, pageId, command);
+    expect(ops.length).toBeGreaterThan(0);
+    // 临时投影器用完必须收干净，否则每个命令都会在 doc 上挂一个监听器
+    expect(doc.subscriberCount).toBe(before);
+
+    // 结果仍与「逐条用全量重建」一致
+    const merged = projectFromDoc(doc);
+    expect(merged.pages[0].root.children!.map((node) => (node.kind === 'element' ? node.tag : '#text'))).toEqual([
+      'nav',
+      'main',
+      'footer',
+      'h2',
+      'p'
+    ]);
+  });
+});

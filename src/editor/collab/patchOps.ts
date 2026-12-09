@@ -14,7 +14,7 @@ import { resolvePath } from '../model/project';
 import type { Node, Project } from '../model/types';
 import type { CollabDoc, CrdtOp } from './doc';
 import { ordAt, ordBetween } from './order';
-import { fieldsOfNode, projectFromDoc } from './projectSync';
+import { ProjectProjector, fieldsOfNode } from './projectSync';
 
 const slotKeyOf = (slot?: string): string => (slot ? `slot:${slot}` : 'children');
 
@@ -182,15 +182,31 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
   return reconcileSubtree(doc, after, parent, 'children', ordForIndex(doc, parent, 'children', Number.MAX_SAFE_INTEGER));
 }
 
-/** 一整条命令 → 操作列表（按 patch 顺序，保证同一命令内部的因果顺序） */
+/**
+ * 一整条命令 → 操作列表（按 patch 顺序，保证同一命令内部的因果顺序）
+ *
+ * 同一命令的多条 patch 是**先后**语义：后一条的路径依赖前一条的结果，所以每条之后都要
+ * 用内核视图重建一份 project 当下一条的定位依据。这条重建**只读**，于是可以放心用增量投影——
+ * 一条 20 个 patch 的拖动不再做 20 次整档重建，只重走 20 次脏路径。
+ */
 export function opsFromCommand(doc: CollabDoc, project: Project, pageId: string, command: Command): CrdtOp[] {
   const ops: CrdtOp[] = [];
-  let cursor = project;
-  for (const patch of command.patches) {
-    ops.push(...opsFromPatch(doc, cursor, pageId, patch));
-    // 同一命令的多条 patch 是**先后**语义：后一条的路径依赖前一条的结果，
-    // 所以每条之后都用内核视图重建一次 project 作为下一条的定位依据。
-    cursor = projectFromDoc(doc);
+  if (command.patches.length < 2) {
+    // 单 patch 用不上游标重建，省掉一次投影
+    for (const patch of command.patches) ops.push(...opsFromPatch(doc, project, pageId, patch));
+    return ops;
+  }
+
+  // 投影器订阅了 doc：用完必须 dispose，否则 doc 会一直攥着它（每个命令泄漏一个监听器）
+  const projector = new ProjectProjector(doc);
+  try {
+    let cursor = project;
+    for (const patch of command.patches) {
+      ops.push(...opsFromPatch(doc, cursor, pageId, patch));
+      cursor = projector.project();
+    }
+  } finally {
+    projector.dispose();
   }
   return ops;
 }
