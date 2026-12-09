@@ -108,6 +108,11 @@
     background: #eff8f5;
   }
 
+  /* 菜单展开时整行抬到最上层，避免高亮背景和后续页面行盖住下拉菜单 */
+  .wp-page-item:has(.wp-page-more[open]) {
+    z-index: 30;
+  }
+
   .wp-page-main {
     display: flex;
     align-items: center;
