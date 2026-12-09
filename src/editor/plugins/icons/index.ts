@@ -23,7 +23,8 @@
 import type { EditorApp } from '../../app';
 import { definePlugin } from '../../core/plugins';
 import { importSvgFile } from '../../assets/importAsset';
-import { IconifyClient } from './api';
+import { IconifyClient, type IconCacheTtl } from './api';
+import { idbIconCache, memoryIconCache, type IconCacheStore } from './cache';
 import { createIconPanel, type IconCollectionTab, type IconPanelHandle } from './panel';
 
 export interface IconsPluginOptions {
@@ -45,6 +46,14 @@ export interface IconsPluginOptions {
   defaultColor?: string;
   /** 是否在顶栏加一个「图标」按钮（点开面板并聚焦搜索框） */
   headerButton?: boolean;
+  /** 持久缓存后端：`idb`（默认，不可用时自动退回内存）/ `memory` / `off` */
+  cache?: 'idb' | 'memory' | 'off';
+  /** IndexedDB 库名（改它等于让老缓存失效一次） */
+  dbName?: string;
+  /** 缓存过期天数（过期也会先用旧值，再后台刷新） */
+  ttl?: IconCacheTtl;
+  /** 直接注入缓存后端（测试或多标签共享） */
+  store?: IconCacheStore;
 }
 
 const PANEL_ID = 'icons';
@@ -114,7 +123,20 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
     headerButton: true
   },
   init(editor, options) {
-    const client = new IconifyClient({ baseUrl: options.baseUrl, fetchImpl: options.fetchImpl });
+    // 持久缓存默认落 IndexedDB：刷新、关标签再打开，名字表与已看过的图形都不用重拉
+    const store =
+      options.store ??
+      (options.cache === 'off'
+        ? memoryIconCache()
+        : options.cache === 'memory'
+          ? memoryIconCache()
+          : idbIconCache({ dbName: options.dbName }));
+    const client = new IconifyClient({
+      baseUrl: options.baseUrl,
+      fetchImpl: options.fetchImpl,
+      store,
+      ttl: options.ttl
+    });
     const removeStyles = editor.addStyles('icons', STYLES);
 
     /** 插入到当前选中元素里；选中的是图片/表单控件这类装不下东西的，就放页面根 */
@@ -240,6 +262,8 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
 
 export default iconsPlugin;
 export { IconifyClient, IconifyError, parseIconId } from './api';
-export type { IconifyIcon, IconifySearchResult } from './api';
+export type { IconifyIcon, IconifySearchResult, IconCollection, IconCacheTtl } from './api';
+export { idbIconCache, memoryIconCache } from './cache';
+export type { IconCacheStore, IconCacheArea } from './cache';
 export { createIconPanel } from './panel';
 export type { IconPanelHandle, IconCollectionTab } from './panel';

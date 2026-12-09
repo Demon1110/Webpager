@@ -55,6 +55,10 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 | `defaultSize` | `24` | 默认尺寸 |
 | `defaultColor` | `#111827` | 默认颜色（跟随不了主题：见上面「颜色写进字节」） |
 | `headerButton` | `true` | 顶栏是否加一个「图标」按钮（点开面板并聚焦搜索框） |
+| `cache` | `'idb'` | 持久缓存后端：`idb` / `memory` / `off`（都不影响进程内缓存） |
+| `dbName` | `'webpager-icons'` | IndexedDB 库名，改名等于让老缓存整体失效一次 |
+| `ttl` | `{ collections: 7, icons: 30, search: 1 }` | 各区域过期天数，过期也先用旧值再刷新 |
+| `store` | — | 直接注入 `IconCacheStore`（自建远程缓存 / 测试） |
 
 ## 命令
 
@@ -82,10 +86,45 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 - 服务端搜索 `GET {base}/search?query=&limit=`（仅「全部集合」用）；
 - 图标主体 `GET {base}/{prefix}.json?icons=a,b`，一次一屏（按集合分组，通常 1–3 个请求），
   **不带 color 参数**——颜色是本地替换 `currentColor`。
-- 响应按 URL 缓存（插件内 LRU，默认 200 条）；主体再按 `id@color` 缓存一层，
-  所以过滤、换色、切回集合都不重复请求。
+- 响应按 URL 缓存（插件内 LRU，默认 200 条）；
+- 名字表 / 图形主体 / 搜索结果三层持久缓存（见下节），刷新页面、关标签再打开都不用重拉；
 - 超时 12s；失败在面板里给一句可读原因（`HTTP 503` / `请求超时` / `网络请求失败`），不抛到控制台。
 - 别名图标（`arrow-left` 指向 `arrow-right`）沿 `parent` 链解析，最多 5 跳。
+
+## 缓存：三层，越靠前越便宜
+
+| 层 | 位置 | 生命周期 | 作用 |
+| --- | --- | --- | --- |
+| 1 | 客户端进程内 `Map` | 随插件实例 | 同一屏反复渲染、过滤、换色零成本 |
+| 2 | `IconCacheStore`（默认 IndexedDB `webpager-icons`） | 跨刷新 / 跨标签（同一浏览器） | 名字表与看过的图形不再联网 |
+| 3 | 网络 | — | 同一 URL 带并发合并，一屏多个调用方只发一次 |
+
+三块数据分开存（`collections` / `icons` / `search` 三个 object store，out-of-line key）：
+
+- **名字表**：`prefix → { names, total, ts }`。mdi 一万多条，一次拉下来能撑很久；
+- **图形主体**：`id → { body, width, height, ts }`，**存原始 body（`currentColor` 未替换）**，
+  颜色在读取时替换——所以换色**永不联网**，也不会为每个颜色存一份（此前按 `id@color` 缓存会随颜色数量膨胀）；
+- **搜索结果**：`query|prefix|limit → { ids, total, ts }`，只在「全部集合」模式用。
+
+过期策略是**先信旧的、后台不打扰**：过期后仍先返回旧值，同时发一次请求更新；请求失败就继续用旧值，
+所以离线 / Iconify 挂了也能翻已经看过的集合。默认 TTL：名字表 7 天、图形主体 30 天、搜索 1 天
+（`ttl: { collections: 7, icons: 30, search: 1 }`，单位天）。
+
+IndexedDB 不可用（隐私模式 / jsdom / SSR）时 `idbIconCache()` 静默退回内存后端，宿主不需要分支；
+某个区域读写失败会记住并降级到内存，缓存坏了只会多一次请求，不会让面板报错。
+
+```ts
+pluginsOpts: {
+  icons: {
+    cache: 'idb',           // 'idb'（默认）| 'memory' | 'off'
+    dbName: 'webpager-icons', // 改名 = 让老缓存整体失效一次
+    ttl: { icons: 60 }      // 只覆盖想改的那一项
+  }
+}
+```
+
+跨设备 / 多浏览器共享缓存要换成宿主自建后端：实现 `IconCacheStore`（4 个方法）并通过 `store` 注入即可，
+插件不关心它是 IndexedDB、localStorage 还是远端 KV。
 
 ## 面板重绘不丢状态
 
@@ -96,6 +135,7 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 ## 测试
 
 - `tests/icons.test.ts`：客户端名字表合并 / URL 拼接 / 顺序 / 别名 / 两层缓存 / 颜色替换 / 错误分类；
+  持久层四条（换客户端零请求、存原始 body 换色不增条目、过期后用旧值兜底、同 URL 并发合并）；
   插件端到端（面板默认浏览、本地过滤不发搜索请求、`再显示` 分页、命令、`<img assetId>` 落地、
   素材 alt 确认、插入位置、重绘保状态），所有网络打桩。
 - `tests/e2e/icons.spec.ts`：真浏览器里 `page.route` 打桩 Iconify，验「开面板即出图标 → 过滤 → 点图标 → 画布出 img」。

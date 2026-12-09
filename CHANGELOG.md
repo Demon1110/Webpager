@@ -39,6 +39,11 @@
   颜色在本地把 `currentColor` 换成选定色（Iconify 的批量 JSON 端点不接受 `color` 参数，实测如此），
   尺寸写进节点 `width/height`。命令 `icons:open` / `icons:search` / `icons:insert`；`baseUrl` + `fetchImpl`
   可换自建代理，网络失败在面板里给可读原因、不抛控制台。demo 里 dev 才装，生产构建不带。
+- **图标缓存落 IndexedDB（刷新不重拉）**：名字表 / 图形主体 / 搜索结果分三块存进 `webpager-icons`，
+  过期策略是「先返回旧值再后台刷新」，过期后网络挂了继续用旧值，离线也能翻看过的集合。
+  图形主体存**原始 body**、颜色读取时才替换，所以换色永不联网、也不会按颜色数量膨胀。
+  同一 URL 的并发请求合并成一次。选项 `cache: 'idb' | 'memory' | 'off'`、`dbName`、`ttl`、`store`
+  （自建远程缓存实现 4 个方法即可注入）。IndexedDB 不可用（隐私模式 / SSR）静默退回内存后端。
 
 ### 修复
 

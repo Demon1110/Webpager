@@ -9,6 +9,7 @@ import { EditorApp } from '../src/editor/app';
 import { createEmptyProject } from '../src/editor/model/project';
 import { panelManager } from '../src/editor/ui/panels';
 import { IconifyClient, IconifyError, parseIconId } from '../src/editor/plugins/icons/api';
+import type { IconCacheArea, IconCacheStore } from '../src/editor/plugins/icons/cache';
 import { iconsPlugin } from '../src/editor/plugins/icons';
 
 const apps: EditorApp[] = [];
@@ -77,6 +78,36 @@ function json(body: unknown, status = 200): Response {
     status,
     json: async () => body
   } as unknown as Response;
+}
+
+/** 假持久层：三个区域各一张 Map，语义与 IndexedDB 后端一致 */
+function makeStore(): IconCacheStore & { data: Record<IconCacheArea, Map<string, unknown>> } {
+  const data: Record<IconCacheArea, Map<string, unknown>> = {
+    collections: new Map(),
+    icons: new Map(),
+    search: new Map()
+  };
+  return {
+    kind: 'fake',
+    data,
+    async get<T>(area: IconCacheArea, key: string) {
+      return (data[area].get(key) as T | undefined) ?? null;
+    },
+    async getMany<T>(area: IconCacheArea, keys: string[]) {
+      const out = new Map<string, T>();
+      for (const key of keys) {
+        const value = data[area].get(key);
+        if (value !== undefined) out.set(key, value as T);
+      }
+      return out;
+    },
+    async put<T>(area: IconCacheArea, key: string, value: T) {
+      data[area].set(key, value);
+    },
+    async putMany<T>(area: IconCacheArea, entries: Array<[string, T]>) {
+      for (const [key, value] of entries) data[area].set(key, value);
+    }
+  };
 }
 
 function mount(fetchImpl: typeof fetch, options: Record<string, unknown> = {}) {
@@ -227,6 +258,65 @@ describe('IconifyClient', () => {
     const [white] = await client.icons(['mdi:home'], { color: '#ffffff' });
     expect(calls).toHaveLength(1);
     expect(white.body).toContain('fill="#ffffff"');
+  });
+
+  it('持久层：第二个客户端（进程内缓存为空）名字表与图形都不再请求', async () => {
+    const store = makeStore();
+    const first = makeFetch();
+    const a = new IconifyClient({ fetchImpl: first.fetchImpl, store });
+    await a.collection('mdi');
+    await a.icons(['mdi:home', 'mdi:menu'], { color: '#111827' });
+
+    const second = makeFetch();
+    const b = new IconifyClient({ fetchImpl: second.fetchImpl, store });
+    expect((await b.collection('mdi')).names).toEqual((await a.collection('mdi')).names);
+    expect(await b.icons(['mdi:home', 'mdi:menu'])).toHaveLength(2);
+    expect(second.calls).toHaveLength(0);
+  });
+
+  it('持久层存的是原始 body：换色不新增条目', async () => {
+    const store = makeStore();
+    const { fetchImpl } = makeFetch();
+    const client = new IconifyClient({ fetchImpl, store });
+    await client.icons(['mdi:home'], { color: '#111827' });
+    await client.icons(['mdi:home'], { color: '#ffffff' });
+    const record = store.data.icons.get('mdi:home') as { body: string };
+    expect(record).toBeTruthy();
+    expect(record.body).toContain('currentColor');
+    expect(store.data.icons.size).toBe(1);
+  });
+
+  it('过期后用旧值兜底：网络挂了也能列出图标', async () => {
+    const store = makeStore();
+    const { fetchImpl } = makeFetch();
+    const client = new IconifyClient({ fetchImpl, store, ttl: { collections: 1 } });
+    await client.collection('mdi');
+
+    // 手动把时间戳推到两天前
+    const cached = store.data.collections.get('mdi') as { ts: number };
+    cached.ts = Date.now() - 2 * 24 * 60 * 60 * 1000;
+
+    const offline = new IconifyClient({
+      fetchImpl: (async () => {
+        throw new TypeError('Failed to fetch');
+      }) as unknown as typeof fetch,
+      store,
+      ttl: { collections: 1 }
+    });
+    const list = await offline.collection('mdi');
+    expect(list.names).toEqual([...MDI_NAMES].sort());
+  });
+
+  it('同屏并发请求只发一次（并发合并）', async () => {
+    const { fetchImpl, calls } = makeFetch();
+    const client = new IconifyClient({ fetchImpl });
+    const [a, b] = await Promise.all([
+      client.icons(['mdi:home'], { color: '#111827' }),
+      client.icons(['mdi:home'], { color: '#111827' })
+    ]);
+    expect(a).toHaveLength(1);
+    expect(b).toHaveLength(1);
+    expect(calls).toHaveLength(1);
   });
 });
 
