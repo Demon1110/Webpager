@@ -5,7 +5,7 @@
  * 只做两件事：收集目标节点、抓取并转成本工程的 AssetMeta + Blob。
  * 落盘 / 发 patch / 记失败原因由 app 负责（那边才有 commit 与撤销栈）。
  */
-import { pathOf } from '../model/project';
+import { findNode, pathOf } from '../model/project';
 import type { AssetMeta, Node, Project } from '../model/types';
 import { importBitmapFile, importSvgFile } from './importAsset';
 
@@ -41,6 +41,22 @@ export function collectExternalImages(project: Project): ExternalImageTarget[] {
   const out: ExternalImageTarget[] = [];
   for (const page of project.pages) walk(page.root, page.id, page.root, out);
   return out;
+}
+
+/**
+ * 这批目标里第一句作者自己写的 alt。
+ *
+ * 粘贴过来的 HTML 常带 `alt="hero"`：那就是作者的描述，本地化时应当认下来
+ * （否则资产落到「待确认」，导出会被 E-ALT 拦住，用户还得重填一遍）。
+ */
+export function authoredAlt(project: Project, targets: ExternalImageTarget[]): string {
+  for (const target of targets) {
+    const page = project.pages.find((item) => item.id === target.pageId);
+    const node = page ? findNode(page.root, target.nodeId) : null;
+    const alt = node && node.kind === 'element' ? (node.attrs['alt'] ?? '').trim() : '';
+    if (alt) return alt;
+  }
+  return '';
 }
 
 export interface LocalizedImage {

@@ -457,9 +457,48 @@ const ENV_QUERIES: Record<string, string> = {
   'motion-reduce': '(prefers-reduced-motion: reduce)'
 };
 
-/** 批量生成 utility CSS：按类名排序，保证两次生成字节一致 */
+/**
+ * 批量生成 utility CSS。
+ *
+ * 排序不是纯字母序：**带变体的规则必须排在基础规则后面**，否则
+ * `sm:text-4xl text-3xl` 这类同时写基础值与断点值的类会打不平——两者特异性相同，
+ * 谁后写谁赢。以前按类名排序，`sm:…` 恰好排在 `text-3xl` 前面，导出的字号就停在了
+ * 30px（画布因为多了 `[data-wp-bp]` 前缀特异性更高，看不出问题）。
+ * 现在的顺序：基础 → 断点（sm→2xl）→ 其它变体，同层内仍按类名，保证两次生成字节一致。
+ */
+const VARIANT_ORDER = [
+  'sm',
+  'md',
+  'lg',
+  'xl',
+  '2xl',
+  'max-sm',
+  'max-md',
+  'max-lg',
+  'max-xl',
+  'max-2xl',
+  'dark',
+  'print',
+  'motion-safe',
+  'motion-reduce'
+];
+
+function orderKey(raw: string): [number, string] {
+  const token = parseUtilityClass(raw);
+  if (!token || token.variants.length === 0) return [0, raw];
+  const weight = token.variants.reduce((sum, variant) => {
+    const at = VARIANT_ORDER.indexOf(variant);
+    return sum + (at === -1 ? VARIANT_ORDER.length : at) + 1;
+  }, 0);
+  return [token.variants.length * 100 + weight, raw];
+}
+
 export function generateUtilityCss(classNames: Iterable<string>, mode: 'canvas' | 'export' = 'export'): string {
-  const unique = [...new Set(classNames)].sort();
+  const unique = [...new Set(classNames)].sort((a, b) => {
+    const [ka, na] = orderKey(a);
+    const [kb, nb] = orderKey(b);
+    return ka === kb ? (na < nb ? -1 : na > nb ? 1 : 0) : ka - kb;
+  });
   const rules: string[] = [];
   for (const raw of unique) {
     const rule = ruleForClass(raw, mode);

@@ -6,6 +6,7 @@ import { walkElements } from '../model/treeIterator';
 import type { Node, Project } from '../model/types';
 import { isPaletteColor } from '../tailwind/palette';
 import { parseUtilityClass } from '../tailwind/parseUtilityClass';
+import { ruleForClass } from '../tailwind/runtime';
 
 export type Severity = 'Blocker' | 'Warning' | 'Info';
 
@@ -284,20 +285,23 @@ export function validate(input: ValidationInput): ValidationRecord[] {
     }
 
     for (const raw of node.classList) {
+      // `wp-page` / `wp-n-*` / `wp-f-*` 是编辑器自己的命名空间，不是工具类，不该报
+      if (raw.startsWith('wp-')) continue;
       const token = parseUtilityClass(raw);
-      if (!token || !token.isColorGroup) continue;
-      if (!['text', 'bg', 'border', 'ring', 'divide', 'from', 'to', 'via'].includes(token.utility)) continue;
-      if (!isPaletteColor(token.value)) {
-        // 同一个未定义类名只报一次：页面里重复使用不该刷屏
-        if (seenUndefinedColor.has(raw)) continue;
-        seenUndefinedColor.add(raw);
-        records.push({
-          code: 'W-TW-UNDEFINED',
-          severity: 'Warning',
-          message: '颜色类不在默认调色板内，运行时不会生成',
-          detail: { node: node.id, className: raw }
-        });
-      }
+      if (!token) continue;
+      // 判据是「能不能真的生成规则」，不是「值长得像不像调色板颜色」：
+      // `text-3xl` / `border-0` / `sm:text-4xl` 同样是 text-/border- 开头，
+      // 以前一律按颜色去比色板，于是每个字号类都被误报成「颜色不在调色板内」。
+      if (ruleForClass(raw) !== null) continue;
+      if (seenUndefinedColor.has(raw)) continue;
+      seenUndefinedColor.add(raw);
+      const isColor = token.isColorGroup && ['text', 'bg', 'border', 'ring', 'divide', 'from', 'to', 'via'].includes(token.utility);
+      records.push({
+        code: 'W-TW-UNDEFINED',
+        severity: 'Warning',
+        message: isColor && !isPaletteColor(token.value) ? '颜色类不在默认调色板内，运行时不会生成' : '类名没有生成规则（拼写错误或运行时未支持）',
+        detail: { node: node.id, className: raw }
+      });
     }
 
     for (const child of node.children ?? []) visitNode(child, label);

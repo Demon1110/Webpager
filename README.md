@@ -350,7 +350,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
 - **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.1`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
 - **无障碍**：axe 三态零违规；模态打开时背景 `inert`（读屏虚拟光标也进不去）；选中变化经唯一的 `aria-live` 活区播报「已选中 h2 · 第 2 层 · 「…」」；**画布节点本身仍不可聚焦**（需改交互模型），清单见 `docs/arch/2026-12-08-a11y.md`
-- **测试分层**：77 文件 / 735 例 jsdom 单测 + 22 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测、**几何指纹零漂移与测量后还原**、**素材落盘后刷新仍在 / 内容去重 / 链接入库**、**无尺寸资产的图不再造成整块几何假偏差**）
+- **测试分层**：78 文件 / 738 例 jsdom 单测 + 24 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测、**几何指纹零漂移与测量后还原**、**素材落盘后刷新仍在 / 内容去重 / 链接入库**、**无尺寸资产的图不再造成整块几何假偏差**、**粘贴第三方片段（Tailblocks hero）后指纹零漂移且导出不被 E-ALT 误拦**）
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配

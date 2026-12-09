@@ -36,6 +36,17 @@
   测量文档注入 `html{overflow:hidden}` 关掉滚动条，只读矩形不受裁切影响；iframe 高度改成
   `window.innerHeight`，让 `100vh` / `min-h-screen` 和画布用同一把尺子。
 - `E-GEOMETRY` 与指纹抽屉的漂移项补上「画布 w×h / 导出 w×h」，一眼能分清是换列还是折行。
+- **断点工具类被基础工具类压掉（粘贴第三方片段必踩）**：`generateUtilityCss` 以前把类名纯字母序排，
+  `sm:text-4xl` 恰好排在 `text-3xl` 前面，两者特异性相同、后者赢，导出的 h1 停在 30px 而画布是 36px
+  （画布靠 `[data-wp-bp]` 前缀特异性更高，所以看不出来）。现在按「基础 → sm → md → lg → xl → 2xl →
+  max-* → dark → print → motion-*」排，带变体的永远在后，同层仍按类名，两次生成字节一致。
+- **表单控件不继承字体**：preflight 只给 `body` 设了 font-family，导出的 `button` 回落成 Arial，
+  文案宽度差 6px、父容器跟着窄。补 `button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit }`。
+- **粘贴图自带的 alt 被丢掉**：本地化外链图时只认素材库上的 alt，粘贴里写好的 `alt="hero"` 落成
+  「待确认」，导出被 `E-ALT` 拦住。现在若引用该资产的 `img` 自带非空 `alt`，直接认下并标 `confirmed`，
+  只在资产上已有另一句手写 alt 时报 `W-ALT-CONFLICT`。
+- `W-TW-UNDEFINED` 误报第三方自定义类（`body-font` / `title-font`）：判据从「颜色 token 是否在调色板」
+  改成「这个类有没有生成规则」，并跳过 `wp-` 编辑器命名空间；消息按「颜色调色板」与「没有生成规则」分开说。
 
 ## [0.3.1] - 2026-12-09
 

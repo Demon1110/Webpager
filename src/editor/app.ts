@@ -17,7 +17,7 @@ import { UndoManager } from './api/undo';
 import { AssetRepository } from './assets/assetRepository';
 import { idbBlobStore, memoryBlobStore } from './assets/blobStore';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
-import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
+import { authoredAlt, collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, clampInto, type SpotReason } from './canvas/spots';
 import type { CrdtSync } from './collab/bridge';
 import type { PresenceChannel } from './collab/presence';
@@ -5127,6 +5127,9 @@ export class EditorApp {
           continue;
         }
         const { meta, blob } = outcome.asset;
+        // 粘贴进来的图自带 alt 就是作者写的描述：直接认下来，别让 E-ALT 再拦一次
+        const authored = authoredAlt(this.project, targets.filter((item) => item.src === src));
+        if (authored) Object.assign(meta, { alt: authored, altStatus: 'confirmed' as const });
         this.project.assets[meta.id] = meta;
         this.assetBytes.set(meta.id, new Uint8Array(await blob.arrayBuffer()));
         for (const target of targets.filter((item) => item.src === src)) {
@@ -5134,9 +5137,9 @@ export class EditorApp {
           const node = page ? findNode(page.root, target.nodeId) : null;
           if (!node || node.kind !== 'element') continue;
           const clone = structuredClone(node);
-          // 粘贴元素自带 alt 与新建资产 alt 不一致：资产 alt 是真源，这里只记 W-ALT-CONFLICT
+          // 资产上已经有手写 alt 时，粘贴带的 alt 只记 W-ALT-CONFLICT（资产 alt 是真源）
           const inheritedAlt = (node.attrs['alt'] ?? '').trim();
-          if (inheritedAlt && meta.alt.trim() && inheritedAlt !== meta.alt.trim()) {
+          if (inheritedAlt && !authored && meta.alt.trim() && inheritedAlt !== meta.alt.trim()) {
             this.recordPasteWarnings([
               {
                 code: 'W-ALT-CONFLICT',

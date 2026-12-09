@@ -23,6 +23,7 @@ p, figure, blockquote, dl, dd { margin: 0; }
 ul, ol { list-style: none; margin: 0; padding: 0; }
 a { color: inherit; text-decoration: inherit; }
 img, svg, video { display: block; max-width: 100%; height: auto; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 button { background: transparent; cursor: pointer; }
 .wp-page { width: 100%; }
 ${THEME_TOGGLE_CSS}
