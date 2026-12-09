@@ -11,6 +11,7 @@ import { panelManager } from '../src/editor/ui/panels';
 import { IconifyClient, IconifyError, parseIconId } from '../src/editor/plugins/icons/api';
 import type { IconCacheArea, IconCacheStore } from '../src/editor/plugins/icons/cache';
 import { iconsPlugin } from '../src/editor/plugins/icons';
+import { parseSvgBody } from '../src/editor/plugins/icons/svg';
 
 const apps: EditorApp[] = [];
 
@@ -320,6 +321,28 @@ describe('IconifyClient', () => {
   });
 });
 
+describe('图标主体 → 节点规格（svg.ts）', () => {
+  it('多图形与嵌套组都保留结构，外层尺寸交给调用方', () => {
+    const specs = parseSvgBody(
+      '<path width="10" height="10" fill="currentColor" d="M0 0h4v4H0z"></path><g stroke="currentColor" stroke-width="2"><circle cx="4" cy="4" r="2"></circle></g>'
+    );
+    expect(specs).toHaveLength(2);
+    expect(specs[0]!.tag).toBe('path');
+    expect(specs[0]!.attrs.d).toBe('M0 0h4v4H0z');
+    expect(specs[0]!.attrs.width).toBeUndefined();
+    expect(specs[1]!.tag).toBe('g');
+    expect(specs[1]!.attrs['stroke-width']).toBe('2');
+    expect(specs[1]!.children[0]!.tag).toBe('circle');
+    expect(specs[1]!.children[0]!.attrs.cx).toBe('4');
+  });
+
+  it('丢掉 xlink:* 与外层 xmlns，空 body 返回空数组', () => {
+    const specs = parseSvgBody('<use xlink:href="#a" xmlns="http://www.w3.org/2000/svg"></use>');
+    expect(specs[0]!.attrs).toEqual({});
+    expect(parseSvgBody('   ')).toEqual([]);
+  });
+});
+
 describe('图标插件（面板 + 插入）', () => {
   it('注册面板、命令与顶栏按钮', async () => {
     const { app } = mount(makeFetch().fetchImpl);
@@ -337,24 +360,33 @@ describe('图标插件（面板 + 插入）', () => {
     expect(result.ids).toEqual(['mdi:home', 'tabler:home']);
   });
 
-  it('icons:insert 落成 `<img assetId>`，alt 由素材库确认', async () => {
+  it('icons:insert 落成原生 `<svg>` 节点（不是 img，也不进素材库）', async () => {
     const { app } = mount(makeFetch().fetchImpl);
     await settle(app);
-    const nodeId = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home', size: 20 });
+    const nodeId = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home', size: 20, color: '#ff0000' });
     expect(nodeId).toBeTruthy();
     const node = app.Nodes.get(nodeId!)!;
     expect(node.kind).toBe('element');
     if (node.kind !== 'element') return;
-    expect(node.tag).toBe('img');
-    expect(node.assetId).toBeTruthy();
+    expect(node.tag).toBe('svg');
+    expect(node.assetId).toBeUndefined();
     expect(node.attrs?.width).toBe('20');
-    const asset = app.Assets.get(node.assetId!)!;
-    expect(asset.mime).toBe('image/svg+xml');
-    expect(asset.altStatus).toBe('confirmed');
-    expect(asset.alt).toBe('home');
+    expect(node.attrs?.height).toBe('20');
+    expect(node.attrs?.viewBox).toBe('0 0 24 24');
+    // 颜色走 CSS：图形里保留 currentColor，颜色挂在这一层
+    expect(node.inlineStyle?.color).toBe('#ff0000');
+    // 图形是**子节点**，不是一坨字符串：能单独选中、加类名
+    const children = node.children ?? [];
+    expect(children).toHaveLength(1);
+    const path = children[0];
+    expect(path.kind === 'element' && path.tag).toBe('path');
+    if (path.kind !== 'element') return;
+    expect(path.attrs.fill).toBe('currentColor');
+    // 素材库里不该多出东西
+    expect(app.Assets.list()).toHaveLength(0);
   });
 
-  it('插入到当前选中的容器里；选中图片时退回页面根', async () => {
+  it('插入到当前选中的容器里；选中 svg 图标时退回页面根', async () => {
     const { app } = mount(makeFetch().fetchImpl);
     await settle(app);
     const section = app.Nodes.add('section', undefined, undefined, undefined, { classList: ['hero'] })!;
@@ -362,7 +394,7 @@ describe('图标插件（面板 + 插入）', () => {
     const inside = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home' });
     expect(app.Nodes.parent(inside!)?.id).toBe(section.id);
 
-    // 选中刚插进去的 img（leaf），下一次应该落到页面根
+    // 选中刚插进去的 svg（装不下子节点的图形），下一次应该落到页面根
     app.Selection.set(inside!);
     const outside = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home', size: 32 });
     expect(app.Nodes.parent(outside!)?.id).not.toBe(section.id);
@@ -397,7 +429,7 @@ describe('图标插件（面板 + 插入）', () => {
     const first = pane.querySelector<HTMLElement>('.wp-icons-item[data-icon="mdi:home"]')!;
     first.click();
     await vi.waitFor(() => {
-      expect(app.Nodes.getElements().some((node) => node.tag === 'img')).toBe(true);
+      expect(app.Nodes.getElements().some((node) => node.tag === 'svg')).toBe(true);
     });
 
     // 左栏重建（同一个节点重新挂回去）后，过滤词与结果都应该还在

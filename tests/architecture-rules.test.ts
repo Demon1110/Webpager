@@ -158,7 +158,9 @@ describe('文件体积预算', () => {
     //   高亮与面板本体在 ui/collabLayer.ts，这里只留「谁来画、什么时候画」）
     // 就地改字：+38（双击绑定、`inlineTextTarget` 判定、previewText/commitText 抽成私有方法
     //   供检查器与画布共用；DOM 与键盘在 ui/inlineText.ts，这里只有「接哪、能不能改」）
-    'editor/app.ts': 5358,
+    // 图标拖拽：+12（`startDrag` 扩展点 + `drop()` 里 custom 分支；落点算法仍在 dnd/dragController.ts，
+    //   插件只需在 onDrop 里写模型，不必各自造一套拖拽）
+    'editor/app.ts': 5371,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,

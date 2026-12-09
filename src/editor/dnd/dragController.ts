@@ -41,8 +41,15 @@ export interface DropTarget {
   slot?: string;
 }
 
+/** 落点（去掉 path 细节后的形态），插件自定义拖拽用它 */
+export interface DropSpot {
+  parentId: string;
+  index: number;
+  slot?: string;
+}
+
 export interface DragPayload {
-  kind: 'fragment' | 'component' | 'node';
+  kind: 'fragment' | 'component' | 'node' | 'custom';
   fragmentId?: string;
   /** 组件块类型 id（`data-component`） */
   componentType?: string;
@@ -51,6 +58,11 @@ export interface DragPayload {
   label?: string;
   /** 跟随光标的图标 HTML（片段卡片缩略图） */
   icon?: string;
+  /**
+   * `kind: 'custom'`：插件自带内容（例如图标面板拖一个 SVG 进来）。
+   * 落点时由发起方自己写模型，编辑器只负责算位置。
+   */
+  onDrop?: (spot: DropSpot) => void;
 }
 
 export interface DragControllerOptions {

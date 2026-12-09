@@ -32,6 +32,11 @@ export interface IconPanelOptions {
   /** 默认浏览哪个集合，默认 `mdi` */
   defaultPrefix: string;
   onInsert(id: string, options: { size: number; color: string }): Promise<string | null>;
+  /**
+   * 按下图标时开始一次拖拽（点一下仍然是插入）。
+   * `preview` 是当前瓦片的预览图（`data:` URI），拿来做跟随光标的图标。
+   */
+  onDragStart?(event: PointerEvent, id: string, preview: string): void;
 }
 
 export interface IconPanelHandle {
@@ -40,6 +45,9 @@ export interface IconPanelHandle {
   focus(): void;
   /** 首次挂到左栏时调用：按需拉一次默认集合的名字表（不重复请求） */
   ensureLoaded(): void;
+  /** 当前选的尺寸 / 颜色（拖拽落点由外部异步插入时读它） */
+  size(): number;
+  color(): string;
 }
 
 const FILTER_DEBOUNCE = 200;
@@ -103,7 +111,8 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
         button.type = 'button';
         button.className = 'wp-icons-item';
         button.dataset.icon = icon.id;
-        button.title = `${icon.id} · 点击插入`;
+        button.draggable = false;
+        button.title = `${icon.id} · 点击插入，拖到画布指定位置`;
         button.setAttribute('aria-label', `插入图标 ${icon.id}`);
         const img = document.createElement('img');
         img.src = client.dataUri(icon, { size: PREVIEW_SIZE });
@@ -289,7 +298,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
   });
   colorInput.addEventListener('change', () => {
     state.color = colorInput.value;
-    // 颜色烤在字节里：当前这一屏重取（客户端按 id+颜色 缓存，切回来不会重复请求）
+    // 只影响预览与「之后插入的图标」：已插入的 svg 用 currentColor，改它的 color 就够，不必重画
     if (state.prefix) void paintSlice();
     else if (state.query.trim()) void runServerSearch();
   });
@@ -297,10 +306,39 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     state.shown = Math.min(state.shown + limit, state.matched.length);
     void paintSlice();
   });
-  // 事件委托：网格会被整体替换，逐个绑监听会随图标数量上涨
+  // 事件委托：网格会被整体替换，逐个绑监听会随图标数量上涨。
+  // 同一个手势既可能是「点一下插入」，也可能是「拖到画布」：按下就开始拖（移动超过 4px 才算），
+  // 松手时没动过才当成点击——否则拖完会多插一个。
+  let press: { id: string; x: number; y: number; moved: boolean } | null = null;
+  grid.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-icon]');
+    const id = button?.dataset.icon;
+    if (!id || !options.onDragStart) return;
+    press = { id, x: event.clientX, y: event.clientY, moved: false };
+    options.onDragStart(event, id, button.querySelector('img')?.src ?? '');
+  });
+  const trackMove = (event: PointerEvent): void => {
+    if (!press || press.moved) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press.moved = true;
+  };
+  const releasePress = (): void => {
+    const current = press;
+    // click 会在 pointerup 之后同步派发，这里等一拍再清，好让 click 知道「这次是拖不是点」
+    setTimeout(() => {
+      if (press === current) press = null;
+    }, 0);
+  };
+  window.addEventListener('pointermove', trackMove);
+  window.addEventListener('pointerup', releasePress);
+  window.addEventListener('pointercancel', releasePress);
+
   grid.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-icon]');
-    if (button?.dataset.icon) void insert(button.dataset.icon);
+    const id = button?.dataset.icon;
+    if (!id) return;
+    if (press?.moved) return; // 刚才是拖动，落点由画布那边处理
+    void insert(id);
   });
 
   return {
@@ -312,7 +350,9 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     ensureLoaded() {
       if (state.loaded || state.prefix === '') return;
       void loadCollection(state.prefix);
-    }
+    },
+    size: () => state.size,
+    color: () => state.color
   };
 }
 

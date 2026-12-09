@@ -6,14 +6,15 @@
  * 1. **默认浏览，不空等输入**。打开面板先拉 `mdi` 的**名字表**（`/collection?prefix=mdi`，只有名字，
  *    七千多个约 100KB），首屏再批量取 48 个图形；输入框改成**本地过滤**，边打边筛不发搜索请求。
  *    名字表在面板第一次真正显示时才拉，没打开过面板的宿主不会平白多一次请求。
- * 2. **图标就是素材**。插入产物是 `<img assetId>`，字节进素材库（SHA-256 去重 + IndexedDB / 远端 OSS），
- *    导出时按素材内联真字节。不做「存个 URL 让产物去外网取图」——那样导出物离线就散架。
+ * 2. **插入的是原生 `<svg>`**。一个 `<svg>` 节点 + 每个图形一个子节点，保留 Iconify 的原始 `path/circle/...`，
+ *    不做「转成 img 走素材库」的格式转换——用户在画布上能单独选中某一段、能加类名、能导出成内联 SVG。
  * 3. **不引 Iconify 运行时**。名字表、图形主体各一类 HTTP（见 `api.ts`），拼出的 `<svg>` 自包含。
- * 4. **颜色在本地替换**。`currentColor` 在 `<img>` 里没有继承上下文，而 Iconify 的批量 JSON 端点
- *    并不接受 `color` 参数（实测仍回 `currentColor`），所以由我们落地前把 `fill`/`stroke` 里的
- *    `currentColor` 换成选定颜色；同图标不同颜色 = 素材库里两条记录，去重只对「同色同尺寸」生效。
- * 5. **尺寸走节点属性**。`<img>` 带 `width/height`，导出前后都不跳版；需要响应式时再在样式面板改。
+ * 4. **颜色走 CSS 继承**。body 里的 `currentColor` 原样保留，颜色写在 `<svg>` 节点的 `color` 内联样式上，
+ *    子节点继承；换色不用重新请求、也不会在模型里多一份副本。
+ * 5. **尺寸走节点属性**。`<svg>` 带 `width/height`（按图标原始宽高比换算），导出前后都不跳版。
  * 6. **`全部集合` 退回服务端搜索**。全部集合没有名字表可列，只能输入即搜（`/search`）。
+ * 7. **点击和拖拽共用一个手势**。拖到画布指定位置时走画布的落点算法（插入线 / 自动滚动 / Esc 取消），
+ *    由 `editor.startDrag({ kind: 'custom', onDrop })` 这一层扩展点接住。
  *
  * 默认不启用；宿主这样接：
  * ```ts
@@ -22,10 +23,11 @@
  */
 import type { EditorApp } from '../../app';
 import { definePlugin } from '../../core/plugins';
-import { importSvgFile } from '../../assets/importAsset';
-import { IconifyClient, type IconCacheTtl } from './api';
+import type { Node } from '../../model/types';
+import { IconifyClient, type IconCacheTtl, type IconifyIcon } from './api';
 import { idbIconCache, memoryIconCache, type IconCacheStore } from './cache';
 import { createIconPanel, type IconCollectionTab, type IconPanelHandle } from './panel';
+import { parseSvgBody } from './svg';
 
 export interface IconsPluginOptions {
   /** 左栏面板名（也可用于 i18n 覆盖） */
@@ -148,32 +150,64 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       return LEAF_TAGS.has(node.tag.toLowerCase()) ? undefined : node.id;
     };
 
-    const insertIcon = async (id: string, opts: { size: number; color: string }): Promise<string | null> => {
+    /** Iconify 的 body → 真节点树：`<svg>` 一个节点 + 每个图形一个子节点 */
+    const buildSvgNodes = (icon: IconifyIcon): Node[] => {
+      const build = (spec: ReturnType<typeof parseSvgBody>[number]): Node =>
+        editor.Nodes.create({
+          tag: spec.tag,
+          attrs: spec.attrs,
+          children: spec.children.map(build)
+        });
+      return parseSvgBody(icon.body).map(build);
+    };
+
+    /**
+     * 插入图标 = 往模型里塞一个原生 `<svg>`（不是 `<img>`，不做格式转换）。
+     *
+     * 颜色不烤进字节：图形里保留 `currentColor`，颜色写到 svg 节点的 `color` 内联样式上，
+     * 子节点自动继承——所以在样式面板改颜色、加 `text-indigo-500` 之类的类名都能生效，
+     * 也不会因为换色在模型里多出一份副本。
+     */
+    const insertIcon = async (
+      id: string,
+      opts: { size: number; color: string },
+      spot?: { parentId: string; index: number; slot?: string }
+    ): Promise<string | null> => {
       if (!editor.mode.canWrite()) {
         editor.notify('只读模式下不能插入图标');
         return null;
       }
-      const [icon] = await client.icons([id], { color: opts.color });
+      const [icon] = await client.icons([id]);
       if (!icon) throw new Error(`Iconify 上没有这个图标：${id}`);
-      const markup = client.svg(icon, { size: opts.size });
-      const result = await editor.Assets.add(
-        importSvgFile(new File([markup], `${icon.prefix}-${icon.name}.svg`, { type: 'image/svg+xml' }))
+      const ratio = icon.width > 0 && icon.height > 0 ? icon.width / icon.height : 1;
+      const height = Math.max(1, Math.round(opts.size));
+      const width = Math.max(1, Math.round(height * ratio));
+      const node = editor.Nodes.add(
+        'svg',
+        spot?.parentId ?? targetParent(),
+        spot?.slot,
+        spot?.index,
+        {
+          attrs: {
+            viewBox: `0 0 ${icon.width || 24} ${icon.height || 24}`,
+            width: String(width),
+            height: String(height),
+            'aria-hidden': 'true',
+            focusable: 'false'
+          },
+          classList: ['inline-block', 'align-middle'],
+          // 图形里是 currentColor，颜色挂在这一层就够，换色不用改字节
+          inlineStyle: { color: opts.color },
+          children: buildSvgNodes(icon),
+          name: `图标 ${icon.id}`
+        }
       );
-      const asset = result.asset;
-      const alt = icon.name.replace(/^([a-z0-9]+-)?/i, '').replace(/-/g, ' ') || icon.name;
-      if (asset.alt !== alt) editor.Assets.update(asset.id, { alt });
-      const node = editor.Nodes.add('img', targetParent(), undefined, undefined, {
-        assetId: asset.id,
-        attrs: { alt, width: String(opts.size), height: String(opts.size) },
-        classList: ['inline-block', 'align-middle'],
-        name: `图标 ${icon.id}`
-      });
       if (!node) {
         editor.notify('插入失败：当前位置不接受子节点，先选中一个容器');
         return null;
       }
       editor.Selection.set(node.id);
-      editor.notify(result.deduped ? '这个图标已在素材库（按内容去重），已插入' : '已插入图标');
+      editor.notify(`已插入 ${icon.id}`);
       return node.id;
     };
 
@@ -185,7 +219,20 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       defaultColor: options.defaultColor ?? '#111827',
       limit: options.limit ?? 48,
       defaultPrefix: options.defaultPrefix ?? 'mdi',
-      onInsert: insertIcon
+      onInsert: (id, opts) => insertIcon(id, opts),
+      onDragStart: (event, id, preview) => {
+        // 拖拽复用画布那一套落点算法：这里只声明「放下时插一个 svg 到这里」
+        editor.startDrag(event, {
+          kind: 'custom',
+          label: id,
+          icon: preview,
+          onDrop: (spot) => {
+            void insertIcon(id, { size: panel.size(), color: panel.color() }, spot).catch((error) => {
+              editor.notify(`插入图标失败：${error instanceof Error ? error.message : String(error)}`);
+            });
+          }
+        });
+      }
     });
 
     const open = (): void => {

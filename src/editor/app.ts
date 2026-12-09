@@ -2467,10 +2467,23 @@ export class EditorApp {
     this.render();
   }
 
+  /**
+   * 开始一次「外部内容拖进画布」（插件扩展点）：落点算法、插入线、Esc / 失焦取消都复用画布那一套，
+   * 插件（例如图标面板）只需在 `onDrop(spot)` 里往模型写内容，不必自己造一套拖拽。
+   */
+  startDrag(event: PointerEvent, payload: DragPayload): void {
+    if (!this.mode.canWrite()) return;
+    this.drag.start(event, payload);
+  }
+
   private drop(payload: DragPayload, target: { parentPath: string[]; index: number; slot?: string }): void {
     // slot 落点的 parentPath 末尾是 `slot:xxx` 标记，容器是它前面那个节点
     const containerId = target.parentPath.filter((segment) => !segment.startsWith('slot:')).at(-1);
     if (!containerId) return;
+    if (payload.kind === 'custom') {
+      payload.onDrop?.({ parentId: containerId, index: target.index, slot: target.slot });
+      return;
+    }
     if (payload.kind === 'component' && payload.componentType) {
       this.insertComponent(payload.componentType, containerId, target.index);
       return;

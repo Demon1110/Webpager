@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * 图标插件：真浏览器里走一遍「开面板 → 默认浏览 mdi → 输入过滤 → 点图标 → 画布上出现 img」。
+ * 图标插件：真浏览器里走一遍「开面板 → 默认浏览 mdi → 输入过滤 → 点图标 / 拖到画布 → 画布上出现原生 svg」。
  *
  * Iconify 走 `page.route` 打桩：真网络在 CI 里既慢又不稳，而这条链路要验的是
  * 「请求拼对 + 过滤只在本地 + 插入落到节点树」，不是 Iconify 自己靠不靠谱。
@@ -57,25 +57,80 @@ test.describe('图标库', () => {
     await page.click('.wp-icons-item[data-icon="mdi:home"]');
     await expect(page.locator('.wp-icons-status')).toContainText('已插入');
 
-    // 画布上的 img 必须是素材库那一份（assetId 存在、src 是本地 blob 或素材地址）
+    // 画布上的图标是原生 svg（不是 img，也不进素材库），图形在子节点里
     const info = await page.evaluate(() => {
       const app = (window as any).__wpEditor;
-      const img = Array.from(document.querySelectorAll<HTMLImageElement>('#wp-canvas img')).pop();
-      const id = img?.closest('[data-wp-id]')?.getAttribute('data-wp-id') ?? null;
+      const svg = Array.from(document.querySelectorAll<SVGSVGElement>('#wp-canvas svg')).pop();
+      const id = svg?.closest('[data-wp-id]')?.getAttribute('data-wp-id') ?? null;
       const node = id ? app.Nodes.get(id) : null;
       return {
         tag: node?.tag ?? null,
         assetId: node?.assetId ?? null,
         width: node?.attrs?.width ?? null,
-        alt: node?.attrs?.alt ?? null,
-        hasSrc: Boolean(img?.getAttribute('src'))
+        viewBox: node?.attrs?.viewBox ?? null,
+        color: node?.inlineStyle?.color ?? null,
+        childTags: (node?.children ?? []).map((child: any) => child.tag),
+        domChildren: svg ? svg.children.length : 0,
+        imgCount: document.querySelectorAll('#wp-canvas img').length
       };
     });
-    expect(info.tag).toBe('img');
-    expect(info.assetId).toBeTruthy();
+    expect(info.tag).toBe('svg');
+    expect(info.assetId).toBeNull();
     expect(info.width).toBe('24');
-    expect(info.alt).toBe('home');
-    expect(info.hasSrc).toBe(true);
+    expect(info.viewBox).toBe('0 0 24 24');
+    expect(info.color).toBeTruthy();
+    expect(info.childTags).toEqual(['path']);
+    expect(info.domChildren).toBe(1);
+    expect(info.imgCount).toBe(0);
+  });
+
+  test('把图标拖到画布指定位置：落在该容器的落点下标上，且不会再被 click 多插一个', async ({ page }) => {
+    await stubIconify(page);
+    await boot(page);
+
+    // 先准备一个容器，拖到它的下边缘
+    await page.evaluate(() => (window as any).__wpEditor.runCommand('fragment:insert', { fragmentId: 'text-block' }));
+    const targetId = await page.evaluate(
+      () => document.querySelector<HTMLElement>('#wp-canvas .wp-page > [data-wp-id]')!.dataset.wpId!
+    );
+    const targetBox = (await page.locator(`#wp-canvas [data-wp-id="${targetId}"]`).boundingBox())!;
+
+    await page.click('[data-panel-tab="icons"]');
+    const tile = page.locator('.wp-icons-item[data-icon="mdi:home"]');
+    await expect(tile).toBeVisible();
+    const tileBox = (await tile.boundingBox())!;
+
+    // 手动走一遍指针序列：按下 → 分步移动到容器中间（中心带 = 放进这个容器）→ 松手
+    const from = { x: tileBox.x + tileBox.width / 2, y: tileBox.y + tileBox.height / 2 };
+    const to = { x: targetBox.x + targetBox.width / 2, y: targetBox.y + targetBox.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let step = 1; step <= 10; step += 1) {
+      await page.mouse.move(from.x + ((to.x - from.x) * step) / 10, from.y + ((to.y - from.y) * step) / 10);
+    }
+    await page.mouse.up();
+
+    const info = await page.evaluate(() => {
+      const app = (window as any).__wpEditor;
+      const svgs = Array.from(document.querySelectorAll('#wp-canvas svg'));
+      const id = svgs.at(-1)?.closest('[data-wp-id]')?.getAttribute('data-wp-id') ?? null;
+      const node = id ? app.Nodes.get(id) : null;
+      // 落点可能是这个容器本身，也可能是它内部更贴手的子容器：把祖先链一起带出来
+      const ancestors: string[] = [];
+      let cursor = id ? app.Nodes.parent(id) : null;
+      while (cursor) {
+        ancestors.push(cursor.id);
+        cursor = app.Nodes.parent(cursor.id);
+      }
+      return {
+        count: svgs.length,
+        tag: node?.tag ?? null,
+        ancestors
+      };
+    });
+    expect(info.tag).toBe('svg');
+    expect(info.count).toBe(1); // 拖完不会再被 click 补一个
+    expect(info.ancestors).toContain(targetId);
   });
 
   test('面板重绘（切走再切回）后过滤词与结果都还在', async ({ page }) => {
