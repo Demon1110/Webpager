@@ -18,7 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        # 只跑 Node 22 / 24：jsdom 31 依赖的 undici 8 要求 Node >= 22.19，
+        # Node 20 上 64 个 jsdom 测试文件全在 import 阶段就抛 TypeError。
+        # 这个版本轴管的是**开发工具链**，产物本身跑在浏览器里，所以不去为 Node 20 钉死依赖。
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
 
