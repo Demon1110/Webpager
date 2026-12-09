@@ -20,6 +20,11 @@
 - **img 的两种来源**：检视器「图片」段可以在「从素材库选」与「手填链接」之间切换——填链接会清掉
   `assetId` 并把 alt 继承到 `attrs.alt`，选素材则清掉手填链接；手填链接的图也支持「标为装饰性」
   （`alt=""` + `role="presentation"`）。
+- **画布内直接改字（所见即所得）**：双击画布上的文字就能就地编辑，所见即所得地敲，
+  Enter / 失焦提交，Esc 放弃这次输入；整次编辑只记一条撤销。粘贴自动转纯文本，
+  编辑期间点画布不会把文字重绘掉。只有「恰好一个文本子节点」的节点才能就地改——
+  含 `<br>` 或嵌套标签的（粘贴来的 Tailwind 标题就是这样）会提示去右侧「文字」面板，
+  因为文本模型里一个文本节点就是一个字符串，没有换行这回事。
 - 新增公开导出：`AssetRepository` / `memoryAssetRepository` / `idbBlobStore` / `memoryBlobStore` /
   `httpAssetStorage` / `contentHash` / `EditorAssetOptions`。
 - **「类名 · Tailwind」输入框带补全**：敲前缀就列出候选（含中文说明），最多 10 条，↑↓ 选、

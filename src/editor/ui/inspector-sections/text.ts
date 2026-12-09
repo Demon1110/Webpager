@@ -28,6 +28,7 @@ export function textHtml(host: TextHost): string {
   if (!child) return '';
   return `<details class="wp-section" open><summary>${host.t('section.text')}</summary><div class="wp-section-body">
     <textarea class="wp-textarea" rows="3" data-text-node="${child.id}">${escapeHtml(child.text)}</textarea>
+    <span class="wp-empty-hint">${host.t('也可以直接双击画布上的这段文字改：Enter 提交，Esc 放弃。')}</span>
   </div></details>`;
 }
 

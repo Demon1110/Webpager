@@ -193,6 +193,20 @@
     outline-offset: -2px;
   }
 
+  /* 就地改字：编辑中的这一段给实线主色 + 文本光标，不改变盒模型（outline 不占位）。
+     ::selection 调深一点，选中几个字也看得清。 */
+  .wp-canvas .wp-inline-edit {
+    outline: 2px solid var(--wp-primary);
+    outline-offset: -2px;
+    cursor: text;
+    caret-color: var(--wp-primary);
+  }
+
+  .wp-canvas .wp-inline-edit::selection,
+  .wp-canvas .wp-inline-edit *::selection {
+    background: rgba(13, 148, 136, 0.24);
+  }
+
   .wp-canvas-empty {
     display: grid;
     place-items: center;

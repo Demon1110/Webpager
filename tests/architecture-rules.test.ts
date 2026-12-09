@@ -156,7 +156,9 @@ describe('文件体积预算', () => {
     // 协作撤销：+13（announceHistory 接线；冲突过滤与广播都在 collab/bridge.ts）
     // 协作可视化：+95（attachPresence / paintCollab / collabLabel 三处接线；
     //   高亮与面板本体在 ui/collabLayer.ts，这里只留「谁来画、什么时候画」）
-    'editor/app.ts': 5317,
+    // 就地改字：+38（双击绑定、`inlineTextTarget` 判定、previewText/commitText 抽成私有方法
+    //   供检查器与画布共用；DOM 与键盘在 ui/inlineText.ts，这里只有「接哪、能不能改」）
+    'editor/app.ts': 5358,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,

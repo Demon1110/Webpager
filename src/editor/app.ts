@@ -110,6 +110,7 @@ import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } 
 import { bindAssetUrlIntake } from './ui/assetIntake';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
 import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header';
+import { bindInlineText } from './ui/inlineText';
 import { ICON } from './ui/icons';
 import {
     elementInspectorHtml,
@@ -123,7 +124,7 @@ import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
 import { bindImageSection } from './ui/inspector-sections/image';
-import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
+import { bindText, soleTextChild, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { imagePickerHtml } from './ui/imagePicker';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
@@ -324,6 +325,8 @@ export class EditorApp {
   private imageReplaceTarget: string | null = null;
   private readonly drag: DragController;
   private offCanvasDrag: (() => void) | null = null;
+  /** 画布内双击改字的绑定（`ui/inlineText.ts`） */
+  private offInlineText: (() => void) | null = null;
   private viewport = 0;
   /** 当前画布尺寸档：`auto` 或设备管理器里的设备 id */
   private viewportId = 'auto';
@@ -1246,6 +1249,8 @@ export class EditorApp {
     if (this.lifecycle.is('destroyed')) return;
     this.offCanvasDrag?.();
     this.offCanvasDrag = null;
+    this.offInlineText?.();
+    this.offInlineText = null;
     this.offDevices();
     this.offPanels();
     void this.plugins.runHook('destroy');
@@ -1848,6 +1853,8 @@ export class EditorApp {
     this.bindViewportButtons();
 
     this.canvas.addEventListener('click', (event) => {
+      // 正在就地改字：点进来是挪光标，别把它重绘掉
+      if ((event.target as HTMLElement).closest('[contenteditable="true"]')) return;
       // 明暗切换按钮：只切画布预览，不参与选中
       if ((event.target as HTMLElement).closest('.wp-theme-toggle')) {
         event.preventDefault();
@@ -1882,6 +1889,14 @@ export class EditorApp {
         this.selectedId = nodeId;
       },
       onStart: (event, nodeId) => this.drag.start(event, { kind: 'node', nodeId })
+    });
+
+    // 双击画布上的文字就地改：Enter / 失焦提交，Esc 放弃（见 ui/inlineText.ts）
+    this.offInlineText = bindInlineText({
+      canvas: this.canvas,
+      resolve: (nodeId) => this.inlineTextTarget(nodeId),
+      commit: (nodeId, textId, value) => this.commitTextNode(nodeId, textId, value),
+      onEmpty: () => this.toast('文字不能留空，已还原')
     });
 
     const jsonInput = this.must<HTMLInputElement>('#wp-file-json');
@@ -4494,25 +4509,51 @@ export class EditorApp {
     return {
       t: (path, params) => this.t(path, params),
       node,
-      previewText: (nodeId, textId, value) => {
-        const live = this.nodeOf(nodeId);
-        if (!live || live.kind !== 'element' || !live.children) return;
-        const child = live.children.find((item) => item.id === textId);
-        if (child && child.kind === 'text') child.text = value;
-        this.renderCanvas();
-        this.persist();
-      },
-      commitText: (nodeId, textId, value) => {
-        this.updateNode(
-          nodeId,
-          (clone) => {
-            const child = clone.children?.find((item) => item.id === textId);
-            if (child && child.kind === 'text') child.text = value;
-          },
-          true
-        );
-      }
+      previewText: (nodeId, textId, value) => this.previewTextNode(nodeId, textId, value),
+      commitText: (nodeId, textId, value) => this.commitTextNode(nodeId, textId, value)
     };
+  }
+
+  /** 输入中的实时预览：改内存 + 只重绘画布，不记撤销 */
+  private previewTextNode(nodeId: string, textId: string, value: string): void {
+    const live = this.nodeOf(nodeId);
+    if (!live || live.kind !== 'element' || !live.children) return;
+    const child = live.children.find((item) => item.id === textId);
+    if (child && child.kind === 'text') child.text = value;
+    this.renderCanvas();
+    this.persist();
+  }
+
+  private commitTextNode(nodeId: string, textId: string, value: string): void {
+    this.updateNode(
+      nodeId,
+      (clone) => {
+        const child = clone.children?.find((item) => item.id === textId);
+        if (child && child.kind === 'text') child.text = value;
+      },
+      true
+    );
+  }
+
+  /**
+   * 画布上能不能就地改字：只有「恰好一个文本子节点」的节点才行。
+   * 含 `<br>` 或嵌套标签的（Tailwind 片段的标题就是这样）提示去右侧面板——
+   * 文本模型只有一个字符串，硬拆会丢结构。
+   */
+  private inlineTextTarget(nodeId: string): { textId: string; text: string } | null {
+    if (!this.mode.canWrite()) return null;
+    const node = this.nodeOf(nodeId);
+    if (!node || node.kind !== 'element') return null;
+    if (node.locked) {
+      this.toast('该图层已锁定，先在右侧「图层」里解锁');
+      return null;
+    }
+    const child = soleTextChild(node);
+    if (!child) {
+      this.toast('这个节点不是纯文字（含标签或结构），在右侧「文字」面板里改');
+      return null;
+    }
+    return child ? { textId: child.id, text: child.text } : null;
   }
 
   /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */
