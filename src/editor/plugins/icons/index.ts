@@ -1,14 +1,19 @@
 /**
- * 在左栏放一个「图标」面板：搜 Iconify → 预览 → 点一下插入页面。
+ * 在左栏放一个「图标」面板：打开即浏览集合全部图标，输入框本地过滤，点一下插入页面。
  *
  * 设计取舍（对应 `grapesjs-icons` 的思路，但走本项目自己的插件机制）：
  *
- * 1. **图标就是素材**。插入产物是 `<img assetId>`，字节进素材库（SHA-256 去重 + IndexedDB / 远端 OSS），
+ * 1. **默认浏览，不空等输入**。打开面板先拉 `mdi` 的**名字表**（`/collection?prefix=mdi`，只有名字，
+ *    七千多个约 100KB），首屏再批量取 48 个图形；输入框改成**本地过滤**，边打边筛不发搜索请求。
+ *    名字表在面板第一次真正显示时才拉，没打开过面板的宿主不会平白多一次请求。
+ * 2. **图标就是素材**。插入产物是 `<img assetId>`，字节进素材库（SHA-256 去重 + IndexedDB / 远端 OSS），
  *    导出时按素材内联真字节。不做「存个 URL 让产物去外网取图」——那样导出物离线就散架。
- * 2. **不引 Iconify 运行时**。搜索与图标主体各一次 HTTP（见 `api.ts`），拼出的 `<svg>` 自包含。
- * 3. **颜色烤进字节**。`currentColor` 在 `<img>` 里没有继承上下文，所以按用户选的颜色由 API 直接替换，
- *    同一图标不同颜色 = 素材库里两条记录，去重只对「同色同尺寸」生效。
- * 4. **尺寸走节点属性**。`<img>` 带 `width/height`，导出前后都不跳版；需要响应式时再在样式面板改。
+ * 3. **不引 Iconify 运行时**。名字表、图形主体各一类 HTTP（见 `api.ts`），拼出的 `<svg>` 自包含。
+ * 4. **颜色在本地替换**。`currentColor` 在 `<img>` 里没有继承上下文，而 Iconify 的批量 JSON 端点
+ *    并不接受 `color` 参数（实测仍回 `currentColor`），所以由我们落地前把 `fill`/`stroke` 里的
+ *    `currentColor` 换成选定颜色；同图标不同颜色 = 素材库里两条记录，去重只对「同色同尺寸」生效。
+ * 5. **尺寸走节点属性**。`<img>` 带 `width/height`，导出前后都不跳版；需要响应式时再在样式面板改。
+ * 6. **`全部集合` 退回服务端搜索**。全部集合没有名字表可列，只能输入即搜（`/search`）。
  *
  * 默认不启用；宿主这样接：
  * ```ts
@@ -31,8 +36,10 @@ export interface IconsPluginOptions {
   fetchImpl?: typeof fetch;
   /** 搜索一次展示多少个 */
   limit?: number;
-  /** 集合下拉；前缀为空串表示「全部」 */
+  /** 集合下拉；前缀为空串表示「全部集合」（走服务端搜索，不能浏览） */
   collections?: IconCollectionTab[];
+  /** 打开面板时默认浏览哪个集合 */
+  defaultPrefix?: string;
   sizes?: number[];
   defaultSize?: number;
   defaultColor?: string;
@@ -47,14 +54,14 @@ const ICON_GLYPH = `<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height=
 const LEAF_TAGS = new Set(['img', 'input', 'br', 'hr', 'textarea', 'select', 'svg', 'path', 'video', 'audio']);
 
 const DEFAULT_COLLECTIONS: IconCollectionTab[] = [
-  { id: '', label: '全部集合' },
   { id: 'mdi', label: 'Material (mdi)' },
   { id: 'tabler', label: 'Tabler' },
   { id: 'lucide', label: 'Lucide' },
   { id: 'ph', label: 'Phosphor' },
   { id: 'heroicons', label: 'Heroicons' },
   { id: 'material-symbols', label: 'Material Symbols' },
-  { id: 'simple-icons', label: 'Simple Icons（品牌）' }
+  { id: 'simple-icons', label: 'Simple Icons（品牌）' },
+  { id: '', label: '全部集合（搜索）' }
 ];
 
 const STYLES = `
@@ -87,6 +94,8 @@ const STYLES = `
 .wp-icons-item:focus-visible { outline: 2px solid var(--wp-ring); outline-offset: 1px; }
 .wp-icons-item img { width: 18px; height: 18px; display: block; pointer-events: none; }
 .wp-icons[data-busy="true"] .wp-icons-grid { opacity: .55; pointer-events: none; }
+.wp-icons-more { width: 100%; justify-content: center; font-size: 11.5px; }
+.wp-icons-more[hidden] { display: none; }
 `;
 
 export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
@@ -98,6 +107,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
     order: 8,
     limit: 48,
     collections: DEFAULT_COLLECTIONS,
+    defaultPrefix: 'mdi',
     sizes: [16, 20, 24, 32, 40],
     defaultSize: 24,
     defaultColor: '#111827',
@@ -152,6 +162,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       defaultSize: options.defaultSize ?? 24,
       defaultColor: options.defaultColor ?? '#111827',
       limit: options.limit ?? 48,
+      defaultPrefix: options.defaultPrefix ?? 'mdi',
       onInsert: insertIcon
     });
 
@@ -160,13 +171,17 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       panel.focus();
     };
 
-    // 同一块面板只挂一次；重绘时把同一个节点重新 append 回去（搜索状态因此不丢）
+    // 同一块面板只挂一次；重绘时把同一个节点重新 append 回去（浏览位置与过滤词因此不丢）。
+    // 名字表在「第一次真正显示到左栏」时才拉：没打开过面板的宿主不会平白多一次请求。
     editor.addPanel({
       id: PANEL_ID,
       label: options.label ?? '图标',
       icon: ICON_GLYPH,
       order: options.order ?? 8,
-      render: () => panel.element
+      render: () => {
+        panel.ensureLoaded();
+        return panel.element;
+      }
     });
 
     editor.commands.register('icons:open', { label: '打开图标面板', run: () => open() });

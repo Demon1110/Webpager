@@ -1,27 +1,32 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * 图标插件：真浏览器里走一遍「开面板 → 搜索 → 点图标 → 画布上出现 img」。
+ * 图标插件：真浏览器里走一遍「开面板 → 默认浏览 mdi → 输入过滤 → 点图标 → 画布上出现 img」。
  *
  * Iconify 走 `page.route` 打桩：真网络在 CI 里既慢又不稳，而这条链路要验的是
- * 「请求拼对 + 结果渲染 + 插入落到节点树」，不是 Iconify 自己靠不靠谱。
+ * 「请求拼对 + 过滤只在本地 + 插入落到节点树」，不是 Iconify 自己靠不靠谱。
  */
 
-const SEARCH_BODY = { icons: ['mdi:home', 'mdi:home-outline', 'tabler:home'], total: 42 };
-const COLLECTION_BODY = {
-  width: 24,
-  height: 24,
-  icons: {
-    home: { body: '<path d="M12 3 2 12h3v9h14v-9h3z"/>' },
-    'home-outline': { body: '<path d="M12 5 3.6 12.6H6V19h12v-6.4h2.4z"/>' }
-  }
-};
+const COLLECTION_NAMES = ['home', 'home-outline', 'menu', 'arrow-left'];
 
 async function stubIconify(page: Page): Promise<void> {
   await page.route('https://api.iconify.design/**', async (route) => {
-    const url = route.request().url();
-    const body = url.includes('/search?') ? SEARCH_BODY : COLLECTION_BODY;
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/collection')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ prefix: url.searchParams.get('prefix'), total: COLLECTION_NAMES.length, uncategorized: COLLECTION_NAMES })
+      });
+      return;
+    }
+    const names = (url.searchParams.get('icons') ?? '').split(',').filter(Boolean);
+    const icons = Object.fromEntries(names.map((name) => [name, { body: `<path d="M0 0" data-name="${name}"/>` }]));
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ width: 24, height: 24, icons })
+    });
   });
 }
 
@@ -32,19 +37,19 @@ async function boot(page: Page): Promise<void> {
 }
 
 test.describe('图标库', () => {
-  test('搜索后点图标，画布上出现带 assetId 的 img', async ({ page }) => {
+  test('打开面板就列出 mdi 图标，输入框本地过滤，点一下插入', async ({ page }) => {
     await stubIconify(page);
     await boot(page);
 
     await page.click('[data-panel-tab="icons"]');
-    const search = page.locator('.wp-icons-search');
-    await expect(search).toBeVisible();
+    // 不输入任何东西也有图标
+    await expect(page.locator('.wp-icons-item')).toHaveCount(COLLECTION_NAMES.length);
+    await expect(page.locator('.wp-icons-status')).toContainText('mdi');
 
+    const search = page.locator('.wp-icons-search');
     await search.fill('home');
-    await search.press('Enter');
-    const items = page.locator('.wp-icons-item');
-    await expect(items).toHaveCount(3);
-    await expect(page.locator('.wp-icons-status')).toContainText('42');
+    await expect(page.locator('.wp-icons-item')).toHaveCount(2);
+    await expect(page.locator('.wp-icons-status')).toContainText('命中 2 个');
 
     await page.click('.wp-icons-item[data-icon="mdi:home"]');
     await expect(page.locator('.wp-icons-status')).toContainText('已插入');
@@ -70,19 +75,18 @@ test.describe('图标库', () => {
     expect(info.hasSrc).toBe(true);
   });
 
-  test('面板重绘（切走再切回）后搜索词还在', async ({ page }) => {
+  test('面板重绘（切走再切回）后过滤词与结果都还在', async ({ page }) => {
     await stubIconify(page);
     await boot(page);
 
     await page.click('[data-panel-tab="icons"]');
     const search = page.locator('.wp-icons-search');
     await search.fill('home');
-    await search.press('Enter');
-    await expect(page.locator('.wp-icons-item')).toHaveCount(3);
+    await expect(page.locator('.wp-icons-item')).toHaveCount(2);
 
     await page.click('[data-panel-tab="library"]');
     await page.click('[data-panel-tab="icons"]');
     await expect(page.locator('.wp-icons-search')).toHaveValue('home');
-    await expect(page.locator('.wp-icons-item')).toHaveCount(3);
+    await expect(page.locator('.wp-icons-item')).toHaveCount(2);
   });
 });

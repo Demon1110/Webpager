@@ -7,11 +7,12 @@
  *
  * 两个端点：
  * - `GET {base}/search?query=&limit=&prefix=` → `{ icons: ["mdi:home", ...], total }`
- * - `GET {base}/{prefix}.json?icons=a,b&color=%23111827` → `{ icons: { a: { body, width, height } }, aliases }`
+ * - `GET {base}/collection?prefix=mdi` → 名字表（`uncategorized` + `categories` + `aliases`），浏览模式用
+ * - `GET {base}/{prefix}.json?icons=a,b` → `{ icons: { a: { body, width, height } }, aliases }`
  *
  * 拿 `body` 而不是 `{prefix}/{name}.svg` 的理由：
  * - 一次请求批量拿一屏图标（搜索 48 个 = 48 请求 vs 1 请求）；
- * - `body` 可以按插入时的尺寸重新包外壳，预览和最终产物同一份字形；
+ * - `body` 可以按插入时的尺寸重新包外壳，也可以把 `currentColor` 换成选定颜色；
  * - 预览走 `data:` URI，不额外发请求、不受 CORS 影响。
  */
 export interface IconifyIcon {
@@ -32,6 +33,14 @@ export interface IconifySearchResult {
   total: number;
   /** 实际用到的集合前缀，调试用 */
   prefix?: string;
+}
+
+export interface IconCollection {
+  prefix: string;
+  /** 可搜索的名字（含别名，按字母序） */
+  names: string[];
+  /** 该集合的真实图标数（别名不计入；面板文案用它） */
+  total: number;
 }
 
 export interface IconifyClientOptions {
@@ -75,6 +84,19 @@ interface CollectionPayload {
   aliases?: Record<string, { parent?: string; width?: number; height?: number }>;
 }
 
+/** `GET /collection?prefix=` 的返回：名字分散在 `uncategorized` 与各 `categories` 里 */
+interface CollectionListPayload {
+  prefix?: string;
+  total?: number;
+  uncategorized?: unknown;
+  categories?: Record<string, unknown>;
+  aliases?: Record<string, unknown>;
+}
+
+const ICON_NAME_RE = /^[a-z0-9][a-z0-9-]*$/i;
+
+const isIconName = (name: string): boolean => ICON_NAME_RE.test(name);
+
 export class IconifyClient {
   private readonly base: string;
   private readonly fetchImpl: typeof fetch;
@@ -82,6 +104,10 @@ export class IconifyClient {
   private readonly cacheSize: number;
   /** 插入顺序即淘汰顺序（够用的 LRU：命中时重新入队） */
   private readonly cache = new Map<string, unknown>();
+  /** 集合名表（mdi 七千多个名字 + 别名只拉一次；名字表很大且很稳定，不设上限） */
+  private readonly collectionCache = new Map<string, IconCollection>();
+  /** 已取过的主体，key = `id@color`；过滤时反复筛同一批图标不用再请求 */
+  private readonly iconCache = new Map<string, IconifyIcon>();
 
   constructor(options: IconifyClientOptions = {}) {
     this.base = (options.baseUrl ?? DEFAULT_BASE).replace(/\/+$/, '');
@@ -107,25 +133,75 @@ export class IconifyClient {
   }
 
   /**
-   * 批量取图标主体；`color` 会由 API 直接烤进 `fill`（`currentColor` 在 `<img>` 里没有继承上下文）。
-   * 请求失败 / 图标不存在都不抛：不存在的那条被跳过，调用方按返回顺序自己对应。
+   * 拉一个集合的**全部图标名**（不含图形主体），用于「默认浏览 + 输入即过滤」。
+   * `GET {base}/collection?prefix=mdi` 只回名字（mdi 七千多个约 100KB），
+   * 图形按当前可见的那一屏再批量取，不在打开面板时把整个集合的字节拉下来。
+   *
+   * 名字里**含别名**（mdi 有六千多个别名，`home-outline` 这种就是），因为用户按名字找图标时
+   * 别名同样是有效入口；`total` 只统计真实图标，避免文案把别名也算成图标。
+   */
+  async collection(prefix: string): Promise<IconCollection> {
+    const key = prefix.trim();
+    if (!key) return { prefix: '', names: [], total: 0 };
+    const cached = this.collectionCache.get(key);
+    if (cached) return cached;
+    const payload = await this.getJson<CollectionListPayload>(
+      `${this.base}/collection?prefix=${encodeURIComponent(key)}`
+    );
+    const names: string[] = [];
+    const push = (list: unknown, accept: (name: string) => boolean): void => {
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        if (typeof item === 'string' && accept(item) && !names.includes(item)) names.push(item);
+      }
+    };
+    push(payload.uncategorized, isIconName);
+    if (payload.categories && typeof payload.categories === 'object') {
+      for (const list of Object.values(payload.categories)) push(list, isIconName);
+    }
+    if (payload.aliases && typeof payload.aliases === 'object') push(Object.keys(payload.aliases), isIconName);
+    names.sort();
+    const total = typeof payload.total === 'number' && payload.total > 0 ? payload.total : names.length;
+    const result: IconCollection = { prefix: key, names, total };
+    this.collectionCache.set(key, result);
+    return result;
+  }
+
+  /**
+   * 批量取图标主体。请求失败 / 图标不存在都不抛：不存在的那条被跳过，调用方按返回顺序自己对应。
+   *
+   * 颜色由我们自己替换 `currentColor`——Iconify 的批量 JSON 端点**不接受** `color` 参数
+   * （`/{prefix}.json` 永远回 `fill="currentColor"`，实测如此；那个参数只对单图 `.svg` 有效），
+   * 而 `currentColor` 在 `<img>` 里没有继承上下文。所以请求不带颜色，落地前按 `id + 颜色` 换 fill。
+   *
+   * 主体按「id + 颜色」缓存：过滤时反复筛同一批图标不再重复请求，换颜色才重新生成。
    */
   async icons(ids: string[], options: { color?: string } = {}): Promise<IconifyIcon[]> {
+    const color = normalizeColor(options.color);
+    const cacheKey = (id: string): string => `${id}@${color ?? ''}`;
     const groups = new Map<string, string[]>();
-    for (const id of ids) {
+    for (const raw of ids) {
+      const id = raw.trim();
       const parsed = parseIconId(id);
-      if (!parsed) continue;
+      if (!parsed || this.iconCache.has(cacheKey(id))) continue;
       const list = groups.get(parsed.prefix) ?? [];
       if (!list.includes(parsed.name)) list.push(parsed.name);
       groups.set(parsed.prefix, list);
     }
-    const color = normalizeColor(options.color);
-    const jobs = [...groups].map(([prefix, names]) => this.fetchCollection(prefix, names, color));
-    const payloads = await Promise.all(jobs);
-    const byId = new Map<string, IconifyIcon>();
-    for (const icon of payloads.flat()) byId.set(icon.id, icon);
+    if (groups.size) {
+      const jobs = [...groups].map(([prefix, names]) => this.fetchCollection(prefix, names));
+      const payloads = await Promise.all(jobs);
+      for (const icon of payloads.flat()) {
+        this.rememberIcon(cacheKey(icon.id), {
+          ...icon,
+          body: color ? tint(icon.body, color) : icon.body
+        });
+      }
+    }
     // 保持入参顺序，调用方可以按 id 直接取
-    return ids.map((id) => byId.get(id.trim())).filter((icon): icon is IconifyIcon => Boolean(icon));
+    return ids
+      .map((id) => this.iconCache.get(cacheKey(id.trim())))
+      .filter((icon): icon is IconifyIcon => Boolean(icon));
   }
 
   /** 拼一份自包含的 SVG 文档（尺寸按 `size` 等比缩放，非方形图标不变形） */
@@ -142,9 +218,8 @@ export class IconifyClient {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(this.svg(icon, options))}`;
   }
 
-  private async fetchCollection(prefix: string, names: string[], color: string | null): Promise<IconifyIcon[]> {
+  private async fetchCollection(prefix: string, names: string[]): Promise<IconifyIcon[]> {
     const params = new URLSearchParams({ icons: names.join(',') });
-    if (color) params.set('color', color);
     const url = `${this.base}/${prefix}.json?${params.toString()}`;
     const payload = await this.getJson<CollectionPayload>(url);
     const out: IconifyIcon[] = [];
@@ -195,6 +270,15 @@ export class IconifyClient {
     }
     this.cache.set(url, payload);
   }
+
+  /** 主体缓存上限按「一屏 48 个 × 若干屏」给，够切几个颜色来回翻 */
+  private rememberIcon(key: string, icon: IconifyIcon): void {
+    if (this.iconCache.size >= 1200) {
+      const oldest = this.iconCache.keys().next();
+      if (!oldest.done) this.iconCache.delete(oldest.value);
+    }
+    this.iconCache.set(key, icon);
+  }
 }
 
 /** `#fff` / `fff` / `#FFFFFF` → `%23ffffff`；不给颜色返回 null */
@@ -209,6 +293,11 @@ function normalizeColor(color?: string): string | null {
     return `#${expanded.toLowerCase()}`;
   }
   return /^[0-9a-f]{6}$/i.test(raw) ? `#${raw.toLowerCase()}` : null;
+}
+
+/** 把 `currentColor` 换成具体颜色（图标主体里 `fill` / `stroke` 都这么写） */
+function tint(body: string, color: string): string {
+  return body.replace(/currentColor/gi, color);
 }
 
 /** 沿着 alias / parent 链找出真正的图形主体（Iconify 里 `arrow-left` 常是 `arrow-right` 的别名） */

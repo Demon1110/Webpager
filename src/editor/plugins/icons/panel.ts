@@ -1,12 +1,17 @@
 /**
  * 「图标」左栏面板（DOM 层）。
  *
- * 与 `plugins/icons/index.ts` 的分工：这里只管界面与交互（搜索、预览、尺寸/颜色、点选插入），
+ * 与 `plugins/icons/index.ts` 的分工：这里只管界面与交互（浏览、过滤、预览、尺寸/颜色、点选插入），
  * 网络在 `api.ts`，写工程（素材库 + 节点）由 `onInsert` 回调负责。
+ *
+ * 两种取图模式：
+ * - **集合浏览**（默认）：打开面板就把该集合**全部图标名**拉下来（`/collection?prefix=mdi`，只有名字），
+ *   先显示一屏；输入框改成**本地过滤**，不再发搜索请求，按屏补拉图形主体。
+ * - **全部集合**（`prefix === ''`）：没有名字可列，退回 Iconify 的服务端搜索（输入即搜）。
  *
  * 一个实现细节值得写下来：左栏每次重绘都是 `innerHTML` 重建（`ui/rail.ts` 的 `pending` 机制），
  * 所以 `createIconPanel()` 只建一次 DOM、由插件持有它，重绘时把同一个节点重新 append 进出，
- * 搜索框内容、结果网格、滚动位置都自然保留——不用自己维护「回填」逻辑。
+ * 浏览位置、过滤词、已加载的那一屏都自然保留——不用自己维护「回填」逻辑。
  */
 import type { IconifyClient, IconifyIcon } from './api';
 
@@ -22,8 +27,10 @@ export interface IconPanelOptions {
   sizes: number[];
   defaultSize: number;
   defaultColor: string;
-  /** 一次搜索展示多少个，默认 48 */
+  /** 一屏显示多少个，默认 48 */
   limit: number;
+  /** 默认浏览哪个集合，默认 `mdi` */
+  defaultPrefix: string;
   onInsert(id: string, options: { size: number; color: string }): Promise<string | null>;
 }
 
@@ -31,23 +38,34 @@ export interface IconPanelHandle {
   element: HTMLElement;
   /** 供命令 / 快捷入口把焦点放进搜索框 */
   focus(): void;
+  /** 首次挂到左栏时调用：按需拉一次默认集合的名字表（不重复请求） */
+  ensureLoaded(): void;
 }
 
-const SEARCH_DEBOUNCE = 260;
+const FILTER_DEBOUNCE = 200;
 /** 预览统一按这个尺寸画，插入时再按用户选的尺寸重新生成 */
 const PREVIEW_SIZE = 26;
 
 export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
   const { client } = options;
+  const limit = Math.max(1, options.limit);
   const state = {
+    prefix: options.defaultPrefix,
+    /** 当前集合的全部图标名（浏览模式的数据源，含别名） */
+    names: [] as string[],
+    /** 集合的真实图标数（文案用；别名不计入） */
+    total: 0,
+    /** 过滤后命中的名字（未过滤时 = names） */
+    matched: [] as string[],
+    /** 已显示到第几个 */
+    shown: 0,
     query: '',
-    prefix: '',
     size: options.defaultSize,
     color: options.defaultColor,
-    /** 当前这屏图标，换颜色时按它重画，不必重新搜索 */
     icons: [] as IconifyIcon[],
     seq: 0,
-    busy: false
+    busy: false,
+    loaded: false
   };
 
   const root = document.createElement('div');
@@ -59,10 +77,22 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
   const colorInput = root.querySelector<HTMLInputElement>('.wp-icons-color')!;
   const status = root.querySelector<HTMLElement>('.wp-icons-status')!;
   const grid = root.querySelector<HTMLElement>('.wp-icons-grid')!;
+  const more = root.querySelector<HTMLButtonElement>('.wp-icons-more')!;
 
   const setStatus = (text: string, tone: 'idle' | 'error' | 'ok' = 'idle'): void => {
     status.textContent = text;
     status.dataset.tone = tone;
+  };
+
+  const setBusy = (busy: boolean): void => {
+    state.busy = busy;
+    if (busy) root.dataset.busy = 'true';
+    else delete root.dataset.busy;
+  };
+
+  const toggleMore = (rest: number): void => {
+    more.hidden = rest <= 0;
+    if (rest > 0) more.textContent = `再显示 ${Math.min(rest, limit)} 个（还剩 ${rest} 个）`;
   };
 
   const paint = (icons: IconifyIcon[]): void => {
@@ -86,60 +116,134 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     );
   };
 
-  const repaintWithColor = async (): Promise<void> => {
-    if (!state.icons.length) return;
+  /** 浏览模式：按 `matched` + `shown` 取一屏，只补拉还没缓存的图形 */
+  const paintSlice = async (): Promise<void> => {
     const seq = ++state.seq;
+    const visible = state.matched.slice(0, state.shown);
+    if (!visible.length) {
+      paint([]);
+      toggleMore(0);
+      return;
+    }
+    setBusy(true);
     try {
       const icons = await client.icons(
-        state.icons.map((icon) => icon.id),
+        visible.map((name) => `${state.prefix}:${name}`),
         { color: state.color }
       );
-      if (seq === state.seq && icons.length) paint(icons);
-    } catch {
-      // 只是换色预览失败，保留旧图，不打搅用户
+      if (seq !== state.seq) return;
+      paint(icons);
+      toggleMore(state.matched.length - state.shown);
+      const head = state.query
+        ? `「${state.query}」命中 ${state.matched.length} 个`
+        : `${state.prefix} 共 ${state.total.toLocaleString()} 个图标`;
+      setStatus(`${head} · 已显示 ${icons.length} 个`, icons.length ? 'ok' : 'idle');
+      if (!icons.length) setStatus(`${head}，但没有取到图形，换个词或点「重试」`, 'error');
+    } catch (error) {
+      if (seq !== state.seq) return;
+      paint([]);
+      setStatus(`加载图标失败：${messageOf(error)}。检查网络或代理后重试`, 'error');
+    } finally {
+      if (seq === state.seq) setBusy(false);
     }
   };
 
-  const runSearch = async (): Promise<void> => {
+  /** 本地过滤：不发网络请求，纯数组筛 */
+  const applyFilter = (): void => {
+    const query = state.query.trim().toLowerCase();
+    state.matched = query
+      ? state.names.filter((name) => name.includes(query) || `${state.prefix}:${name}`.includes(query))
+      : state.names;
+    state.shown = Math.min(limit, state.matched.length);
+    if (!state.matched.length) {
+      paint([]);
+      toggleMore(0);
+      setStatus(`「${state.query.trim()}」在 ${state.prefix} 里没有匹配（共 ${state.total.toLocaleString()} 个图标）`, 'error');
+      return;
+    }
+    void paintSlice();
+  };
+
+  const loadCollection = async (prefix: string): Promise<void> => {
+    const seq = ++state.seq;
+    state.names = [];
+    state.total = 0;
+    state.matched = [];
+    state.shown = 0;
+    paint([]);
+    toggleMore(0);
+    if (!prefix) {
+      state.loaded = false;
+      setStatus('「全部集合」下直接输入关键字搜索；选具体集合可浏览它的全部图标');
+      return;
+    }
+    setBusy(true);
+    setStatus(`正在加载 ${prefix} 的全部图标…`);
+    try {
+      const list = await client.collection(prefix);
+      if (seq !== state.seq) return;
+      state.names = list.names;
+      state.total = list.total;
+      state.loaded = true;
+      applyFilter();
+    } catch (error) {
+      if (seq !== state.seq) return;
+      state.loaded = false;
+      setStatus(`加载 ${prefix} 失败：${messageOf(error)}。检查网络或代理后重试`, 'error');
+    } finally {
+      if (seq === state.seq) setBusy(false);
+    }
+  };
+
+  /** `全部集合` 模式：没有名字表，走服务端搜索 */
+  const runServerSearch = async (): Promise<void> => {
     const query = state.query.trim();
     const seq = ++state.seq;
     if (!query) {
       paint([]);
-      setStatus('输入关键字搜索，比如 home / arrow / user / chart');
+      toggleMore(0);
+      setStatus('「全部集合」下直接输入关键字搜索；选具体集合可浏览它的全部图标');
       return;
     }
-    state.busy = true;
-    root.dataset.busy = 'true';
+    setBusy(true);
     setStatus(`正在搜索「${query}」…`);
     try {
-      const result = await client.search(query, { prefix: state.prefix || undefined, limit: options.limit });
+      const result = await client.search(query, { limit });
       if (seq !== state.seq) return;
       if (!result.ids.length) {
         paint([]);
-        setStatus(`没找到「${query}」的图标：换个词，或把集合换成「全部」`, 'error');
+        toggleMore(0);
+        setStatus(`没找到「${query}」的图标：换个词试试`, 'error');
         return;
       }
       const icons = await client.icons(result.ids, { color: state.color });
       if (seq !== state.seq) return;
       paint(icons);
+      toggleMore(0);
       const more = result.total > result.ids.length ? `，共 ${result.total} 个` : '';
       setStatus(`显示 ${icons.length} 个${more} · 点一下插入`, 'ok');
     } catch (error) {
       if (seq !== state.seq) return;
       paint([]);
+      toggleMore(0);
       setStatus(`搜索失败：${messageOf(error)}。检查网络或代理后重试`, 'error');
     } finally {
-      if (seq === state.seq) {
-        state.busy = false;
-        delete root.dataset.busy;
-      }
+      if (seq === state.seq) setBusy(false);
+    }
+  };
+
+  const refresh = (): void => {
+    if (state.prefix) {
+      if (!state.loaded) void loadCollection(state.prefix);
+      else applyFilter();
+    } else {
+      void runServerSearch();
     }
   };
 
   const insert = async (id: string): Promise<void> => {
     if (state.busy) return;
-    state.busy = true;
-    root.dataset.busy = 'true';
+    setBusy(true);
     setStatus(`正在插入 ${id}…`);
     try {
       const nodeId = await options.onInsert(id, { size: state.size, color: state.color });
@@ -147,20 +251,23 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     } catch (error) {
       setStatus(`插入失败：${messageOf(error)}`, 'error');
     } finally {
-      state.busy = false;
-      delete root.dataset.busy;
+      setBusy(false);
       search.focus();
     }
   };
 
   let timer: ReturnType<typeof setTimeout> | null = null;
-  search.addEventListener('input', () => {
-    state.query = search.value;
+  const scheduleFilter = (delay: number): void => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      void runSearch();
-    }, SEARCH_DEBOUNCE);
+      refresh();
+    }, delay);
+  };
+
+  search.addEventListener('input', () => {
+    state.query = search.value;
+    scheduleFilter(FILTER_DEBOUNCE);
   });
   search.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
@@ -170,18 +277,25 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
       timer = null;
     }
     state.query = search.value;
-    void runSearch();
+    refresh();
   });
   collection.addEventListener('change', () => {
     state.prefix = collection.value;
-    if (state.query.trim()) void runSearch();
+    state.loaded = false;
+    void loadCollection(state.prefix);
   });
   sizeSelect.addEventListener('change', () => {
     state.size = Number(sizeSelect.value) || options.defaultSize;
   });
   colorInput.addEventListener('change', () => {
     state.color = colorInput.value;
-    void repaintWithColor();
+    // 颜色烤在字节里：当前这一屏重取（客户端按 id+颜色 缓存，切回来不会重复请求）
+    if (state.prefix) void paintSlice();
+    else if (state.query.trim()) void runServerSearch();
+  });
+  more.addEventListener('click', () => {
+    state.shown = Math.min(state.shown + limit, state.matched.length);
+    void paintSlice();
   });
   // 事件委托：网格会被整体替换，逐个绑监听会随图标数量上涨
   grid.addEventListener('click', (event) => {
@@ -194,6 +308,10 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     focus() {
       search.focus();
       search.select();
+    },
+    ensureLoaded() {
+      if (state.loaded || state.prefix === '') return;
+      void loadCollection(state.prefix);
     }
   };
 }
@@ -202,7 +320,7 @@ function template(options: IconPanelOptions): string {
   const collections = options.collections
     .map(
       (tab) =>
-        `<option value="${escapeAttr(tab.id)}"${tab.id === '' ? ' selected' : ''}>${escapeHtml(tab.label)}</option>`
+        `<option value="${escapeAttr(tab.id)}"${tab.id === options.defaultPrefix ? ' selected' : ''}>${escapeHtml(tab.label)}</option>`
     )
     .join('');
   const sizes = options.sizes
@@ -213,15 +331,16 @@ function template(options: IconPanelOptions): string {
     .join('');
   return `
     <div class="wp-icons-head">
-      <input class="wp-icons-search" type="search" placeholder="搜索图标（如 home、arrow、user）" aria-label="搜索图标" autocomplete="off" spellcheck="false" />
+      <input class="wp-icons-search" type="search" placeholder="过滤图标名（如 arrow、home）" aria-label="过滤图标" autocomplete="off" spellcheck="false" />
       <select class="wp-icons-set" aria-label="图标集合">${collections}</select>
     </div>
     <div class="wp-icons-opts">
       <label>尺寸<select class="wp-icons-size" aria-label="插入尺寸">${sizes}</select></label>
       <label class="wp-icons-color-wrap">颜色<input class="wp-icons-color" type="color" value="${escapeAttr(options.defaultColor)}" aria-label="图标颜色" /></label>
     </div>
-    <p class="wp-icons-status" role="status" aria-live="polite" data-tone="idle">输入关键字搜索，比如 home / arrow / user / chart</p>
-    <div class="wp-icons-grid" role="group" aria-label="图标搜索结果"></div>
+    <p class="wp-icons-status" role="status" aria-live="polite" data-tone="idle">正在准备图标…</p>
+    <div class="wp-icons-grid" role="group" aria-label="图标结果"></div>
+    <button class="wp-btn wp-btn--ghost wp-icons-more" type="button" hidden>再显示一些</button>
   `;
 }
 

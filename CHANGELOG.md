@@ -32,10 +32,12 @@
   选中类名不会重复提示。候选不是手写清单——从 `EXACT` / 刻度表 / 色板 / 变体表拼出来，
   出口再走一遍 `ruleForClass`，所以"提示里有的类运行时吐不出规则"这种漂移不会发生。
   任意值写法（`w-[calc(100%-2rem)]`）不参与补全，避免把括号里的冒号当变体拆。
-- **图标库插件（左栏「图标」面板）**：接 Iconify 搜索 + 预览 + 点选插入，产物是 `<img assetId>`，
-  图标字节进素材库（SHA-256 去重、IndexedDB / 远端 OSS），导出内联真字节、离线可用。
-  颜色由 Iconify 直接烤进 `fill`（`currentColor` 在 `<img>` 里没有继承上下文），尺寸写进节点
-  `width/height`。命令 `icons:open` / `icons:search` / `icons:insert`；`baseUrl` + `fetchImpl`
+- **图标库插件（左栏「图标」面板）**：打开面板就列出集合（默认 `mdi`）的全部图标——只拉名字表
+  （`/collection`，七千多图标 + 别名），首屏再批量取 48 个图形，输入框是**本地过滤**（边打边筛，
+  不发搜索请求），「再显示」按屏补拉；集合选「全部集合」时才退回服务端搜索。点选插入的产物是
+  `<img assetId>`，图标字节进素材库（SHA-256 去重、IndexedDB / 远端 OSS），导出内联真字节、离线可用。
+  颜色在本地把 `currentColor` 换成选定色（Iconify 的批量 JSON 端点不接受 `color` 参数，实测如此），
+  尺寸写进节点 `width/height`。命令 `icons:open` / `icons:search` / `icons:insert`；`baseUrl` + `fetchImpl`
   可换自建代理，网络失败在面板里给可读原因、不抛控制台。demo 里 dev 才装，生产构建不带。
 
 ### 修复

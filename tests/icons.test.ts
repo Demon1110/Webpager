@@ -38,7 +38,9 @@ interface StubRequest {
   url: string;
 }
 
-/** 假 Iconify：`/search` 回两条 id，`/{prefix}.json` 回对应 body，其余 404 */
+/** 假 Iconify：`/collection` 回名字表，`/search` 回两条 id，`/{prefix}.json` 回对应 body */
+const MDI_NAMES = ['arrow-left', 'home', 'home-outline', 'menu', 'search', 'user'];
+
 function makeFetch(): { fetchImpl: typeof fetch; calls: StubRequest[] } {
   const calls: StubRequest[] = [];
   const fetchImpl = (async (input: RequestInfo | URL) => {
@@ -47,14 +49,21 @@ function makeFetch(): { fetchImpl: typeof fetch; calls: StubRequest[] } {
     if (url.includes('/search?')) {
       return json({ icons: ['mdi:home', 'tabler:home'], total: 1234 });
     }
+    if (url.includes('/collection?')) {
+      return json({
+        prefix: new URL(url).searchParams.get('prefix'),
+        total: MDI_NAMES.length,
+        uncategorized: MDI_NAMES.slice(0, 4),
+        categories: { other: MDI_NAMES.slice(4) }
+      });
+    }
     const match = /^https:\/\/api\.iconify\.design\/([a-z0-9-]+)\.json\?/.exec(url);
     if (match) {
-      return json({
-        prefix: match[1],
-        width: 24,
-        height: 24,
-        icons: { home: { body: `<path d="M0 0" data-set="${match[1]}"/>` } }
-      });
+      const names = (new URL(url).searchParams.get('icons') ?? '').split(',').filter(Boolean);
+      const icons = Object.fromEntries(
+        names.map((name) => [name, { body: `<path fill="currentColor" data-name="${name}" data-set="${match[1]}"/>` }])
+      );
+      return json({ prefix: match[1], width: 24, height: 24, icons });
     }
     return json({ error: 'not found' }, 404);
   }) as unknown as typeof fetch;
@@ -126,16 +135,26 @@ describe('IconifyClient', () => {
     expect(calls.length).toBe(before);
   });
 
-  it('icons 按集合分组请求，结果按入参顺序返回，颜色进 URL', async () => {
+  it('icons 按集合分组请求，结果按入参顺序返回', async () => {
     const { fetchImpl, calls } = makeFetch();
     const client = new IconifyClient({ fetchImpl });
     const icons = await client.icons(['tabler:home', 'mdi:home', 'bad-id'], { color: '#FFF' });
     expect(icons.map((icon) => icon.id)).toEqual(['tabler:home', 'mdi:home']);
     expect(icons[1].body).toContain('mdi');
     expect(calls).toHaveLength(2);
-    const mdiCall = calls.find((call) => call.url.includes('/mdi.json'))!;
-    // `#FFF` 会被展开成 `#ffffff` 再拼进查询串
-    expect(new URL(mdiCall.url).searchParams.get('color')).toBe('#ffffff');
+  });
+
+  it('颜色在本地替换 currentColor（批量 JSON 端点不接受 color 参数）', async () => {
+    const { fetchImpl, calls } = makeFetch();
+    const client = new IconifyClient({ fetchImpl });
+    const [tinted] = await client.icons(['mdi:home'], { color: '#FFF' });
+    // `#FFF` 展开成 `#ffffff`，直接写进 fill
+    expect(tinted.body).toContain('fill="#ffffff"');
+    expect(tinted.body).not.toContain('currentColor');
+    expect(calls[0].url).not.toContain('color=');
+    // 不给颜色时保留 currentColor（导出的 SVG 自己定色）
+    const [plain] = await client.icons(['mdi:home'], { color: '' });
+    expect(plain.body).toContain('currentColor');
   });
 
   it('别名沿 parent 链解析；缺图标时跳过而不是抛错', async () => {
@@ -187,6 +206,28 @@ describe('IconifyClient', () => {
     await client.search('home');
     expect(calls).toHaveLength(1);
   });
+
+  it('collection 合并 uncategorized / categories / 别名，排序并缓存', async () => {
+    const { fetchImpl, calls } = makeFetch();
+    const client = new IconifyClient({ fetchImpl });
+    const list = await client.collection('mdi');
+    expect(list.prefix).toBe('mdi');
+    expect(list.names).toEqual([...MDI_NAMES].sort());
+    expect(list.total).toBe(MDI_NAMES.length);
+    await client.collection('mdi');
+    expect(calls.filter((call) => call.url.includes('/collection?'))).toHaveLength(1);
+  });
+
+  it('图标主体缓存：同参数只请求一次，换色也不再请求（颜色是本地替换的）', async () => {
+    const { fetchImpl, calls } = makeFetch();
+    const client = new IconifyClient({ fetchImpl });
+    await client.icons(['mdi:home'], { color: '#111827' });
+    await client.icons(['mdi:home'], { color: '#111827' });
+    expect(calls).toHaveLength(1);
+    const [white] = await client.icons(['mdi:home'], { color: '#ffffff' });
+    expect(calls).toHaveLength(1);
+    expect(white.body).toContain('fill="#ffffff"');
+  });
 });
 
 describe('图标插件（面板 + 插入）', () => {
@@ -237,19 +278,31 @@ describe('图标插件（面板 + 插入）', () => {
     expect(app.Nodes.parent(outside!)?.id).not.toBe(section.id);
   });
 
-  it('面板：回车搜索出结果、点一下插入；重绘后搜索框内容不丢', async () => {
-    const { fetchImpl } = makeFetch();
+  it('面板：打开即浏览 mdi 全量，输入框本地过滤，点一下插入；重绘后不丢', async () => {
+    const { fetchImpl, calls } = makeFetch();
     const { app, host } = mount(fetchImpl);
     await settle(app);
     const pane = await activeIconsPanel(app, host);
     const search = pane.querySelector<HTMLInputElement>('.wp-icons-search')!;
     expect(search).toBeTruthy();
 
+    // 不输入任何东西：一进来就是 mdi 的图标（名字表 + 首屏图形，两次请求）
+    await vi.waitFor(() => {
+      expect(pane.querySelectorAll('.wp-icons-item').length).toBe(MDI_NAMES.length);
+    });
+    expect(calls.some((call) => call.url.includes('/collection?prefix=mdi'))).toBe(true);
+    expect(calls.some((call) => call.url.includes('/search?'))).toBe(false);
+
+    // 过滤是本地筛，不再发搜索请求
+    const before = calls.length;
     search.value = 'home';
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await vi.waitFor(() => {
       expect(pane.querySelectorAll('.wp-icons-item').length).toBe(2);
     });
+    expect(calls.filter((call) => call.url.includes('/search?'))).toHaveLength(0);
+    expect(calls.length - before).toBeLessThanOrEqual(1); // 顶多补拉这一屏图形
+    expect(pane.querySelector<HTMLElement>('.wp-icons-status')?.textContent).toContain('命中 2 个');
 
     const first = pane.querySelector<HTMLElement>('.wp-icons-item[data-icon="mdi:home"]')!;
     first.click();
@@ -257,21 +310,57 @@ describe('图标插件（面板 + 插入）', () => {
       expect(app.Nodes.getElements().some((node) => node.tag === 'img')).toBe(true);
     });
 
-    // 左栏重建（同一个节点重新挂回去）后，搜索词与结果都应该还在
+    // 左栏重建（同一个节点重新挂回去）后，过滤词与结果都应该还在
     app.setActivePanel('icons');
     const again = host.querySelector<HTMLElement>('[data-panel-custom="icons"]')!;
     expect(again.querySelector<HTMLInputElement>('.wp-icons-search')?.value).toBe('home');
     expect(again.querySelectorAll('.wp-icons-item').length).toBe(2);
   });
 
-  it('搜索失败时面板给出可读提示，不抛到控制台', async () => {
+  it('「全部集合」退回服务端搜索', async () => {
+    const { fetchImpl, calls } = makeFetch();
+    const { app, host } = mount(fetchImpl);
+    await settle(app);
+    const pane = await activeIconsPanel(app, host);
+    const select = pane.querySelector<HTMLSelectElement>('.wp-icons-set')!;
+    select.value = '';
+    select.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => {
+      expect(pane.querySelector<HTMLElement>('.wp-icons-status')?.textContent).toContain('全部集合');
+    });
+    expect(pane.querySelectorAll('.wp-icons-item')).toHaveLength(0);
+
+    const search = pane.querySelector<HTMLInputElement>('.wp-icons-search')!;
+    search.value = 'home';
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => {
+      expect(pane.querySelectorAll('.wp-icons-item').length).toBe(2);
+    });
+    expect(calls.some((call) => call.url.includes('/search?query=home'))).toBe(true);
+  });
+
+  it('「再显示」按屏追加，不一次拉全量', async () => {
+    const { fetchImpl } = makeFetch();
+    // 只显示 2 个一屏，点一次「再显示」变成 4 个
+    const { app, host } = mount(fetchImpl, { limit: 2 });
+    await settle(app);
+    const pane = await activeIconsPanel(app, host);
+    await vi.waitFor(() => {
+      expect(pane.querySelectorAll('.wp-icons-item').length).toBe(2);
+    });
+    const more = pane.querySelector<HTMLButtonElement>('.wp-icons-more')!;
+    expect(more.hidden).toBe(false);
+    more.click();
+    await vi.waitFor(() => {
+      expect(pane.querySelectorAll('.wp-icons-item').length).toBe(4);
+    });
+  });
+
+  it('加载失败时面板给出可读提示，不抛到控制台', async () => {
     const failing = (async () => json({}, 503)) as unknown as typeof fetch;
     const { app, host } = mount(failing);
     await settle(app);
     const pane = await activeIconsPanel(app, host);
-    const search = pane.querySelector<HTMLInputElement>('.wp-icons-search')!;
-    search.value = 'home';
-    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await vi.waitFor(() => {
       expect(pane.querySelector<HTMLElement>('.wp-icons-status')?.dataset.tone).toBe('error');
     });
