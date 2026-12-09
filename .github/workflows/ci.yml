@@ -34,7 +34,7 @@ jobs:
 
       - name: 产物体积（仅供人看，不设阈值）
         run: |
-          ls -lh dist-lib/*.js dist-lib/*.css dist-lib/collab.js
+          ls -lh dist-lib/*.js dist-lib/*.css dist-lib/adapters/*.js dist-lib/locales/*.js
 
       # 真装一次：把打好的 tarball 装进一个空项目，按 exports 逐个 import，
       # 防止「本地全绿、装进去 404」这类只在消费端才暴露的问题
@@ -60,29 +60,6 @@ jobs:
             if (typeof react.WebpagerEditor !== 'function') process.exit(1);
           "
 
-  e2e:
-    name: e2e（Playwright + Chromium）
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      # 本地默认用系统 Edge（不下载浏览器）；CI 上装 chromium 并让配置改用它
-      - run: npx playwright install --with-deps chromium
-
-      - run: npm run test:e2e
-        env:
-          WP_E2E_CHANNEL: chromium
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-report
-          path: test-results
-          retention-days: 7
+# 真浏览器 e2e 不在这里：它被拆到 `e2e.yml`（手动触发）。
+# 理由：Chromium 下载 + 装依赖比 verify 慢一个数量级，而每次 push 都跑它只会拖慢反馈；
+# 需要时手动点一下，发版流水线里也会自动跑一遍。

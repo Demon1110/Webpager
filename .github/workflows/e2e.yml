@@ -1,0 +1,70 @@
+name: E2E
+
+# 真浏览器用例（Playwright + Chromium），**手动触发**。
+#
+# 为什么不跟 CI 绑在一起：Chromium 下载 + 系统依赖安装是分钟级的，而 `ci.yml` 的
+# 类型检查 / 单测 / 包校验是秒级的；把 e2e 挂在每次 push 上只会让「这行代码有没有错」
+# 的反馈从 1 分钟变成 3 分钟。需要真浏览器证据时（改布局、Pointer 拖拽、axe 扫描、
+# 首屏 CSS 用量）手动点这里。
+#
+# 发版流水线（`release.yml`）的 checks 阶段会自动跑同一套用例，所以发出去的版本一定过过 e2e。
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: 只跑某个 spec（留空 = 全部）
+        type: string
+        required: false
+        default: ''
+      channel:
+        description: 浏览器渠道
+        type: choice
+        options:
+          - chromium
+          - chrome
+        default: chromium
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Playwright（${{ inputs.channel || 'chromium' }}）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # 本地默认用系统 Edge（不下载浏览器，见 playwright.config.ts）；
+      # CI 上装对应渠道，并通过 WP_E2E_CHANNEL 让配置改用它
+      - name: 安装浏览器
+        run: npx playwright install --with-deps ${{ inputs.channel || 'chromium' }}
+
+      - name: 跑 e2e
+        env:
+          WP_E2E_CHANNEL: ${{ inputs.channel || 'chromium' }}
+        run: |
+          if [ -n "${{ inputs.spec }}" ]; then
+            npx playwright test ${{ inputs.spec }}
+          else
+            npm run test:e2e
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: test-results
+          retention-days: 7
