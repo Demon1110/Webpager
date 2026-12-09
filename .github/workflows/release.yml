@@ -179,9 +179,13 @@ jobs:
 
       # Trusted Publisher 要求 npm >= 11.5.1（Node 22 自带的是 10.x，版本不够会报
       # 「trusted publishing 不可用」而不是「你是谁」）。顺手把版本打出来便于排障。
+      #
+      # 钉 11.x 而不是 @latest：npm 12 把 `allow-remote`（拒绝 registry 之外的 tarball）
+      # 与 `allowScripts`（默认拦掉安装脚本）都改成了更严的默认值，发版链路不该在某天
+      # 被一次大版本升级悄悄改掉行为。要升 12 时单独改这里并在 PR 里跑一遍全流程。
       - name: 升级 npm
         run: |
-          npm install -g npm@latest
+          npm install -g npm@^11.5.1
           node -v && npm -v
 
       - run: npm ci
