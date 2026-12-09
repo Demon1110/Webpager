@@ -71,6 +71,38 @@ editor.setMode('readonly');         // 运行期整体转只读（写入口在�
 editor.dispose();                   // 移除 DOM / 浮层 / 样式（引用计数回收）
 ```
 
+### 素材存储：本地持久化 / 远端图床
+
+素材字节与工程 JSON 分开存：工程里只有 `AssetMeta`（文件名、尺寸、alt），字节默认落 IndexedDB 并按 **SHA-256 内容指纹去重**，刷新页面后自动回填。
+
+```ts
+import { createEditor, httpAssetStorage } from '@demon1110/webpager';
+
+const editor = createEditor('#editor', {
+  storage: { autoRestore: true },
+  assets: {
+    persist: true,                                   // 默认 true；false = 只留内存
+    dbName: 'webpager-assets',                       // 库名是存档契约，一般不用改
+    remote: httpAssetStorage({                       // 可选：上传换 URL，不再本地存字节
+      url: '/api/upload',
+      headers: async () => ({ Authorization: `Bearer ${await token()}` }),
+      pick: (json) => (json as { data?: { url?: string } }).data?.url ?? null
+    })
+  }
+});
+
+// OSS / S3 签名直传：自己实现一个 upload 即可
+const ossStorage = {
+  async upload(blob: Blob, ctx: { fileName: string; hash: string }) {
+    const key = `assets/${ctx.hash}-${ctx.fileName}`;
+    await client.put(key, blob);                      // 你的 SDK
+    return { url: `https://cdn.example.com/${key}` };
+  }
+};
+```
+
+远端上传失败不会阻断入库：字节退回本地 IndexedDB，并用 toast 报出原因。素材库面板还能直接用链接入库（只存地址），检视器「图片」段可以在素材与手填链接之间切换。
+
 | 产物 | 用途 |
 | --- | --- |
 | `webpager.js` | ES module（Vite / webpack / Rspack），含内核 + `zh-CN` 内置文案 |
@@ -303,7 +335,7 @@ src/editor/
   dnd/          Pointer Events 拖拽与落点 / slot 规则（§5.6）
   storage/      IndexedDB 存档与工程 JSON 导入导出（§6.6）
   geometry/     几何指纹四档采集（§6.2）
-  assets/       图片导入与 webp 转码（§6.4）
+  assets/       图片导入与 webp 转码（§6.4）、字节仓库（IndexedDB + 内容去重 + 远端存储）
   styles/       base.css 常量、preflight、编辑器外壳样式（editor.css 只作用于 .wp-app/.wp-portal）、demo 用 host.css
 lib/           对外入口：createEditor 工厂 + 样式注入 + 导出白名单
 tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、lib 与设计模式）
@@ -316,9 +348,9 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **对外 lib**：`createEditor()` 工厂 + 门面、`@demon1110/webpager/react|vue|element` 三种适配、`applyTheme` 令牌层、`dispose()` 收口样式与浮层（详见上文与 `docs/arch/2026-12-08-tokens.md`）
 - **运行模式**：`edit / readonly / preview / destroyed` 状态机，写入口在内核层拦、UI 侧同步 `data-wp-mode` / 只读角标 / 光标 / 交互控件降级；模式切换用 `role=status` 活区播报（`aria-readonly` 挂在 `div` 上是非法属性，会被 axe 判 `aria-allowed-attr`）
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
-- **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.0`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
+- **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.1`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
 - **无障碍**：axe 三态零违规；模态打开时背景 `inert`（读屏虚拟光标也进不去）；选中变化经唯一的 `aria-live` 活区播报「已选中 h2 · 第 2 层 · 「…」」；**画布节点本身仍不可聚焦**（需改交互模型），清单见 `docs/arch/2026-12-08-a11y.md`
-- **测试分层**：74 文件 / 713 例 jsdom 单测 + 18 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测、**几何指纹零漂移与测量后还原**）
+- **测试分层**：77 文件 / 734 例 jsdom 单测 + 21 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测、**几何指纹零漂移与测量后还原**、**素材落盘后刷新仍在 / 内容去重 / 链接入库**）
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配
@@ -398,7 +430,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 
 - **快捷键（Keymaps）**（参考 GrapesJS `Keymaps`，说明见 `docs/impl/keymaps.md`）：`editor.Keymaps`（与 `editor.keymaps` 同一实例）提供 `add / get / getAll / has / update / remove / removeAll`，`add(id, keys, handler)` 支持多组合（`'⌘+z, ctrl+z'`，`mod` 按平台展开、`⌘/⌃/⌥/⇧/esc` 等别名归一），handler 可直接写命令 id；输入框 / 文本域 / `contenteditable` 内默认不触发，`{ force: true }` 可突破；同 id 重注册替换、不同 id 抢同一组合后注册者优先并在控制台告警；命中统一 `preventDefault`（`{ prevent: false }` 可放行）。内置五个绑定：撤销、重做、删除节点、复制节点、Esc 清空选中
 
-- **素材库（Assets）**（参考 GrapesJS `Assets`，说明见 `docs/impl/assets.md`）：左栏独立一块「素材库」面板（`assets` tab，与片段库平级切换），上传入口支持多选（png / jpeg / webp / svg，位图统一转 webp、长边 ≤1920），网格缩略图按 `createdAt` 倒序；点缩略图（或 Enter / 空格）把资产插成带 `assetId` 的 `<img>` 节点（选容器则插到内部，选图片则直接替换该图）；选中图片时工具条菜单与检视器出现「更换图片」弹窗（上传新图或复用素材），通用节点不再提供「插入图片」。`editor.Assets` 提供 `length / add / register / get / has / list / src / usage / update / remove / insert`；`remove` 在资产仍被节点引用时拒绝删除并提示引用数，未引用时删掉并回收内存字节与 object URL。字节只存在内存（不落工程 JSON），编辑态画布与缩略图通过 `resolveAssetSrc` 读 object URL 预览，导出仍走 `assets/<文件名>`
+- **素材库（Assets）**（参考 GrapesJS `Assets`，说明见 `docs/impl/assets.md`）：左栏独立一块「素材库」面板（`assets` tab，与片段库平级切换），上传入口支持多选（png / jpeg / webp / svg，位图统一转 webp、长边 ≤1920），网格缩略图按 `createdAt` 倒序；点缩略图（或 Enter / 空格）把资产插成带 `assetId` 的 `<img>` 节点（选容器则插到内部，选图片则直接替换该图）；选中图片时工具条菜单与检视器出现「更换图片」弹窗（上传新图或复用素材），通用节点不再提供「插入图片」。`editor.Assets` 提供 `length / storage / add / addUrl / hydrate / register / get / has / list / src / usage / update / remove / insert`；`remove` 在资产仍被节点引用时拒绝删除并提示引用数，未引用时删掉并回收字节与 object URL。**字节默认落 IndexedDB**（库 `webpager-assets`，刷新不丢，启动由 `hydrate()` 回填），入库按 **SHA-256 内容指纹去重**（同一张图反复上传只占一份）；配 `assets.remote` 后本地上传改走图床 / OSS，只记 `sourceUrl` 不存字节。素材库也能直接「加入」远端链接（只存地址）。检视器「图片」段可以在**素材**与**手填链接**之间切换，选中图片时工具条与检视器仍提供「更换图片」弹窗。编辑态画布与缩略图通过 `resolveAssetSrc` 读 object URL 预览，导出仍走 `assets/<文件名>`（导出前先 `hydrate`，保证 zip 里是真字节）
 
 - **公开 API 层（A → B → C）**（说明见 `docs/impl/editor-api.md`）：A 组是数据底座——`editor.Project`（`getData / toJSON / fromJSON / load / exportFile / download`，校验与 UI 导入同一套）、`editor.Undo`（`getState / undo / redo / clear / onChange`）、`editor.Nodes`（`getAll / get / children / parent / insert / add / update / remove / move / clone`）；B 组是编辑体验——`editor.Selection`、`editor.Assets`、`editor.Canvas`（取画布 / 切设备 / 量尺寸 / refresh）、`editor.Modal`（通用弹窗，支持 actions 与 Esc / 背景关闭）、`editor.Theme`（按路径读写 + 预设）、`editor.Styles`（页面 / 全局样式集，选择器与属性白名单校验）、`editor.Traits`（字段注册 + 节点属性读写）；C 组是运行与诊断——`editor.Commands`（绑好 editor 的命令门面）、`editor.Blocks`（片段分类查询）、`editor.Devices`（自定义设备 + 当前预览档）、`editor.getState()`、`editor.setComponentCapabilities()`。全部写操作仍走原有 `commit` / `commitTheme` / `commitStyles`，撤销、change 事件与组件生命周期钩子照旧生效
 

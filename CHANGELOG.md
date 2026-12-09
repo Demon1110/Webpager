@@ -4,6 +4,30 @@
 稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/ai`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
 `@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 八个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
+## [Unreleased]
+
+### 新增
+
+- **素材字节持久化 + 内容去重**：图片字节从内存搬到 `AssetRepository`，默认落 IndexedDB（库
+  `webpager-assets`，`blobs` + `hashes` 两套 store），启动与导入工程后 `Assets.hydrate()` 回填，
+  **刷新页面素材和画布图片都不再消失**。入库先算 SHA-256，命中已有指纹就复用那条记录
+  （非安全上下文退回 `fnv1a:` 前缀，强度一眼可辨），同一张图反复上传只占一份。
+- **远端素材存储**：`assets.remote` 接一个 `upload(blob, ctx) => { url }`，就改走图床 / OSS，
+  只写 `sourceUrl`、本地不存字节；自带 `httpAssetStorage({ url, headers, pick })` 覆盖「给个接口地址就能用」。
+  上传失败不阻断入库：退回本地存储并把原因说清楚。
+- **链接素材**：素材库面板新增「粘贴图片链接 → 加入」，只存地址不下载字节（同地址重复添加按
+  `sourceUrl` 去重）；瓦片标「外链」。
+- **img 的两种来源**：检视器「图片」段可以在「从素材库选」与「手填链接」之间切换——填链接会清掉
+  `assetId` 并把 alt 继承到 `attrs.alt`，选素材则清掉手填链接；手填链接的图也支持「标为装饰性」
+  （`alt=""` + `role="presentation"`）。
+- 新增公开导出：`AssetRepository` / `memoryAssetRepository` / `idbBlobStore` / `memoryBlobStore` /
+  `httpAssetStorage` / `contentHash` / `EditorAssetOptions`。
+
+### 修复
+
+- 导出的 zip 里图片变空文件：字节只在内存时，刷新后导出拿不到 `blobOfAsset`。现在导出前先
+  `await Assets.hydrate()`。
+
 ## [0.3.1] - 2026-12-09
 
 ### 新增
