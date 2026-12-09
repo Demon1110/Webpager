@@ -8,8 +8,12 @@ import type { ElementNode } from '../../model/types';
 import { classifyToken, mergeClassTokens, removeClassToken } from '../../style/classTokens';
 import { groupKey, parseUtilityClass } from '../../tailwind/parseUtilityClass';
 import { ruleForClass } from '../../tailwind/runtime';
+import { suggestClasses, type ClassSuggestion } from '../../tailwind/suggest';
 import { escapeAttr, escapeHtml } from '../../util/escape';
 import type { Translate } from '../inspector';
+
+/** 候选条数：10 条恰好一屏，再多就得滚，反而慢 */
+const SUGGEST_LIMIT = 10;
 
 export interface ClassesHost {
   t: Translate;
@@ -51,9 +55,12 @@ export function classesHtml(host: ClassesHost): string {
     <div class="wp-section-body wp-class-panel">
       <div class="wp-token-list">${chipHtml}</div>
       <div class="wp-attr-add">
-        <input class="wp-input" id="wp-class-input" ${host.restricted ? 'disabled' : ''} placeholder="md:p-6  hover:bg-teal-600  w-[calc(100%-2rem)]" aria-label="${escapeAttr(
-          t('新增类名')
-        )}">
+        <span class="wp-class-input-wrap">
+          <input class="wp-input" id="wp-class-input" ${host.restricted ? 'disabled' : ''} placeholder="md:p-6  hover:bg-teal-600  w-[calc(100%-2rem)]" aria-label="${escapeAttr(
+            t('新增类名')
+          )}" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="wp-class-suggest" autocomplete="off">
+          <div class="wp-suggest" id="wp-class-suggest" role="listbox" aria-label="${escapeAttr(t('类名候选'))}" hidden></div>
+        </span>
         <button class="wp-btn" type="button" id="wp-class-add" ${host.restricted ? 'disabled' : ''}>${t('添加')}</button>
       </div>
       ${
@@ -72,6 +79,71 @@ export function classesHtml(host: ClassesHost): string {
 export function bindClasses(root: ParentNode, host: ClassesHost): void {
   const { t, node } = host;
   const input = root.querySelector<HTMLInputElement>('#wp-class-input');
+  const list = root.querySelector<HTMLElement>('#wp-class-suggest');
+
+  /* ------------------------------------------------------ 类名补全（前缀） */
+  let items: ClassSuggestion[] = [];
+  let active = -1;
+
+  const closeList = (): void => {
+    items = [];
+    active = -1;
+    if (list) {
+      list.hidden = true;
+      list.innerHTML = '';
+    }
+    input?.setAttribute('aria-expanded', 'false');
+    input?.removeAttribute('aria-activedescendant');
+  };
+
+  const paint = (): void => {
+    if (list) {
+      list.innerHTML = items
+        .map(
+          (item, index) =>
+            `<div class="wp-suggest-item${index === active ? ' is-active' : ''}" id="wp-class-suggest-${index}" role="option" aria-selected="${
+              index === active
+            }" data-index="${index}"><code>${escapeHtml(item.value)}</code><span>${escapeHtml(t(item.hint))}</span></div>`
+        )
+        .join('');
+      list.hidden = items.length === 0;
+    }
+    input?.setAttribute('aria-expanded', items.length ? 'true' : 'false');
+    if (items.length && active >= 0) input?.setAttribute('aria-activedescendant', `wp-class-suggest-${active}`);
+    else input?.removeAttribute('aria-activedescendant');
+  };
+
+  /** 光标所在的 token：输入框允许一次写多个，只补全正在敲的那个 */
+  const tokenAtCaret = (): { value: string; start: number; end: number } | null => {
+    if (!input) return null;
+    const caret = input.selectionStart ?? input.value.length;
+    const match = /[^\s,;]*$/.exec(input.value.slice(0, caret));
+    const value = match ? match[0] : '';
+    return { value, start: caret - value.length, end: caret };
+  };
+
+  const refresh = (): void => {
+    const token = tokenAtCaret();
+    if (host.restricted || !token) {
+      closeList();
+      return;
+    }
+    items = suggestClasses(token.value, SUGGEST_LIMIT, node.classList);
+    // 不默认选中：Enter 仍保留「直接加入」的含义，方向键/Tab 才落到候选上
+    active = -1;
+    paint();
+  };
+
+  const complete = (value: string): void => {
+    const token = tokenAtCaret();
+    if (!input || !token) return;
+    input.value = `${input.value.slice(0, token.start)}${value} ${input.value.slice(token.end)}`;
+    const caret = token.start + value.length + 1;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+    closeList();
+    refresh();
+  };
 
   const add = () => {
     if (!input) return;
@@ -104,10 +176,43 @@ export function bindClasses(root: ParentNode, host: ClassesHost): void {
   };
 
   input?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeList();
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!items.length) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      active = active < 0 ? (step > 0 ? 0 : items.length - 1) : (active + step + items.length) % items.length;
+      paint();
+      return;
+    }
+    if (event.key === 'Tab' && items.length) {
+      // Tab 是「收下当前这条」：没选中就收第一条，省得先按方向键
+      event.preventDefault();
+      complete(items[active >= 0 ? active : 0].value);
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
-      add();
+      // 列表开着且选中了某条 = 补全；否则还是原来的「加入类名」
+      if (items.length && active >= 0) complete(items[active].value);
+      else add();
     }
+  });
+  input?.addEventListener('input', refresh);
+  input?.addEventListener('click', refresh);
+  input?.addEventListener('blur', () => window.setTimeout(closeList, 120));
+  list?.addEventListener('mousedown', (event) => {
+    // 按下就阻止失焦，否则 blur 先跑、点击落空
+    if ((event.target as HTMLElement).closest('.wp-suggest-item')) event.preventDefault();
+  });
+  list?.addEventListener('click', (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLElement>('.wp-suggest-item');
+    if (!item) return;
+    const suggestion = items[Number(item.dataset.index)];
+    if (suggestion) complete(suggestion.value);
   });
   root.querySelector('#wp-class-add')?.addEventListener('click', add);
 

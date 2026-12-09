@@ -22,6 +22,11 @@
   （`alt=""` + `role="presentation"`）。
 - 新增公开导出：`AssetRepository` / `memoryAssetRepository` / `idbBlobStore` / `memoryBlobStore` /
   `httpAssetStorage` / `contentHash` / `EditorAssetOptions`。
+- **「类名 · Tailwind」输入框带补全**：敲前缀就列出候选（含中文说明），最多 10 条，↑↓ 选、
+  Tab 收下整条并补空格、Enter 加入、Esc 关掉；`md:p-` 这种带变体的输入，候选会带上同样的前缀，
+  选中类名不会重复提示。候选不是手写清单——从 `EXACT` / 刻度表 / 色板 / 变体表拼出来，
+  出口再走一遍 `ruleForClass`，所以"提示里有的类运行时吐不出规则"这种漂移不会发生。
+  任意值写法（`w-[calc(100%-2rem)]`）不参与补全，避免把括号里的冒号当变体拆。
 
 ### 修复
 
