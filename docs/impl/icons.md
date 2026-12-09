@@ -113,6 +113,10 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 IndexedDB 不可用（隐私模式 / jsdom / SSR）时 `idbIconCache()` 静默退回内存后端，宿主不需要分支；
 某个区域读写失败会记住并降级到内存，缓存坏了只会多一次请求，不会让面板报错。
 
+插件这边只声明「一个库、三个 store」和键值形状；事务收尾、连接复用、坏库降级都在框架层
+`storage/idb.ts`（`openIdbDatabase` / `runIdbTransaction` / `idbKeyValueStore`），
+不再自己写 `indexedDB.open`。
+
 ```ts
 pluginsOpts: {
   icons: {
@@ -138,7 +142,9 @@ pluginsOpts: {
   持久层四条（换客户端零请求、存原始 body 换色不增条目、过期后用旧值兜底、同 URL 并发合并）；
   插件端到端（面板默认浏览、本地过滤不发搜索请求、`再显示` 分页、命令、`<img assetId>` 落地、
   素材 alt 确认、插入位置、重绘保状态），所有网络打桩。
-- `tests/e2e/icons.spec.ts`：真浏览器里 `page.route` 打桩 Iconify，验「开面板即出图标 → 过滤 → 点图标 → 画布出 img」。
+- `tests/e2e/icons.spec.ts`：真浏览器里 `page.route` 打桩 Iconify，验「开面板即出图标 → 过滤 → 点图标 → 画布出 img」、
+  「面板重绘保状态」，以及**刷新页面后从 IndexedDB 出图标、一个请求都不再发**（真 IndexedDB 只在真浏览器里验，
+  不引 fake-indexeddb 这类测试依赖）。
 
 ## 已知边界
 

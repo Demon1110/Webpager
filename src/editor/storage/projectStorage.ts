@@ -6,6 +6,7 @@
  */
 import type { StorageAdapter } from './adapters';
 import { memoryAdapter } from './adapters';
+import { openIdbDatabase, runIdbTransaction } from './idb';
 
 export interface IdbAdapterOptions {
   dbName?: string;
@@ -23,54 +24,46 @@ export function idbAdapter<T>(options: IdbAdapterOptions = {}): StorageAdapter<T
 
   if (typeof indexedDB === 'undefined') return memoryAdapter<T>();
 
-  let db: IDBDatabase | null = null;
   let memory: T | null = null;
-
-  const open = (): Promise<IDBDatabase | null> => {
-    if (db) return Promise.resolve(db);
-    return new Promise((resolve) => {
-      const request = indexedDB.open(dbName, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(storeName);
-      request.onsuccess = () => {
-        db = request.result;
-        resolve(request.result);
-      };
-      request.onerror = () => resolve(null);
-    });
-  };
+  const connection = openIdbDatabase({
+    name: dbName,
+    upgrade: (db) => {
+      if (!db.objectStoreNames.contains(storeName)) db.createObjectStore(storeName);
+    }
+  });
+  const run = <R>(
+    mode: IDBTransactionMode,
+    job: (store: IDBObjectStore, setValue: (value: R) => void) => void
+  ) => runIdbTransaction<R>(connection, storeName, mode, (tx, setValue) => job(tx.objectStore(storeName), setValue));
 
   return {
     id: 'idb',
     async load() {
-      const conn = await open();
-      if (!conn) return memory;
-      return new Promise<T | null>((resolve) => {
-        const tx = conn.transaction(storeName, 'readonly');
-        const request = tx.objectStore(storeName).get(key);
-        request.onsuccess = () => resolve(((request.result as T | undefined) ?? memory) ?? null);
-        request.onerror = () => resolve(memory);
+      const result = await run<T>('readonly', (store, setValue) => {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          if (request.result !== undefined) setValue(request.result as T);
+        };
       });
+      // 读失败时退回内存里最后写成功的那份，不让画布因为读不到就空白
+      if (!result.ok || result.value === null) return memory;
+      return result.value;
     },
     async store(data: T) {
       memory = data;
-      const conn = await open();
-      if (!conn) throw new Error('IndexedDB 不可用');
-      await new Promise<void>((resolve, reject) => {
-        const tx = conn.transaction(storeName, 'readwrite');
-        tx.objectStore(storeName).put(data, key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(new Error('IndexedDB 写入失败（配额或隐私模式）'));
+      const result = await run('readwrite', (store) => {
+        store.put(data, key);
       });
+      if (!result.ok) {
+        throw new Error(
+          result.reason === 'unavailable' ? 'IndexedDB 不可用' : 'IndexedDB 写入失败（配额或隐私模式）'
+        );
+      }
     },
     async clear() {
       memory = null;
-      const conn = await open();
-      if (!conn) return;
-      await new Promise<void>((resolve) => {
-        const tx = conn.transaction(storeName, 'readwrite');
-        tx.objectStore(storeName).delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+      await run('readwrite', (store) => {
+        store.delete(key);
       });
     }
   };

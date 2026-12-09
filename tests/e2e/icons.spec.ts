@@ -9,8 +9,10 @@ import { expect, test, type Page } from '@playwright/test';
 
 const COLLECTION_NAMES = ['home', 'home-outline', 'menu', 'arrow-left'];
 
-async function stubIconify(page: Page): Promise<void> {
+async function stubIconify(page: Page): Promise<{ hits: () => number }> {
+  let hits = 0;
   await page.route('https://api.iconify.design/**', async (route) => {
+    hits += 1;
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/collection')) {
       await route.fulfill({
@@ -28,6 +30,7 @@ async function stubIconify(page: Page): Promise<void> {
       body: JSON.stringify({ width: 24, height: 24, icons })
     });
   });
+  return { hits: () => hits };
 }
 
 async function boot(page: Page): Promise<void> {
@@ -88,5 +91,22 @@ test.describe('图标库', () => {
     await page.click('[data-panel-tab="icons"]');
     await expect(page.locator('.wp-icons-search')).toHaveValue('home');
     await expect(page.locator('.wp-icons-item')).toHaveCount(2);
+  });
+
+  test('刷新页面后从 IndexedDB 出图标，不再请求 Iconify', async ({ page }) => {
+    const stub = await stubIconify(page);
+    await boot(page);
+    await page.click('[data-panel-tab="icons"]');
+    await expect(page.locator('.wp-icons-item')).toHaveCount(COLLECTION_NAMES.length);
+    const afterFirstOpen = stub.hits();
+    expect(afterFirstOpen).toBeGreaterThan(0);
+
+    await page.reload();
+    await page.waitForSelector('#wp-canvas');
+    await page.waitForFunction(() => !!(window as any).__wpEditor?.nodeCount);
+    await page.click('[data-panel-tab="icons"]');
+    // 名字表 + 首屏图形都来自持久缓存：一个网络请求都不该再有
+    await expect(page.locator('.wp-icons-item')).toHaveCount(COLLECTION_NAMES.length);
+    expect(stub.hits()).toBe(afterFirstOpen);
   });
 });

@@ -8,6 +8,12 @@
 
 ### 新增
 
+- **框架层 IndexedDB 能力（`storage/idb.ts`）**：`openIdbDatabase`（按库名复用连接、
+  `versionchange` 让路、`onblocked` 不排队）、`runIdbTransaction`（提交后才交出结果，
+  失败返回 `{ ok: false, reason }` 而不是抛异常）、`idbKeyValueStore` / `memoryKeyValueStore`
+  （单 store 键值存储，自带「坏库降级到内存」）。素材字节、工程快照、图标缓存三份重复的
+  `indexedDB.open` + 事务收尾合并成这一处；图标插件只剩业务语义（存哪三块数据、键是什么）。
+  不用第三方库。
 - **素材字节持久化 + 内容去重**：图片字节从内存搬到 `AssetRepository`，默认落 IndexedDB（库
   `webpager-assets`，`blobs` + `hashes` 两套 store），启动与导入工程后 `Assets.hydrate()` 回填，
   **刷新页面素材和画布图片都不再消失**。入库先算 SHA-256，命中已有指纹就复用那条记录

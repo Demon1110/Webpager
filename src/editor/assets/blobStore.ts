@@ -10,6 +10,7 @@
  * - `hashes`：hash → id，去重查询窗口（远端模式不存字节，只留这一条索引）。
  */
 import type { AssetMime } from '../model/types';
+import { openIdbDatabase, runIdbTransaction, type IdbResult } from '../storage/idb';
 
 export interface AssetBlobRecord {
   id: string;
@@ -79,7 +80,8 @@ type StoredBlob = { id: string; hash: string; mime: AssetMime; fileName?: string
 
 /**
  * IndexedDB 后端：刷新、关标签再打开，素材还在。
- * `indexedDB` 不可用（隐私模式 / SSR）时静默退回内存后端，宿主无需分支。
+ * `indexedDB` 不可用（隐私模式 / SSR）时静默退回内存后端，宿主无需分支；
+ * 事务、连接复用、失败降级交给框架层 `storage/idb.ts`。
  */
 export function idbBlobStore(options: IdbBlobStoreOptions = {}): AssetBlobStore {
   if (typeof indexedDB === 'undefined') return memoryBlobStore();
@@ -88,57 +90,25 @@ export function idbBlobStore(options: IdbBlobStoreOptions = {}): AssetBlobStore 
   const blobsName = options.blobs ?? 'blobs';
   const hashesName = options.hashes ?? 'hashes';
   const fallback = memoryBlobStore();
-  let db: IDBDatabase | null = null;
+  const connection = openIdbDatabase({
+    name: dbName,
+    upgrade: (db) => {
+      if (!db.objectStoreNames.contains(blobsName)) db.createObjectStore(blobsName, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(hashesName)) db.createObjectStore(hashesName);
+    }
+  });
 
-  const open = (): Promise<IDBDatabase | null> => {
-    if (db) return Promise.resolve(db);
-    return new Promise((resolve) => {
-      let request: IDBOpenDBRequest;
-      try {
-        request = indexedDB.open(dbName, 1);
-      } catch {
-        resolve(null);
-        return;
-      }
-      request.onupgradeneeded = () => {
-        const conn = request.result;
-        if (!conn.objectStoreNames.contains(blobsName)) conn.createObjectStore(blobsName, { keyPath: 'id' });
-        if (!conn.objectStoreNames.contains(hashesName)) conn.createObjectStore(hashesName);
-      };
-      request.onsuccess = () => {
-        db = request.result;
-        resolve(db);
-      };
-      request.onerror = () => resolve(null);
-      request.onblocked = () => resolve(null);
-    });
-  };
-
-  const tx = async <T>(
-    run: (stores: { blobs: IDBObjectStore; hashes: IDBObjectStore | null }) => IDBRequest<T> | null,
-    mode: IDBTransactionMode
-  ): Promise<T | null> => {
-    const conn = await open();
-    if (!conn) return null;
-    return new Promise<T | null>((resolve) => {
-      let result: T | null = null;
-      let request: IDBRequest<T> | null = null;
-      try {
-        const names = conn.objectStoreNames.contains(hashesName) ? [blobsName, hashesName] : [blobsName];
-        const transaction = conn.transaction(names, mode);
-        request = run({
-          blobs: transaction.objectStore(blobsName),
-          hashes: transaction.objectStoreNames.contains(hashesName) ? transaction.objectStore(hashesName) : null
-        });
-        transaction.oncomplete = () => resolve(result);
-        transaction.onerror = () => resolve(null);
-        transaction.onabort = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-      if (request) request.onsuccess = () => (result = request!.result as T);
-    });
-  };
+  /** 字节与指纹索引必须在**同一个事务**里写，否则可能留下有字节没索引的孤儿 */
+  const tx = <T>(
+    mode: IDBTransactionMode,
+    job: (stores: { blobs: IDBObjectStore; hashes: IDBObjectStore }, setValue: (value: T) => void) => void
+  ): Promise<IdbResult<T>> =>
+    runIdbTransaction<T>(connection, [blobsName, hashesName], mode, (transaction, setValue) =>
+      job(
+        { blobs: transaction.objectStore(blobsName), hashes: transaction.objectStore(hashesName) },
+        setValue
+      )
+    );
 
   const toRecord = (stored: StoredBlob | undefined): AssetBlobRecord | null => {
     if (!stored) return null;
@@ -149,9 +119,14 @@ export function idbBlobStore(options: IdbBlobStoreOptions = {}): AssetBlobStore 
   return {
     kind: 'idb',
     async load(id) {
-      const stored = await tx<StoredBlob>((stores) => stores.blobs.get(id), 'readonly');
-      if (stored === null) return fallback.load(id);
-      return toRecord(stored);
+      const result = await tx<StoredBlob>('readonly', (stores, setValue) => {
+        const request = stores.blobs.get(id);
+        request.onsuccess = () => {
+          if (request.result !== undefined) setValue(request.result as StoredBlob);
+        };
+      });
+      const record = result.ok ? toRecord(result.value ?? undefined) : null;
+      return record ?? fallback.load(id);
     },
     async save(record) {
       const payload: StoredBlob = {
@@ -161,28 +136,33 @@ export function idbBlobStore(options: IdbBlobStoreOptions = {}): AssetBlobStore 
         fileName: record.fileName,
         bytes: record.bytes ? copyBuffer(record.bytes) : null
       };
-      const done = await tx((stores) => {
-        const request = stores.blobs.put(payload);
-        stores.hashes?.put(record.id, record.hash);
-        return request;
-      }, 'readwrite');
-      if (done === null) await fallback.save(record);
+      const result = await tx('readwrite', (stores) => {
+        stores.blobs.put(payload);
+        stores.hashes.put(record.id, record.hash);
+      });
+      if (!result.ok) await fallback.save(record);
     },
     async remove(id) {
-      await tx((stores) => {
-        const request = stores.blobs.delete(id);
-        return request;
-      }, 'readwrite');
+      await tx('readwrite', (stores) => {
+        stores.blobs.delete(id);
+      });
       await fallback.remove(id);
     },
     async findByHash(hash) {
-      const id = await tx<string>((stores) => stores.hashes?.get(hash) ?? null, 'readonly');
-      if (!id) return fallback.findByHash(hash);
-      return this.load(id);
+      const result = await tx<string>('readonly', (stores, setValue) => {
+        const request = stores.hashes.get(hash);
+        request.onsuccess = () => {
+          if (typeof request.result === 'string') setValue(request.result);
+        };
+      });
+      if (!result.ok || !result.value) return fallback.findByHash(hash);
+      return this.load(result.value);
     },
     async rememberHash(hash, id, mime, fileName) {
-      const done = await tx((stores) => stores.hashes?.put(id, hash) ?? null, 'readwrite');
-      if (done === null) await fallback.rememberHash(hash, id, mime, fileName);
+      const result = await tx('readwrite', (stores) => {
+        stores.hashes.put(id, hash);
+      });
+      if (!result.ok) await fallback.rememberHash(hash, id, mime, fileName);
     }
   };
 }
