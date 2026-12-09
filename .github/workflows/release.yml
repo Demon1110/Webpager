@@ -200,8 +200,12 @@ jobs:
           npm pack --pack-destination dist
           TARBALL="$(ls dist/*.tgz)"
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
-          tar -tzf "$TARBALL" | head -20
-          echo "文件数：$(tar -tzf "$TARBALL" | wc -l)"
+          # 先落盘再截行：`tar -t | head` 里 head 读够 20 行就关管道，tar 收到 SIGPIPE
+          # 退出 2（日志是 `tar: stdout: write error`），配上 `set -o pipefail` 整步判红。
+          LIST="$RUNNER_TEMP/tarball-list.txt"
+          tar -tzf "$TARBALL" > "$LIST"
+          head -20 "$LIST"
+          echo "文件数：$(wc -l < "$LIST")"
 
       # 正常路径：没有任何 token，npm 自己取 GitHub OIDC 的 ID token 交给 registry。
       # 注意环境里**不能**有 NODE_AUTH_TOKEN，否则 npm 会优先用它而不是 OIDC。

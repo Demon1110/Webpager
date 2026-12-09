@@ -45,6 +45,8 @@
 
 ### 修复
 
+- **发版 `Pack` 步骤被 SIGPIPE 打断**：`tar -tzf | head -20` 里 `head` 读够就关管道，`tar` 写 stdout 失败退出 2，
+  配上 `set -o pipefail` 整步判红；改成先把清单落盘再截行。
 - **发版 `npm ci` 报 `EALLOWREMOTE`**：`package-lock.json` 里 148 条 `resolved` 是本机镜像 `registry.npmmirror.com`（`npm install` 时被写进去的），
   npm 12 起 `allow-remote` 默认 `none`，指向非当前 registry 的 tarball 一律拒取；改回官方地址，
   并加 `npm run check:lock`（已进 `verify`）防止镜像地址再被带进 lock。
