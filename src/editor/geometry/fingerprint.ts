@@ -44,6 +44,38 @@ export function driftRows(entries: FingerprintEntry[], limit = 6): { title: stri
   }));
 }
 
+/**
+ * 排查开关：控制台 `__fpDebug = true` 后点「几何指纹」，每档打印一行。
+ *
+ * 只看「画布宽度对不对」不够——媒体查询是按 iframe 里的**视口**算的，滚动条、
+ * 缩放、`@media` 阈值差 1px 都能让同一份 CSS 在 iframe 里换一套排版，
+ * 而画布侧用的是属性选择器，完全看不出来。这行把三样东西对齐摆出来。
+ */
+function debugReport(viewport: number, breakpoint: string | null, doc: Document, iframe: HTMLIFrameElement, utilitiesCss: string): void {
+  if (!(globalThis as { __fpDebug?: boolean }).__fpDebug) return;
+  const win = iframe.contentWindow;
+  if (!win) return;
+  const media = win.matchMedia('(min-width: 768px)').matches;
+  const grid = doc.querySelector<HTMLElement>('[class*="grid-cols"]');
+  const cols = grid ? winnerStyle(grid).gridTemplateColumns : '';
+  console.debug(
+    '[fp]',
+    JSON.stringify({
+      viewport,
+      breakpoint,
+      innerWidth: win.innerWidth,
+      clientWidth: doc.documentElement.clientWidth,
+      md768: media,
+      hasMdRule: utilitiesCss.includes('min-width: 768px'),
+      cols
+    })
+  );
+}
+
+function winnerStyle(el: HTMLElement): CSSStyleDeclaration {
+  return (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
+}
+
 /** 导出 CSS 里没生成规则的变体类（`md:grid-cols-3` 这类），空数组 = 规则都在 */
 function missingVariantsOf(canvas: HTMLElement, nodeId: string, utilitiesCss: string, fragmentsCss: string): string[] {
   const el = canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
@@ -226,6 +258,7 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
         }
         // 图没加载完就量 = 量到塌陷的图（这正是以前几百 px 假偏差的来源）
         await settleMedia(doc, timeoutMs);
+        debugReport(viewport, breakpoint, doc, iframe, utilitiesCss);
         const exportRects = rectsOf(doc, root.getBoundingClientRect());
         for (const [nodeId, canvasRect] of canvasRects) {
           const exportRect = exportRects.get(nodeId);
