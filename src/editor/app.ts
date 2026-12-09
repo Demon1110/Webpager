@@ -5072,7 +5072,7 @@ export class EditorApp {
           // 测量文档里的图必须真能加载：srcdoc 取不到 `assets/<文件>`，只能用 object URL
           resolveAssetSrc: (asset) => this.assetSrcById(asset.id),
           // 画布的工具类按 `data-wp-bp` 档位切换，量哪一档就得把档位也切过去
-          breakpointOf: (width) => this.deviceTable.byWidth(width)?.id ?? null
+          breakpointOf: (width) => this.deviceTable.byViewport(width)?.id ?? null
         });
         entries.push(...result.entries);
         if (result.skipped) skipped = result.skipped;

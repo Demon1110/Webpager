@@ -12,6 +12,15 @@ function seed(): DeviceManager {
 }
 
 describe('DeviceManager', () => {
+  it('byViewport 精确命中优先，没有同宽档时退到「不超过视口的最大档」', () => {
+    const manager = seed();
+    expect(manager.byViewport(1280)?.id).toBe('xl');
+    // 768 没有同宽档：退回 375 那一档，而不是返回 null（null 会让画布不切档，
+    // 几何指纹就变成「用桌面排版量 768」，偏差正好等于列宽）
+    expect(manager.byViewport(768)?.id).toBe('sm');
+    expect(manager.byViewport(100)).toBeNull();
+  });
+
   it('自定义设备带宽高，出现在列表与按宽反查里', () => {
     const manager = seed();
     const dispose = manager.add({ id: 'fold', label: '折叠屏', width: 717, height: 512, media: '', range: '仅预览' });

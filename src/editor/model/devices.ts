@@ -143,6 +143,24 @@ export class DeviceManager {
     return this.getAll().find((device) => device.width === width) ?? null;
   }
 
+  /**
+   * 按任意视口宽度取「这一刻该用哪一档」：宽度 ≤ 视口的最大档。
+   *
+   * 几何指纹要按 375/768/1024/1280 量，可宿主会把档位宽度改掉（表是可编辑的），
+   * 一旦恰好没有同宽档，`byWidth` 返回 null、画布就没切档——宽度切了档位没切，
+   * 移动端视口量到的却是桌面排版，偏差正好等于列宽（实测 768 下 384px）。
+   * 这里退一步取「不超过视口的最大档」，档位与导出媒体查询的语义才一致。
+   */
+  byViewport(width: number): DeviceBreakpoint | null {
+    if (width <= 0) return null;
+    const exact = this.byWidth(width);
+    if (exact) return exact;
+    const candidates = this.getAll()
+      .filter((device) => device.width > 0 && device.width <= width)
+      .sort((a, b) => b.width - a.width);
+    return candidates[0] ?? this.byWidth(0);
+  }
+
   /** 只有带媒体条件的设备才是"断点"，能出现在隐藏档列表与导出媒体查询里 */
   breakpoints(): DeviceBreakpoint[] {
     return this.getAll().filter((device) => device.media.trim() !== '');
