@@ -32,6 +32,20 @@ export { type LibraryItemInput } from '../editor/fragments/library';
 export { type ComponentTypeDefinition } from '../editor/model/components';
 export { type DeviceBreakpoint } from '../editor/model/devices';
 export { type RemoteAdapterOptions, type StorageAdapter } from '../editor/storage/adapters';
+export {
+    httpAssetStorage,
+    type HttpAssetStorageOptions,
+    type RemoteAssetStorage,
+    type RemoteUploadContext
+} from '../editor/assets/remoteStorage';
+export {
+    AssetRepository,
+    memoryAssetRepository,
+    type AssetRepositoryOptions
+} from '../editor/assets/assetRepository';
+export { idbBlobStore, memoryBlobStore, type AssetBlobStore, type AssetBlobRecord } from '../editor/assets/blobStore';
+export { contentHash } from '../editor/assets/digest';
+export type { EditorAssetOptions } from '../editor/core/config';
 export { type AttrField } from '../editor/style/attrsSchema';
 export { type StyleControl } from '../editor/style/controls';
 export { type CssField } from '../editor/style/cssProps';

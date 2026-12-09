@@ -1,13 +1,16 @@
 /**
  * 素材库（图片资产管理器，参考 GrapesJS `Assets`）。
  *
- * 资产数据仍在 `Project.assets`（AssetMeta 表），字节存在宿主内存里（不落工程 JSON）；
- * 这层只做三件事：
- * - 增删查：上传 / 登记 / 列表 / 删除（被节点引用时拒绝删除）；
- * - 预览：字节 → object URL 缓存（销毁时统一 revoke），无字节时退回 `sourceUrl`；
- * - 插入：把资产挂成一个 `<img>` 节点（普通节点，之后照样能选中、改样式、拖拽）。
+ * 分成两层：
+ * - 元数据在 `Project.assets`（`AssetMeta` 表），跟着工程 JSON 走（撤销 / 协作 / 导出都看它）；
+ * - 字节在 `AssetRepository`（默认 IndexedDB，按内容指纹去重，可切远端 OSS）。
+ *
+ * 这层负责编排：新增（含去重与远传）、URL 素材、列表、预览地址、引用保护、插入节点。
+ * 刷新后字节由宿主的 `hydrate()` 从前端仓库回填——**素材不再只活在内存里**。
  */
 import type { ImportedAsset } from '../assets/importAsset';
+import { importImageUrl } from '../assets/importAsset';
+import type { AssetRepository } from '../assets/assetRepository';
 import type { AssetMeta, AssetMime } from './types';
 
 export interface AssetUsage {
@@ -39,35 +42,113 @@ export interface AssetUpdate {
   fileName?: string;
 }
 
+/** 入库结果：`deduped` 为真时 `asset` 是已有的那条记录 */
+export interface AssetAddResult {
+  asset: AssetMeta;
+  deduped: boolean;
+  /** 远端存储返回的地址（没接远端时为空） */
+  url: string | null;
+}
+
 export class AssetManager {
   private readonly host: AssetManagerHost;
+  /** 字节仓库：为空表示宿主没接（插件自建实例 / 纯内存） */
+  private readonly repository: AssetRepository | null;
+  /** 正在回填，避免启动与导入各触发一次全量读 */
+  private hydrating: Promise<number> | null = null;
 
-  constructor(host: AssetManagerHost) {
+  constructor(host: AssetManagerHost, repository: AssetRepository | null = null) {
     this.host = host;
+    this.repository = repository;
   }
 
   get length(): number {
     return Object.keys(this.host.getAssets()).length;
   }
 
-  /** 已导入结果（文件 / data URI 走 `importAsset` 之后）入库，可带字节 */
-  add(imported: ImportedAsset): AssetMeta {
-    return this.register(imported.meta, imported.blob);
+  /** 字节后端标识（`idb` / `memory`），状态栏与调试用 */
+  get storage(): string {
+    return this.repository?.backend ?? 'memory';
   }
 
-  /** 登记一个资产（插件 / 导入管线用），返回写入后的 meta */
+  /**
+   * 新增素材（文件 / data URI 已过 `importAsset`）。
+   *
+   * 同一份字节重复入库会被内容指纹拦下：返回已有那条，`deduped: true`，
+   * 新 id 一个字节都不写——这是「拖两次同一张图」最常见的浪费。
+   */
+  async add(imported: ImportedAsset): Promise<AssetAddResult> {
+    const meta: AssetMeta = { ...imported.meta, createdAt: imported.meta.createdAt ?? new Date().toISOString() };
+    if (!imported.blob || !this.repository) {
+      return { asset: this.register(meta, imported.blob), deduped: false, url: null };
+    }
+
+    const result = await this.repository.ingest({
+      id: meta.id,
+      blob: imported.blob,
+      mime: meta.mime,
+      fileName: meta.fileName
+    });
+
+    if (result.deduped) {
+      const existing = this.get(result.deduped);
+      if (existing) {
+        this.host.setBytes(existing.id, result.bytes);
+        this.host.notify('这张图已在素材库（按内容去重）');
+        return { asset: existing, deduped: true, url: existing.sourceUrl ?? null };
+      }
+    }
+
+    if (result.url) {
+      meta.origin = 'url';
+      meta.sourceUrl = result.url;
+      meta.localized = false;
+    }
+    if (result.remoteError) {
+      this.host.notify(`远端上传失败，已存在本地：${result.remoteError}`);
+    }
+    this.host.setBytes(meta.id, result.bytes);
+    this.host.commit((assets) => {
+      assets[meta.id] = meta;
+    });
+    this.host.refresh?.();
+    return { asset: meta, deduped: false, url: result.url };
+  }
+
+  /**
+   * 远端链接入库：只记地址，不下载字节。
+   * 同一个地址重复添加按 `sourceUrl` 去重（内容哈希需要字节，链接模式下拿不到）。
+   */
+  async addUrl(raw: string, options: { probe?: boolean } = {}): Promise<AssetAddResult> {
+    const url = raw.trim();
+    const existing = this.list().find((asset) => asset.sourceUrl === url);
+    if (existing) {
+      this.host.notify('这个链接已在素材库');
+      return { asset: existing, deduped: true, url };
+    }
+    const imported = await importImageUrl(url, { probe: options.probe, timeoutMs: 1200 });
+    const meta: AssetMeta = { ...imported.meta, createdAt: new Date().toISOString() };
+    this.host.commit((assets) => {
+      assets[meta.id] = meta;
+    });
+    this.host.refresh?.();
+    return { asset: meta, deduped: false, url };
+  }
+
+  /** 登记一个资产（插件 / 导入管线用），返回写入后的 meta；带字号时一并落盘 */
   register(meta: AssetMeta, blob: Blob | null = null): AssetMeta {
     const stored: AssetMeta = { ...meta, createdAt: meta.createdAt ?? new Date().toISOString() };
     this.host.commit((assets) => {
       assets[stored.id] = stored;
     });
-    if (blob) void this.writeBytes(stored.id, blob);
+    if (blob) void this.writeBytes(stored, blob);
     return stored;
   }
 
   /** 直接给字节（用于已经拿到 ArrayBuffer 的场景，比如外链本地化） */
   setBytes(id: string, bytes: Uint8Array): void {
     this.host.setBytes(id, bytes);
+    void this.repository?.adopt(id, bytes, this.get(id)?.mime ?? 'image/webp', this.get(id)?.fileName ?? id);
   }
 
   get(id: string): AssetMeta | null {
@@ -114,7 +195,7 @@ export class AssetManager {
     return true;
   }
 
-  /** 删除：仍被节点引用则拒绝（避免图片变空白） */
+  /** 删除：仍被节点引用则拒绝（避免图片变空白）；字节与指纹索引一起清 */
   remove(id: string): boolean {
     if (!this.has(id)) return false;
     if (this.host.usage(id).count > 0) return false;
@@ -122,6 +203,7 @@ export class AssetManager {
       delete assets[id];
     });
     this.host.dropBytes(id);
+    void this.repository?.remove(id);
     return true;
   }
 
@@ -129,14 +211,64 @@ export class AssetManager {
     return this.host.insertNode(id);
   }
 
-  /** 字节写盘（异步 blob → Uint8Array） */
-  private async writeBytes(id: string, blob: Blob): Promise<void> {
+  /**
+   * 把仓库里的字节装回宿主内存（启动 / 导入工程后调用）。
+   *
+   * 只回填「本地有字节」或「外链已本地化」的素材：纯外链图（`origin: 'url'` 且未本地化）
+   * 本来就该走 URL，读一遍 IndexedDB 只是浪费。
+   */
+  hydrate(): Promise<number> {
+    if (!this.repository) return Promise.resolve(0);
+    if (this.hydrating) return this.hydrating;
+    const ids = Object.values(this.host.getAssets())
+      .filter((asset) => !(asset.origin === 'url' && !asset.localized))
+      .filter((asset) => {
+        const cached = this.host.getBytes(asset.id);
+        return !cached || !cached.byteLength;
+      })
+      .map((asset) => asset.id);
+    if (!ids.length) return Promise.resolve(0);
+    this.hydrating = this.repository.hydrate(ids).then((loaded) => {
+      for (const id of ids) {
+        const bytes = this.repository!.peek(id);
+        if (bytes) this.host.setBytes(id, bytes);
+      }
+      if (loaded) this.host.refresh?.();
+      return loaded;
+    });
+    const reset = () => {
+      this.hydrating = null;
+    };
+    void this.hydrating.then(reset, reset);
+    return this.hydrating;
+  }
+
+  /** 字节写盘（异步 blob → Uint8Array），经由仓库做去重与远端上传 */
+  private async writeBytes(meta: AssetMeta, blob: Blob): Promise<void> {
+    if (!this.repository) return;
     try {
-      this.host.setBytes(id, new Uint8Array(await blob.arrayBuffer()));
+      const result = await this.repository.ingest({
+        id: meta.id,
+        blob,
+        mime: meta.mime as AssetMime,
+        fileName: meta.fileName
+      });
+      if (result.deduped) return;
+      this.host.setBytes(meta.id, result.bytes);
+      if (result.url) this.updateSource(meta.id, result.url);
       this.host.refresh?.();
     } catch {
       this.host.notify('素材字节读取失败');
     }
+  }
+
+  /** 远端上传完成后补 `sourceUrl`（不重建节点，画布预览已用本地字节） */
+  private updateSource(id: string, url: string): void {
+    const asset = this.get(id);
+    if (!asset || asset.sourceUrl === url) return;
+    this.host.commit((assets) => {
+      assets[id] = { ...asset, origin: 'url', sourceUrl: url, localized: false };
+    });
   }
 
   /** 由宿主注入的预览地址解析 */

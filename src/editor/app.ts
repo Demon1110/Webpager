@@ -14,6 +14,8 @@ import { StyleRuleManager } from './api/styles';
 import { ThemeManager } from './api/theme';
 import { TraitManager } from './api/traits';
 import { UndoManager } from './api/undo';
+import { AssetRepository } from './assets/assetRepository';
+import { idbBlobStore, memoryBlobStore } from './assets/blobStore';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, clampInto, type SpotReason } from './canvas/spots';
@@ -46,6 +48,7 @@ import { BlockManager, type BlockCategory, type LibraryItemInput } from './fragm
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
+import { collectAssetUsage, resolveImageTarget } from './model/imageTarget';
 import { AssetManager } from './model/assets';
 import { createComponentRegistry, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
 import { componentBlocks, registerDefaultComponents } from './model/defaultComponents';
@@ -91,7 +94,7 @@ import {
 } from './model/theme';
 import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
 import { countNodes as countTreeNodes } from './model/treeIterator';
-import type { AnimSpec, AssetMeta, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SiteMeta, SpacingToken, StyleIntent } from './model/types';
+import type { AnimSpec, Breakpoint, ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SiteMeta, SpacingToken, StyleIntent } from './model/types';
 import { defaultAnim, MOTION_JS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
@@ -104,6 +107,7 @@ import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from
 import { registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
 import { baseCss, buildBaseCss, preflightLayer } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { bindAssetUrlIntake } from './ui/assetIntake';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
 import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header';
 import { ICON } from './ui/icons';
@@ -118,7 +122,9 @@ import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/at
 import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
+import { bindImageSection } from './ui/inspector-sections/image';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
+import { imagePickerHtml } from './ui/imagePicker';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
 import { bindSelectionA11y } from './ui/announcer';
@@ -310,6 +316,8 @@ export class EditorApp {
   /** 存档编排：后端可换（IndexedDB / localStorage / 远端 / 宿主自定义），带防抖与降级 */
   private readonly store: ProjectStore<Project>;
   private readonly assetBytes = new Map<string, Uint8Array>();
+  /** 素材字节仓库：IndexedDB 持久化 + 内容指纹去重 + 可选远端上传（见 assets/assetRepository） */
+  private readonly assetRepo: AssetRepository;
   /** 资产字节 → object URL 缓存（画布与素材库缩略图共用，删素材 / 销毁时 revoke） */
   private readonly assetUrls = new Map<string, string>();
   /** 图片“更换”目标节点：弹窗里等用户上传或从素材库选一张后直接替换 */
@@ -427,6 +435,12 @@ export class EditorApp {
     this.registerBuiltinEffects();
     this.project = project;
     this.selectedPageId = project.pages[0].id;
+    // 素材字节默认落 IndexedDB（刷新不丢），按 SHA-256 去重；配了远端就上传换 URL
+    const assetOptions = this.config.assets;
+    this.assetRepo = new AssetRepository({
+      store: assetOptions.persist === false ? memoryBlobStore() : idbBlobStore({ dbName: assetOptions.dbName }),
+      remote: assetOptions.remote ?? null
+    });
     this.Assets = new AssetManager({
       getAssets: () => this.project.assets,
       commit: (mutate) => {
@@ -444,7 +458,7 @@ export class EditorApp {
         this.renderRail();
         this.renderCanvas();
       }
-    });
+    }, this.assetRepo);
     this.Assets.bindPreview((id) => this.assetSrcById(id));
     this.Undo = new UndoManager({
       canUndo: () => this.history.canUndo,
@@ -742,6 +756,8 @@ export class EditorApp {
     this.events.emit('editor:beforeLoad', this);
     await this.plugins.runHook('beforeLoad');
     if (this.config.storage.autoRestore) await this.restore();
+    // 字节不在工程 JSON 里：从 IndexedDB 回填，画布 / 缩略图才不是一片空白
+    if (!this.lifecycle.is('destroyed')) await this.Assets.hydrate();
     if (this.lifecycle.is('destroyed')) return;
     this.lifecycle.advance('load');
     this.events.emit('editor:load', this);
@@ -1663,6 +1679,8 @@ export class EditorApp {
     if (nameInput) nameInput.value = this.project.name;
     const migrated = this.expandLegacyInstances();
     this.persist();
+    // 导入的工程可能带来新素材：字节在 IndexedDB 里，异步回填后再重画一次
+    void this.Assets.hydrate();
     this.render();
     this.Undo.notify();
     return migrated;
@@ -1903,13 +1921,14 @@ export class EditorApp {
         const imported = file.type === 'image/svg+xml' ? importSvgFile(file) : await importBitmapFile(file);
         const target = this.imageReplaceTarget;
         this.imageReplaceTarget = null;
+        const { asset } = await this.Assets.add(imported);
         if (target && this.nodeOf(target)?.kind === 'element') {
-          this.Assets.register(imported.meta, imported.blob);
-          this.replaceImageNode(target, imported.meta.id);
+          this.replaceImageNode(target, asset.id);
           this.Modal.close();
           return;
         }
-        this.addAsset(imported.meta, imported.blob);
+        this.insertAssetNode(asset.id);
+        this.toast(this.t('图片已加入素材'));
       } catch (error) {
         this.drawer('图片导入失败', [{ title: String(error), body: '单图上限 20MB，位图统一转 webp。', tone: 'error' }]);
       }
@@ -1921,21 +1940,30 @@ export class EditorApp {
       assetInput.value = '';
       if (!files.length) return;
       let added = 0;
+      let deduped = 0;
       for (const file of files) {
         try {
           const imported = file.type === 'image/svg+xml' ? importSvgFile(file) : await importBitmapFile(file);
-          this.Assets.add(imported);
-          added += 1;
+          const result = await this.Assets.add(imported);
+          if (result.deduped) deduped += 1;
+          else added += 1;
         } catch (error) {
           this.toast(`「${file.name}」导入失败：${String(error)}`);
         }
       }
-      if (added) {
+      if (added || deduped) {
         this.persist();
         this.renderRail();
-        this.toast(this.t('已加入素材库', { count: added }));
+        this.toast(
+          deduped
+            ? this.t('已加入素材库：新增 {count} 张，另有 {dup} 张与现有素材相同', { count: added, dup: deduped })
+            : this.t('已加入素材库', { count: added })
+        );
       }
     });
+
+    // 素材库「从链接添加」：委托在 #wp-frag-list 上，面板重绘不用重绑
+    bindAssetUrlIntake({ root: () => this.root, t: (key) => this.t(key), submit: (url) => this.addAssetFromUrl(url) });
 
     window.addEventListener('resize', () => this.refreshSpots('resize'));
     this.must<HTMLElement>('.wp-stage-scroll').addEventListener('scroll', () => this.refreshSpots('scroll'), { passive: true });
@@ -2495,10 +2523,15 @@ export class EditorApp {
     this.commit('编辑节点', [{ op: 'replace', path, after: clone }], keepInspector, options);
   }
 
-  private addAsset(meta: AssetMeta, blob: Blob | null): void {
-    this.Assets.register(meta, blob);
-    this.insertAssetNode(meta.id);
-    this.toast('图片已加入素材');
+  /** 素材库「从链接添加」：只存地址，不下载字节（图床 / OSS 场景） */
+  private async addAssetFromUrl(url: string): Promise<void> {
+    const { asset, deduped } = await this.Assets.addUrl(url);
+    if (deduped) {
+      this.toast(this.t('这个链接已在素材库'));
+      return;
+    }
+    this.insertAssetNode(asset.id);
+    this.toast(this.t('链接素材已加入'));
   }
 
   /** 单张图片的 object URL（缓存；没有字节时退回外链地址） */
@@ -2523,17 +2556,8 @@ export class EditorApp {
     }
   }
 
-  /** 素材被哪些节点引用（跨全部页面，含插槽） */
-  private assetUsage(id: string): { count: number; nodeIds: string[] } {
-    const nodeIds: string[] = [];
-    const visit = (node: Node) => {
-      if (node.kind !== 'element') return;
-      if (node.assetId === id) nodeIds.push(node.id);
-      for (const child of node.children ?? []) visit(child);
-      for (const list of Object.values(node.slots ?? {})) for (const child of list) visit(child);
-    };
-    for (const page of this.project.pages) visit(page.root);
-    return { count: nodeIds.length, nodeIds: nodeIds.slice(0, 20) };
+  private assetUsage(id: string) {
+    return collectAssetUsage(this.project.pages, id);
   }
 
   /** 把已入库的素材插成 `<img>` 节点；选中图片节点时改为替换这张图 */
@@ -2561,20 +2585,7 @@ export class EditorApp {
 
   /** 选中图片块（figure）时也允许更换：子树里恰好只有一张图就锁定它 */
   private resolveImageTarget(nodeId: string): string | null {
-    const node = this.nodeOf(nodeId);
-    if (!node || node.kind !== 'element') return null;
-    if (node.tag === 'img') return node.id;
-    const found: string[] = [];
-    const visit = (current: Node) => {
-      if (found.length > 1 || current.kind !== 'element') return;
-      if (current.tag === 'img') {
-        found.push(current.id);
-        return;
-      }
-      for (const child of current.children ?? []) visit(child);
-    };
-    for (const child of node.children ?? []) visit(child);
-    return found.length === 1 ? found[0] : null;
+    return resolveImageTarget(this.nodeOf(nodeId));
   }
 
   /** 把素材换到已有 `<img>` 上：保留类名 / 布局，只改 assetId 与 alt */
@@ -2590,6 +2601,20 @@ export class EditorApp {
     return true;
   }
 
+  /** 图片改走手填链接：清掉 `assetId`，`src` 落 `attrs.src`；alt 优先用输入值，其次沿用素材的 */
+  private setImageSrc(nodeId: string, rawSrc: string, alt: string): void {
+    const node = this.nodeOf(nodeId);
+    if (!node || node.kind !== 'element' || node.tag !== 'img') return;
+    const src = rawSrc.trim();
+    if (!src) return;
+    const asset = node.assetId ? this.project.assets[node.assetId] : null;
+    this.updateNode(nodeId, (clone) => {
+      delete clone.assetId;
+      clone.attrs = { ...clone.attrs, src, alt: alt || asset?.alt || clone.attrs.alt || '' };
+    });
+    this.toast(this.t('已改用外链图片'));
+  }
+
   /** 图片节点专用：更换图片（从素材库挑一张，或上传新图） */
   private openImageReplaceDialog(nodeId: string): void {
     const targetId = this.resolveImageTarget(nodeId);
@@ -2600,7 +2625,7 @@ export class EditorApp {
     const assets = this.Assets.list();
     const body = this.Modal.open({
       title: this.t('更换图片'),
-      content: this.imagePickerHtml(assets),
+      content: imagePickerHtml({ t: (key) => this.t(key), assets, srcOf: (id) => this.assetSrcById(id) }),
       actions: [
         {
           label: this.t('打开素材库'),
@@ -2622,31 +2647,6 @@ export class EditorApp {
         this.Modal.close();
       });
     }
-  }
-
-  private imagePickerHtml(assets: AssetMeta[]): string {
-    const tiles = assets
-      .map((asset) => {
-        const src = this.assetSrcById(asset.id);
-        return `<button type="button" class="wp-img-pick" data-pick-asset="${escapeAttr(asset.id)}" title="${escapeAttr(
-          this.t('使用这张图片')
-        )}">
-          <span class="wp-img-pick-thumb">${src ? `<img src="${escapeAttr(src)}" alt="${escapeAttr(asset.alt)}" loading="lazy">` : '▧'}</span>
-          <span class="wp-img-pick-name">${escapeHtml(asset.fileName)}</span>
-        </button>`;
-      })
-      .join('');
-    return `<div class="wp-img-picker">
-      <div class="wp-img-picker-head">
-        <button type="button" class="wp-btn wp-btn--sm" id="wp-img-pick-upload">${this.t('上传新图片')}</button>
-        <span class="wp-empty-hint">${this.t('支持 PNG / JPEG / WebP / SVG，位图自动转 WebP。')}</span>
-      </div>
-      ${
-        assets.length
-          ? `<div class="wp-img-picker-grid">${tiles}</div>`
-          : `<p class="wp-empty-hint">${this.t('素材库还没有图片，先上传一张吧。')}</p>`
-      }
-    </div>`;
   }
 
   // ---------- 渲染 ----------
@@ -4917,25 +4917,28 @@ export class EditorApp {
     });
 
     const altInput = this.inspector.querySelector<HTMLInputElement>('#wp-alt');
-    if (node.assetId && altInput) {
-      altInput.addEventListener('change', () => {
-        const asset = this.project.assets[node.assetId!];
-        asset.alt = altInput.value;
-        this.persist();
-      });
-      this.inspector.querySelector('#wp-alt-ok')?.addEventListener('click', () => {
-        const asset = this.project.assets[node.assetId!];
-        asset.alt = altInput.value;
-        asset.altStatus = 'confirmed';
-        this.persist();
-        this.render();
-      });
-      this.inspector.querySelector('#wp-alt-deco')?.addEventListener('click', () => {
-        const asset = this.project.assets[node.assetId!];
-        asset.alt = '';
-        asset.altStatus = 'decorative';
-        this.persist();
-        this.render();
+    if (node.tag === 'img' || this.resolveImageTarget(node.id)) {
+      bindImageSection(this.inspector, {
+        node,
+        asset: node.assetId ? this.project.assets[node.assetId] ?? null : null,
+        patchAsset: (id, patch) => {
+          if (!this.Assets.update(id, patch)) return;
+          this.persist();
+          this.renderRail();
+        },
+        setSrc: (src) => this.setImageSrc(node.id, src, altInput?.value ?? ''),
+        setAlt: (alt) =>
+          this.updateNode(node.id, (clone) => {
+            if (alt) clone.attrs.alt = alt;
+            else delete clone.attrs.alt;
+          }),
+        markDecorative: () =>
+          this.updateNode(node.id, (clone) => {
+            clone.attrs.alt = '';
+            clone.attrs.role = 'presentation';
+          }),
+        pick: () => this.openImageReplaceDialog(node.id),
+        rerender: () => this.render()
       });
     }
   }
@@ -5162,6 +5165,8 @@ export class EditorApp {
   }
 
   private async exportSite(): Promise<void> {
+    // 导出的 zip 要打真字节：确认 IndexedDB 里的图都回到内存（刷新后第一次导出常在这里）
+    await this.Assets.hydrate();
     if (this.runtimeMode === 'restricted') {
       const proceed = await this.confirmRestrictedExport();
       if (!proceed) return;

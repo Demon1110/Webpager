@@ -182,6 +182,25 @@
     min-width: 0;
   }
 
+  /* 图片来源行：chip 按内容宽度，按钮靠右，长文件名省略而不是把行撑破 */
+  .wp-img-source-row {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .wp-img-source-row > .wp-chip {
+    flex: 0 1 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wp-img-source-row > .wp-btn {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
   .wp-swatches {
     display: flex;
     flex-wrap: wrap;

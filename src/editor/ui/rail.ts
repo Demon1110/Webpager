@@ -269,7 +269,7 @@ export class RailView {
       .map((asset) => {
         const src = this.host.assetSrc(asset.id);
         const usage = this.host.assetUsageCount(asset.id);
-        const sizeKb = Math.max(1, Math.round(asset.bytes / 1024));
+        const size = asset.bytes ? `${Math.max(1, Math.round(asset.bytes / 1024))} KB` : asset.sourceUrl ? t('外链') : '';
         const dims = asset.width && asset.height ? `${asset.width}×${asset.height}` : 'SVG';
         return `<div class="wp-asset" data-asset="${escapeAttr(asset.id)}" role="button" tabindex="0" title="${escapeAttr(
           t('点击插入图片')
@@ -279,7 +279,7 @@ export class RailView {
           }</span>
           <span class="wp-asset-info">
             <span class="wp-asset-name">${escapeHtml(asset.fileName)}</span>
-            <span class="wp-asset-meta">${dims} · ${sizeKb} KB${usage ? ` · ${t('引用数', { count: usage })}` : ''}</span>
+            <span class="wp-asset-meta">${dims}${size ? ` · ${size}` : ''}${usage ? ` · ${t('引用数', { count: usage })}` : ''}</span>
           </span>
           <button class="wp-frag-del" type="button" data-asset-del="${escapeAttr(asset.id)}" aria-label="${escapeAttr(
             t('删除素材')
@@ -290,7 +290,15 @@ export class RailView {
 
     return `
       <div class="wp-rail-group">${t('素材库')} <span class="wp-chip">${assets.length}</span></div>
-      <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-asset-upload">＋ ${t('上传图片')}</button>
+      <div class="wp-asset-add">
+        <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-asset-upload">＋ ${t('上传图片')}</button>
+        <div class="wp-asset-url">
+          <input class="wp-input" id="wp-asset-url" type="text" spellcheck="false" inputmode="url"
+            placeholder="${escapeAttr(t('粘贴图片链接 https://…'))}" aria-label="${escapeAttr(t('图片链接'))}">
+          <button class="wp-btn wp-btn--ghost wp-btn--sm" type="button" id="wp-asset-url-add">${t('加入')}</button>
+        </div>
+        <span class="wp-empty-hint" id="wp-asset-url-hint">${t('上传按内容去重；链接素材只存地址，导出直接引用。')}</span>
+      </div>
       ${
         assets.length
           ? `<div class="wp-asset-grid">${tiles}</div>`

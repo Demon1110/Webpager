@@ -350,6 +350,29 @@
     gap: 6px;
   }
 
+  /* 素材库：上传 + 链接入库（两个入口并排，说明文字在下面一行） */
+  .wp-asset-add {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .wp-asset-url {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .wp-asset-url .wp-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .wp-asset-url .wp-input[aria-invalid='true'] {
+    border-color: var(--wp-danger);
+  }
+
   /* 素材库：缩略图网格 */
   .wp-asset-grid {
     display: grid;

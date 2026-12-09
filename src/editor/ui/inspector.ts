@@ -8,6 +8,7 @@
 import type { AssetMeta, ElementNode, SpacingToken, StyleIntent } from '../model/types';
 import { MOTION_EASINGS, MOTION_PRESETS, MOTION_TRIGGERS } from '../motion/motion';
 import { escapeAttr, escapeHtml } from '../util/escape';
+import { imageSectionHtml } from './inspector-sections/image';
 
 export const SPACING_OPTIONS: { value: SpacingToken; label: string }[] = [
   { value: 'none', label: '无' },
@@ -262,20 +263,7 @@ export function elementInspectorHtml(input: ElementInspectorInput): string {
         <span class="wp-empty-hint">${t('间距与圆角在 Tailwind 节点上改写 utility 类，其余落覆盖类；颜色一律覆盖类。')}</span>
       </div></details>
 
-      ${
-        asset
-          ? `<details class="wp-section" open><summary>${t('section.image')}</summary><div class="wp-section-body">
-              <label class="wp-field"><span>${t('替代文本（alt）')}</span>
-                <input class="wp-input" id="wp-alt" value="${escapeAttr(asset.alt)}"></label>
-              <div class="wp-row">
-                <button class="wp-btn" type="button" id="wp-alt-ok">${t('标记已确认')}</button>
-                <button class="wp-btn" type="button" id="wp-alt-deco">${t('装饰性')}</button>
-              </div>
-              <span class="wp-chip ${asset.altStatus === 'pending' ? 'wp-chip--error' : ''}">alt：${asset.altStatus}</span>
-              <span class="wp-chip">${asset.width}×${asset.height} · ${Math.round(asset.bytes / 1024)}KB</span>
-            </div></details>`
-          : ''
-      }
+      ${imageSectionHtml({ t, node, asset, imageReplaceable: input.imageReplaceable })}
 
       <details class="wp-section"><summary>${t('section.motion')}${
         node.anim ? ` · ${node.anim.preset}` : ''

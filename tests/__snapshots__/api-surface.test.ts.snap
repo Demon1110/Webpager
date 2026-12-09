@@ -52,6 +52,7 @@ exports[`collab 子入口 > 子入口导出与快照一致 1`] = `
 
 exports[`public API > 值导出与快照一致（新增或删除都要显式确认） 1`] = `
 [
+  "AssetRepository",
   "DEFAULT_THEME",
   "EditorApp",
   "EditorReadonlyError",
@@ -69,6 +70,7 @@ exports[`public API > 值导出与快照一致（新增或删除都要显式确�
   "cloneSubtree",
   "collectNodes",
   "composeDecorators",
+  "contentHash",
   "countNodes",
   "createEditor",
   "createEditorController",
@@ -85,10 +87,14 @@ exports[`public API > 值导出与快照一致（新增或删除都要显式确�
   "getSupportReport",
   "guardEditor",
   "guarded",
+  "httpAssetStorage",
+  "idbBlobStore",
   "injectEditorStyles",
   "isSupported",
   "listRegisteredPlugins",
   "listTokens",
+  "memoryAssetRepository",
+  "memoryBlobStore",
   "mountEditor",
   "newAssetId",
   "newNodeId",

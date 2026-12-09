@@ -5,6 +5,7 @@
  * 宿主只需传一份普通对象，不需要改编辑器源码。
  */
 import type { Project } from '../model/types';
+import type { RemoteAssetStorage } from '../assets/remoteStorage';
 import type { RemoteAdapterOptions, StorageAdapter } from '../storage/adapters';
 import type { Messages } from './i18n';
 import type { PluginEntry, PluginPersistenceOptions } from './plugins';
@@ -35,6 +36,18 @@ export interface EditorStorageOptions {
   /** 保存前加壳 / 读取后拆壳（迁移旧结构也放这里） */
   onStore?: (data: Project) => Project | Promise<Project>;
   onLoad?: (data: Project) => Project | Promise<Project>;
+}
+
+export interface EditorAssetOptions {
+  /**
+   * 素材字节是否落 IndexedDB（默认 `true`）。
+   * `false` = 退回内存，刷新即丢，只适合一次性演示或测试。
+   */
+  persist?: boolean;
+  /** IndexedDB 库名；改动等于丢掉已有用户的素材，默认 `webpager-assets` */
+  dbName?: string;
+  /** 远端素材存储（OSS / S3 / 自家上传接口）：给了就上传换 URL，不再本地存字节 */
+  remote?: RemoteAssetStorage | null;
 }
 
 export interface EditorChangeOptions {
@@ -87,6 +100,8 @@ export interface EditorConfig<E = unknown> {
   /** 左栏 / 画布 / 右栏的拖动联动与初始宽度 */
   layout?: EditorLayoutOptions;
   storage?: EditorStorageOptions;
+  /** 素材字节的持久化与远端存储；缺省 IndexedDB 本地存、按 SHA-256 去重 */
+  assets?: EditorAssetOptions;
   change?: EditorChangeOptions;
   /**
    * Tailwind 运行时探针（§6.3）：`off` 恒为 normal（测试 / 已知环境正常时用），
@@ -108,6 +123,7 @@ export interface ResolvedEditorConfig<E = unknown> {
   features: Required<EditorFeatures>;
   layout: ResolvedEditorLayout;
   storage: EditorStorageOptions & { autoRestore: boolean };
+  assets: EditorAssetOptions & { persist: boolean };
   change: Required<EditorChangeOptions>;
   runtimeProbe: 'auto' | 'off';
   onError: (error: Error, context: string) => void;
@@ -124,6 +140,10 @@ export const DEFAULT_FEATURES: Required<EditorFeatures> = {
 
 export const DEFAULT_STORAGE: EditorStorageOptions & { autoRestore: boolean } = {
   autoRestore: true
+};
+
+export const DEFAULT_ASSETS: EditorAssetOptions & { persist: boolean } = {
+  persist: true
 };
 
 export const DEFAULT_CHANGE: Required<EditorChangeOptions> = {
@@ -154,6 +174,7 @@ export function resolveEditorConfig<E = unknown>(config: EditorConfig<E> = {}): 
       inspector: { ...DEFAULT_LAYOUT.inspector, ...(config.layout?.inspector ?? {}) }
     },
     storage: { ...DEFAULT_STORAGE, ...(config.storage ?? {}) },
+    assets: { ...DEFAULT_ASSETS, ...(config.assets ?? {}) },
     change: { ...DEFAULT_CHANGE, ...(config.change ?? {}) },
     runtimeProbe: config.runtimeProbe ?? 'off',
     onError:
