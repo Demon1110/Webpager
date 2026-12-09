@@ -25,6 +25,10 @@ dist-lib/
 *.tar.gz
 *.rar
 
+# 本地排查用的临时物（浏览器 profile 副本、一次性脚本），绝不入库
+tmp-*
+tmp-*.mjs
+
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*

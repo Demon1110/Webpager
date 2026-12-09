@@ -54,6 +54,10 @@
   （`@media (min-width: <档宽>px)`），写死的 375/768/1024/1280 一旦和档宽不一致（改过档宽、老工程存着旧表），
   量到的宽度就不在那一档区间里，画布按档排版、导出仍是上一档的排版。漂移行还会点出「导出缺规则
   md:grid-cols-3」——把「规则根本没生成」和「媒体查询没命中」分开，免得再猜。
+- **测量 iframe 不再被滚动条偷走 15px**：`overflow:hidden` 在某些环境压不住系统滚动条，
+  768 的视口实际只有 753，`min-width: 768px` 不命中，画布三列、导出单列，偏差正好一列。
+  现在 iframe 带 `scrolling="no"`、注入 `scrollbar-width:none` 与 `::-webkit-scrollbar{display:none}`，
+  并且以 `documentElement.clientWidth` 为准再补一次宽度（差多少补多少），媒体查询算的就是目标宽度。
 
 ## [0.3.1] - 2026-12-09
 

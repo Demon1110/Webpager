@@ -45,6 +45,25 @@ export function driftRows(entries: FingerprintEntry[], limit = 6): { title: stri
 }
 
 /**
+ * 把 iframe 的**布局视口**校准到目标宽度。
+ *
+ * 媒体查询按视口算，而视口可能被滚动条吃掉十几 px：这时 `md:` 在 768 上不生效，
+ * 画布（属性选择器）却是按 md 排的，量出来就是「差一整列」。CSS 的 overflow 在部分
+ * 环境压不住系统滚动条，所以这里以 `clientWidth` 为准做一次补偿：差多少就把 iframe 补宽多少。
+ */
+async function fitViewport(doc: Document, iframe: HTMLIFrameElement, viewport: number): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const clientWidth = doc.documentElement.clientWidth;
+    const delta = viewport - clientWidth;
+    if (Math.abs(delta) <= 0.5) return;
+    const width = Math.round(Number.parseFloat(iframe.style.width) || viewport) + Math.round(delta);
+    iframe.style.width = `${width}px`;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+}
+
+/**
  * 排查开关：控制台 `__fpDebug = true` 后点「几何指纹」，每档打印一行。
  *
  * 只看「画布宽度对不对」不够——媒体查询是按 iframe 里的**视口**算的，滚动条、
@@ -228,7 +247,7 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
         overrides: new Map()
       } as RenderContext).replace(
         '</head>',
-        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}html{overflow:hidden}</style></head>`
+        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}html{overflow:hidden;scrollbar-width:none}html::-webkit-scrollbar{display:none}</style></head>`
       );
 
       // 高度对齐窗口：`100vh` 在画布里就是窗口高，iframe 给同一把尺子；
@@ -237,6 +256,10 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
       const viewportHeight = Math.max(480, window.innerHeight);
       const iframe = document.createElement('iframe');
       iframe.setAttribute('aria-hidden', 'true');
+      // `scrolling="no"` 是给「系统强制显示滚动条」的机器兜底：只靠 CSS 的
+      // overflow 在部分环境（旧版 Edge、开了永远显示滚动条的设置）压不住，
+      // 而这里一旦少了 15px，768 就不满足 min-width: 768，导出直接换一套排版
+      iframe.setAttribute('scrolling', 'no');
       iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${viewport}px;height:${viewportHeight}px;border:0;visibility:hidden;`;
       document.body.append(iframe);
 
@@ -258,6 +281,8 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
         }
         // 图没加载完就量 = 量到塌陷的图（这正是以前几百 px 假偏差的来源）
         await settleMedia(doc, timeoutMs);
+        // 真测一遍视口：再怎么兜底，也得以「媒体查询实际算的宽度」为准
+        await fitViewport(doc, iframe, viewport);
         debugReport(viewport, breakpoint, doc, iframe, utilitiesCss);
         const exportRects = rectsOf(doc, root.getBoundingClientRect());
         for (const [nodeId, canvasRect] of canvasRects) {
