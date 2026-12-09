@@ -63,4 +63,23 @@ describe('applyCommand / undo', () => {
     const undone = applyCommand(done.project, done.inverse, pageId);
     expect(undone.project.pages[0].root).toEqual(project.pages[0].root);
   });
+
+  it('同列表下移：after.index 是就位后的真实下标（[A,B,C] 把 A 放到 B、C 之间落成 [B,A,C]）', () => {
+    const { project, pageId, rootId } = seeded();
+    const first = project.pages[0].root.children![0]!;
+    const b = createElementNode('p', { children: [createTextNode('B')] });
+    const c = createElementNode('p', { children: [createTextNode('C')] });
+    project.pages[0].root.children!.push(b, c);
+
+    const command: Command = {
+      id: 'c4',
+      label: '下移',
+      patches: [{ op: 'move', path: [rootId], before: { parentId: rootId, index: 0 }, after: { parentId: rootId, index: 1 } }]
+    };
+    const done = applyCommand(project, command, pageId);
+    expect(done.project.pages[0].root.children!.map((child) => child.id)).toEqual([b.id, first.id, c.id]);
+
+    const undone = applyCommand(done.project, done.inverse, pageId);
+    expect(undone.project.pages[0].root.children!.map((child) => child.id)).toEqual([first.id, b.id, c.id]);
+  });
 });

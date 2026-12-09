@@ -164,6 +164,9 @@ function applyPatch(project: Project, pageId: string, patch: Patch): void {
     const to = container ? listForInsert(container, patch.slot) : from;
     if (!to) return;
     const [moved] = from.splice(at, 1);
+    // `before.index` / `after.index` 记的都是「元素已经就位后的真实下标」。
+    // 调用方要自己把「插到第 N 个兄弟前面」换算成这个下标（同一列表往下移要减 1），
+    // 否则 [A,B,C] 把 A 放到 B、C 之间会落成 [B,C,A]，而且撤销时下标对不上。
     const target = patch.after && isPosition(patch.after) ? patch.after.index : patch.index ?? to.length;
     to.splice(Math.min(Math.max(target, 0), to.length), 0, moved);
     return;
