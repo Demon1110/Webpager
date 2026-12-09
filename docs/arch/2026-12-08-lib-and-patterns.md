@@ -470,9 +470,12 @@ P11 顺带补的一项（原本列在 B 里没做的）：**axe 无障碍扫描*
    结论是交给宿主按场景引片，内核不做运行时魔法。
 9. ~~**发布流水线**~~：已做。`npm run check:pack`（`scripts/check-pack.mjs`）把 `exports` 的每个路径对一遍
    `npm pack --dry-run` 的文件清单——`npm publish` 只看 `files`、不看 `exports` 指向是否存在，这一环漏了就是
-   「本地全绿、装进去 404」。已进 `verify`，另有 `.github/workflows/ci.yml`：Node 20/22 跑 `verify`，
-   外加一个 job 把 tarball 装进空项目逐个 `import` 冒烟，以及 Chromium 上的 e2e。
-   仍未做：`provenance` 签名（需要发布身份）与真正的 `npm publish`。
+   「本地全绿、装进去 404」。已进 `verify`，另有 `.github/workflows/ci.yml`：Node 22/24 跑 `verify`，
+   外加一个 job 把 tarball 装进空项目逐个 `import` 冒烟；e2e 拆到手动触发的 `.github/workflows/e2e.yml`。
+   **发版**走 `.github/workflows/release.yml`（手动触发）：bump → checks（verify + Chromium e2e）→
+   `npm publish` → 提交/打 tag/建 Release，顺序保证「任一步失败都不留半成品提交」。
+   发布身份用 **npm Trusted Publisher**（GitHub OIDC，仓库不存任何长期 token），provenance 自动生成；
+   2FA 账号因此不需要「绕过 2FA」的 granular token（仍保留 `use_token` 作为逃生门）。
 
 ### C. 长期（结构性，P10 只推进了一部分）
 
@@ -481,7 +484,7 @@ P11 顺带补的一项（原本列在 B 里没做的）：**axe 无障碍扫描*
 | schema 迁移器 | ✅ 机制已立（ADR-007），迁移表当前为空 |
 | 大文档节点级更新 | ✅ `patchCanvas()`（ADR-009），首次渲染后按 id 对账 |
 | 协作编辑 | ✅ CRDT 内核 + 通道（ADR-013）：顺序键 + 字段 LWW + 墓碑；字符级合并 / 墓碑回收 / 离线三方合并仍未做 |
-| 无障碍审计 | ⚠️ axe 四档规则已零违规，但画布对读屏仍不可达（键盘路径已通），见 `docs/arch/2026-12-08-a11y.md` |
+| 无障碍审计 | ⚠️ axe 四档规则已零违规；模态 `inert` 与选中播报已补（P16）；**画布节点对读屏仍不可达**（键盘路径已通），见 `docs/arch/2026-12-08-a11y.md` |
 
 9. **真协作**：需要把 patch 的位置路径换成 id 路径，`HistoryStack` 语义也要跟着改（撤销在协作下要区分「我的」和「别人的」）。
 
