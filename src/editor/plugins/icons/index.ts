@@ -23,11 +23,10 @@
  */
 import type { EditorApp } from '../../app';
 import { definePlugin } from '../../core/plugins';
-import type { Node } from '../../model/types';
-import { IconifyClient, type IconCacheTtl, type IconifyIcon } from './api';
+import { IconifyClient, type IconCacheTtl } from './api';
 import { idbIconCache, memoryIconCache, type IconCacheStore } from './cache';
-import { createIconPanel, type IconCollectionTab, type IconPanelHandle } from './panel';
-import { parseSvgBody } from './svg';
+import { createIconPanel, type IconCollectionTab, type IconColorClass, type IconPanelHandle } from './panel';
+import { toSvgBody } from './svg';
 
 export interface IconsPluginOptions {
   /** 左栏面板名（也可用于 i18n 覆盖） */
@@ -45,7 +44,13 @@ export interface IconsPluginOptions {
   defaultPrefix?: string;
   sizes?: number[];
   defaultSize?: number;
-  defaultColor?: string;
+  /**
+   * 颜色候选（写进 `classList` 的 Tailwind `text-*` 类，`id: ''` 表示**不设置**、跟随父级文字色）。
+   * 不写内联 `color` 样式：一个图标一条 `style="color:#111827"` 纯属垃圾 CSS，还盖掉主题与 hover。
+   */
+  colorClasses?: IconColorClass[];
+  /** 默认选中哪个颜色类；缺省 `''`（不设置） */
+  defaultColorClass?: string;
   /** 是否在顶栏加一个「图标」按钮（点开面板并聚焦搜索框） */
   headerButton?: boolean;
   /** 持久缓存后端：`idb`（默认，不可用时自动退回内存）/ `memory` / `off` */
@@ -75,6 +80,21 @@ const DEFAULT_COLLECTIONS: IconCollectionTab[] = [
   { id: '', label: '全部集合（搜索）' }
 ];
 
+/**
+ * 内置颜色候选：全用 Tailwind 的 `text-*` 类，不产出内联样式。
+ * 第一项 `''` = 不设置，图标跟随父级文字色（大多数场景就该这样）。
+ */
+const DEFAULT_COLOR_CLASSES: IconColorClass[] = [
+  { id: '', label: '跟随文字色' },
+  { id: 'text-gray-900', label: '深灰' },
+  { id: 'text-gray-600', label: '中灰' },
+  { id: 'text-gray-400', label: '浅灰' },
+  { id: 'text-indigo-500', label: '靛蓝' },
+  { id: 'text-emerald-500', label: '翡翠绿' },
+  { id: 'text-amber-500', label: '琥珀' },
+  { id: 'text-rose-500', label: '玫红' }
+];
+
 const STYLES = `
 .wp-icons { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 8px; }
 .wp-icons-head { display: flex; gap: 6px; }
@@ -84,14 +104,14 @@ const STYLES = `
   background: #fff; font: inherit; font-size: 12px; color: var(--wp-fg);
 }
 .wp-icons-search:focus-visible { outline: 2px solid var(--wp-ring); outline-offset: -1px; }
-.wp-icons-set, .wp-icons-size {
+.wp-icons-set, .wp-icons-size, .wp-icons-color {
   height: 28px; padding: 0 4px; border: 1px solid var(--wp-border-soft);
   border-radius: var(--wp-radius-sm); background: #fff; font: inherit; font-size: 11.5px; color: var(--wp-fg);
 }
 .wp-icons-set { max-width: 128px; }
 .wp-icons-opts { display: flex; align-items: center; gap: 12px; font-size: 11.5px; color: var(--wp-muted-fg); }
 .wp-icons-opts label { display: inline-flex; align-items: center; gap: 4px; }
-.wp-icons-color { width: 22px; height: 20px; padding: 0; border: 1px solid var(--wp-border-soft); border-radius: 4px; background: none; }
+.wp-icons-color { max-width: 96px; }
 .wp-icons-status { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--wp-muted-fg); }
 .wp-icons-status[data-tone="ok"] { color: var(--wp-primary); }
 .wp-icons-status[data-tone="error"] { color: var(--wp-danger); }
@@ -121,7 +141,8 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
     defaultPrefix: 'mdi',
     sizes: [16, 20, 24, 32, 40],
     defaultSize: 24,
-    defaultColor: '#111827',
+    colorClasses: DEFAULT_COLOR_CLASSES,
+    defaultColorClass: '',
     headerButton: true
   },
   init(editor, options) {
@@ -150,27 +171,18 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       return LEAF_TAGS.has(node.tag.toLowerCase()) ? undefined : node.id;
     };
 
-    /** Iconify 的 body → 真节点树：`<svg>` 一个节点 + 每个图形一个子节点 */
-    const buildSvgNodes = (icon: IconifyIcon): Node[] => {
-      const build = (spec: ReturnType<typeof parseSvgBody>[number]): Node =>
-        editor.Nodes.create({
-          tag: spec.tag,
-          attrs: spec.attrs,
-          children: spec.children.map(build)
-        });
-      return parseSvgBody(icon.body).map(build);
-    };
-
     /**
-     * 插入图标 = 往模型里塞一个原生 `<svg>`（不是 `<img>`，不做格式转换）。
+     * 插入图标 = 往模型里塞一个原生 `<svg>` 节点，图形体放 `rawHtml`（惰性子树，`children: null`）。
      *
-     * 颜色不烤进字节：图形里保留 `currentColor`，颜色写到 svg 节点的 `color` 内联样式上，
-     * 子节点自动继承——所以在样式面板改颜色、加 `text-indigo-500` 之类的类名都能生效，
-     * 也不会因为换色在模型里多出一份副本。
+     * 不往下拆子节点：图标是**一个整体控件**，拆开只会让图层树、命中检测、协作同步白白放大，
+     * 而「单独调某一段 path」这个用法实际几乎不存在。svg 就是最小可控单位。
+     *
+     * 颜色也不默认塞：不写任何颜色样式，图标跟着父级 `color` 走（body 里是 `currentColor`）。
+     * 想指定颜色就选一个 Tailwind 的 `text-*` 类，写进 `classList`——不生成内联垃圾 CSS。
      */
     const insertIcon = async (
       id: string,
-      opts: { size: number; color: string },
+      opts: { size: number; colorClass?: string },
       spot?: { parentId: string; index: number; slot?: string }
     ): Promise<string | null> => {
       if (!editor.mode.canWrite()) {
@@ -182,6 +194,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       const ratio = icon.width > 0 && icon.height > 0 ? icon.width / icon.height : 1;
       const height = Math.max(1, Math.round(opts.size));
       const width = Math.max(1, Math.round(height * ratio));
+      const colorClass = (opts.colorClass ?? '').trim();
       const node = editor.Nodes.add(
         'svg',
         spot?.parentId ?? targetParent(),
@@ -195,10 +208,9 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
             'aria-hidden': 'true',
             focusable: 'false'
           },
-          classList: ['inline-block', 'align-middle'],
-          // 图形里是 currentColor，颜色挂在这一层就够，换色不用改字节
-          inlineStyle: { color: opts.color },
-          children: buildSvgNodes(icon),
+          classList: ['inline-block', 'align-middle', ...(colorClass ? [colorClass] : [])],
+          rawHtml: toSvgBody(icon.body),
+          children: null,
           name: `图标 ${icon.id}`
         }
       );
@@ -216,18 +228,19 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       collections: options.collections ?? DEFAULT_COLLECTIONS,
       sizes: options.sizes ?? [16, 20, 24, 32, 40],
       defaultSize: options.defaultSize ?? 24,
-      defaultColor: options.defaultColor ?? '#111827',
+      colorClasses: options.colorClasses ?? DEFAULT_COLOR_CLASSES,
+      defaultColorClass: options.defaultColorClass ?? '',
       limit: options.limit ?? 48,
       defaultPrefix: options.defaultPrefix ?? 'mdi',
       onInsert: (id, opts) => insertIcon(id, opts),
-      onDragStart: (event, id, preview) => {
-        // 拖拽复用画布那一套落点算法：这里只声明「放下时插一个 svg 到这里」
+      onDragStart: (event, id) => {
+        // 拖拽复用画布那一套落点算法：这里只声明「放下时插一个 svg 到这里」。
+        // ghost 只显示图标名（`label`），不塞预览图——塞进来的字符串会被当成标记插进 DOM。
         editor.startDrag(event, {
           kind: 'custom',
           label: id,
-          icon: preview,
           onDrop: (spot) => {
-            void insertIcon(id, { size: panel.size(), color: panel.color() }, spot).catch((error) => {
+            void insertIcon(id, { size: panel.size(), colorClass: panel.colorClass() }, spot).catch((error) => {
               editor.notify(`插入图标失败：${error instanceof Error ? error.message : String(error)}`);
             });
           }
@@ -267,7 +280,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
       label: '按 id 插入图标',
       // 命令注册表只同步包一层 try/catch，异步失败会变成未捕获的 rejection，所以这里自己兜住
       run: async (_app, args): Promise<string | null> => {
-        const payload = (args ?? {}) as { id?: string; size?: number; color?: string };
+        const payload = (args ?? {}) as { id?: string; size?: number; colorClass?: string };
         if (!payload.id) {
           editor.notify('icons:insert 需要 { id: "mdi:home" }');
           return null;
@@ -275,7 +288,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
         try {
           return await insertIcon(payload.id, {
             size: payload.size ?? options.defaultSize ?? 24,
-            color: payload.color ?? options.defaultColor ?? '#111827'
+            colorClass: payload.colorClass ?? options.defaultColorClass ?? ''
           });
         } catch (error) {
           editor.notify(`插入图标失败：${error instanceof Error ? error.message : String(error)}`);

@@ -57,7 +57,7 @@ test.describe('图标库', () => {
     await page.click('.wp-icons-item[data-icon="mdi:home"]');
     await expect(page.locator('.wp-icons-status')).toContainText('已插入');
 
-    // 画布上的图标是原生 svg（不是 img，也不进素材库），图形在子节点里
+    // 画布上的图标是原生 svg（不是 img，也不进素材库），图形整颗留在 svg 里（不拆子节点）
     const info = await page.evaluate(() => {
       const app = (window as any).__wpEditor;
       const svg = Array.from(document.querySelectorAll<SVGSVGElement>('#wp-canvas svg')).pop();
@@ -68,8 +68,8 @@ test.describe('图标库', () => {
         assetId: node?.assetId ?? null,
         width: node?.attrs?.width ?? null,
         viewBox: node?.attrs?.viewBox ?? null,
-        color: node?.inlineStyle?.color ?? null,
-        childTags: (node?.children ?? []).map((child: any) => child.tag),
+        inlineColor: node?.inlineStyle?.color ?? null,
+        children: node ? node.children : 'no-node',
         domChildren: svg ? svg.children.length : 0,
         imgCount: document.querySelectorAll('#wp-canvas img').length
       };
@@ -78,9 +78,9 @@ test.describe('图标库', () => {
     expect(info.assetId).toBeNull();
     expect(info.width).toBe('24');
     expect(info.viewBox).toBe('0 0 24 24');
-    expect(info.color).toBeTruthy();
-    expect(info.childTags).toEqual(['path']);
-    expect(info.domChildren).toBe(1);
+    expect(info.inlineColor).toBeNull(); // 不写内联颜色
+    expect(info.children).toBeNull(); // 惰性子树：svg 就是最小节点单位
+    expect(info.domChildren).toBe(1); // 画布上照样能看到图形
     expect(info.imgCount).toBe(0);
   });
 
@@ -108,6 +108,11 @@ test.describe('图标库', () => {
     for (let step = 1; step <= 10; step += 1) {
       await page.mouse.move(from.x + ((to.x - from.x) * step) / 10, from.y + ((to.y - from.y) * step) / 10);
     }
+    // 拖到一半的 ghost 只显示图标名，不显示一堆 data URI / svg 代码
+    const ghost = page.locator('.wp-drag-ghost');
+    await expect(ghost).toHaveCount(1);
+    await expect(ghost.locator('.wp-drag-ghost-name')).toHaveText('mdi:home');
+    expect((await ghost.locator('.wp-drag-ghost-ico').innerText()).trim()).toBe('');
     await page.mouse.up();
 
     const info = await page.evaluate(() => {

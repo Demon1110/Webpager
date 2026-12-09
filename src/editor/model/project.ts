@@ -53,7 +53,8 @@ export function createElementNode(
     sourceFragmentId: init.sourceFragmentId,
     props: init.props,
     slots: init.slots,
-    children: init.children ?? [],
+    // `null` 是「惰性子树」（内容在 rawHtml 里），不能被 `??` 折叠成空数组
+    children: init.children === null ? null : init.children ?? [],
     rawHtml: init.rawHtml,
     parseStatus: init.parseStatus,
     intent: init.intent,

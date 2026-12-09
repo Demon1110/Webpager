@@ -21,22 +21,29 @@ export interface IconCollectionTab {
   label: string;
 }
 
+/** 颜色候选：写进 `classList` 的 Tailwind `text-*` 类；`id: ''` = 不设置，跟随父级文字色 */
+export interface IconColorClass {
+  id: string;
+  label: string;
+}
+
 export interface IconPanelOptions {
   client: IconifyClient;
   collections: IconCollectionTab[];
   sizes: number[];
   defaultSize: number;
-  defaultColor: string;
+  colorClasses: IconColorClass[];
+  defaultColorClass: string;
   /** 一屏显示多少个，默认 48 */
   limit: number;
   /** 默认浏览哪个集合，默认 `mdi` */
   defaultPrefix: string;
-  onInsert(id: string, options: { size: number; color: string }): Promise<string | null>;
+  onInsert(id: string, options: { size: number; colorClass: string }): Promise<string | null>;
   /**
    * 按下图标时开始一次拖拽（点一下仍然是插入）。
-   * `preview` 是当前瓦片的预览图（`data:` URI），拿来做跟随光标的图标。
+   * ghost 只显示图标名，不传预览图（那个字符串会被当成标记插进 DOM，拖起来会看到一堆代码）。
    */
-  onDragStart?(event: PointerEvent, id: string, preview: string): void;
+  onDragStart?(event: PointerEvent, id: string): void;
 }
 
 export interface IconPanelHandle {
@@ -45,9 +52,9 @@ export interface IconPanelHandle {
   focus(): void;
   /** 首次挂到左栏时调用：按需拉一次默认集合的名字表（不重复请求） */
   ensureLoaded(): void;
-  /** 当前选的尺寸 / 颜色（拖拽落点由外部异步插入时读它） */
+  /** 当前选的尺寸 / 颜色类（拖拽落点由外部异步插入时读它） */
   size(): number;
-  color(): string;
+  colorClass(): string;
 }
 
 const FILTER_DEBOUNCE = 200;
@@ -69,7 +76,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     shown: 0,
     query: '',
     size: options.defaultSize,
-    color: options.defaultColor,
+    colorClass: options.defaultColorClass,
     icons: [] as IconifyIcon[],
     seq: 0,
     busy: false,
@@ -82,7 +89,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
   const search = root.querySelector<HTMLInputElement>('.wp-icons-search')!;
   const collection = root.querySelector<HTMLSelectElement>('.wp-icons-set')!;
   const sizeSelect = root.querySelector<HTMLSelectElement>('.wp-icons-size')!;
-  const colorInput = root.querySelector<HTMLInputElement>('.wp-icons-color')!;
+  const colorSelect = root.querySelector<HTMLSelectElement>('.wp-icons-color')!;
   const status = root.querySelector<HTMLElement>('.wp-icons-status')!;
   const grid = root.querySelector<HTMLElement>('.wp-icons-grid')!;
   const more = root.querySelector<HTMLButtonElement>('.wp-icons-more')!;
@@ -137,8 +144,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     setBusy(true);
     try {
       const icons = await client.icons(
-        visible.map((name) => `${state.prefix}:${name}`),
-        { color: state.color }
+        visible.map((name) => `${state.prefix}:${name}`)
       );
       if (seq !== state.seq) return;
       paint(icons);
@@ -225,7 +231,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
         setStatus(`没找到「${query}」的图标：换个词试试`, 'error');
         return;
       }
-      const icons = await client.icons(result.ids, { color: state.color });
+      const icons = await client.icons(result.ids);
       if (seq !== state.seq) return;
       paint(icons);
       toggleMore(0);
@@ -255,7 +261,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     setBusy(true);
     setStatus(`正在插入 ${id}…`);
     try {
-      const nodeId = await options.onInsert(id, { size: state.size, color: state.color });
+      const nodeId = await options.onInsert(id, { size: state.size, colorClass: state.colorClass });
       setStatus(nodeId ? `已插入 ${id}` : `插入失败：${id}`, nodeId ? 'ok' : 'error');
     } catch (error) {
       setStatus(`插入失败：${messageOf(error)}`, 'error');
@@ -296,11 +302,9 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
   sizeSelect.addEventListener('change', () => {
     state.size = Number(sizeSelect.value) || options.defaultSize;
   });
-  colorInput.addEventListener('change', () => {
-    state.color = colorInput.value;
-    // 只影响预览与「之后插入的图标」：已插入的 svg 用 currentColor，改它的 color 就够，不必重画
-    if (state.prefix) void paintSlice();
-    else if (state.query.trim()) void runServerSearch();
+  colorSelect.addEventListener('change', () => {
+    state.colorClass = colorSelect.value;
+    // 只影响「之后插入的图标」：预览恒用 currentColor，已插入的图标改它自己的 class / color 就行
   });
   more.addEventListener('click', () => {
     state.shown = Math.min(state.shown + limit, state.matched.length);
@@ -316,7 +320,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
     const id = button?.dataset.icon;
     if (!id || !options.onDragStart) return;
     press = { id, x: event.clientX, y: event.clientY, moved: false };
-    options.onDragStart(event, id, button.querySelector('img')?.src ?? '');
+    options.onDragStart(event, id);
   });
   const trackMove = (event: PointerEvent): void => {
     if (!press || press.moved) return;
@@ -352,7 +356,7 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
       void loadCollection(state.prefix);
     },
     size: () => state.size,
-    color: () => state.color
+    colorClass: () => state.colorClass
   };
 }
 
@@ -369,6 +373,13 @@ function template(options: IconPanelOptions): string {
         `<option value="${size}"${size === options.defaultSize ? ' selected' : ''}>${size}px</option>`
     )
     .join('');
+  // 颜色只给 Tailwind 类，不写内联样式：默认就是「不设置」，图标跟随父级文字色
+  const colors = options.colorClasses
+    .map(
+      (item) =>
+        `<option value="${escapeAttr(item.id)}"${item.id === options.defaultColorClass ? ' selected' : ''}>${escapeHtml(item.label)}</option>`
+    )
+    .join('');
   return `
     <div class="wp-icons-head">
       <input class="wp-icons-search" type="search" placeholder="过滤图标名（如 arrow、home）" aria-label="过滤图标" autocomplete="off" spellcheck="false" />
@@ -376,7 +387,7 @@ function template(options: IconPanelOptions): string {
     </div>
     <div class="wp-icons-opts">
       <label>尺寸<select class="wp-icons-size" aria-label="插入尺寸">${sizes}</select></label>
-      <label class="wp-icons-color-wrap">颜色<input class="wp-icons-color" type="color" value="${escapeAttr(options.defaultColor)}" aria-label="图标颜色" /></label>
+      <label class="wp-icons-color-wrap">颜色<select class="wp-icons-color" aria-label="图标颜色类">${colors}</select></label>
     </div>
     <p class="wp-icons-status" role="status" aria-live="polite" data-tone="idle">正在准备图标…</p>
     <div class="wp-icons-grid" role="group" aria-label="图标结果"></div>

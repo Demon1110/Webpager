@@ -11,20 +11,23 @@
 
 浏览模式下「再显示 N 个」按屏补拉图形，不会一次把整个集合的字节拉下来。名字表在面板**第一次真正显示到左栏**时才请求，没打开过面板的宿主不会平白多一次请求。
 
-## 为什么插的是原生 `<svg>`（而不是 `<img assetId>`）
+## 为什么插的是原生 `<svg>`，而且不拆子节点
 
-插入产物是**一个 `<svg>` 节点 + 每个图形一个子节点**（`parseSvgBody()` 把 Iconify 的 body 拆成节点规格，走
-`editor.Nodes.create` 建进模型）。理由：
+插入产物是**一个 `<svg>` 节点**，图形主体放在它的 `rawHtml` 里、`children` 保持 `null`（惰性子树）。
+理由：
 
 - 模型/画布/导出一律由 `renderNode` 从节点树渲染，节点树才是真源。内联 `<svg>` 就是普通元素，撤销、协作、
   导出、样式面板全都天然支持，不需要在「图片」这条路上再挂第二种表示；
-- 用户在画布上能**单独选中某一段**图形改颜色、加类名、拖动，而不是只能整张图换个尺寸；
-- 不做格式转换（`svg → 字节 → 素材 → <img src>`）绕一圈，导出物里就是内联 SVG，离线可用。
+- 不做格式转换（`svg → 字节 → 素材 → <img src>`）绕一圈，导出物里就是内联 SVG，离线可用；
+- **`svg` 是最小可控单位**。把图形拆成 `path`/`circle` 子节点看着「更模型化」，但实际没人会去单独调图标里
+  某一段 `path`，代价却是每插一个图标就多出几十个节点：图层树爆炸、命中检测变慢、协作同步按节点走也放大。
+  所以 `toSvgBody()` 只做净化 + 去掉自带尺寸，然后把整段标记塞进 `rawHtml`。
 
-配套两处：
+配套两点：
 
-- **颜色走 CSS 继承**。body 里的 `currentColor` 原样保留，颜色写在 `<svg>` 节点的 `color` 内联样式上，
-  子节点继承；换色不用重新请求、也不会在模型里多一份副本（Iconify 的批量 JSON 端点本来也不接受 `color`）。
+- **颜色不默认给**。图标 body 里是 `currentColor`，默认不写任何颜色样式，跟着父级文字色走；想指定就选一个
+  Tailwind 的 `text-*` 类（`colorClasses`），写进 `classList`。不写 `style="color:#111827"` 这种内联垃圾 CSS
+  （它会盖掉主题、hover、dark 变体，导出物里也全是噪声）。
 - **尺寸走节点属性**。`<svg>` 带 `width` / `height`（按图标原始宽高比换算，默认 24），导出前后都不跳版。
   要响应式就在样式面板加 `w-6 h-6` 之类覆盖。
 
@@ -38,7 +41,7 @@ import { iconsPlugin } from './editor/plugins/icons';
 
 mountEditor(host, project, {
   plugins: [iconsPlugin],
-  pluginsOpts: { icons: { defaultColor: '#0f766e', defaultPrefix: 'lucide' } }
+  pluginsOpts: { icons: { defaultColorClass: 'text-indigo-500', defaultPrefix: 'lucide' } }
 });
 ```
 
@@ -57,7 +60,8 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 | `collections` | 内置 8 项 | 集合下拉（`{ id, label }`，`id: ''` 是「全部集合（搜索）」） |
 | `sizes` | `[16, 20, 24, 32, 40]` | 尺寸下拉 |
 | `defaultSize` | `24` | 默认尺寸 |
-| `defaultColor` | `#111827` | 默认颜色（跟随不了主题：见上面「颜色写进字节」） |
+| `defaultColorClass` | `''` | 默认颜色类；`''` = 不设置，图标跟随父级文字色 |
+| `colorClasses` | 内置 8 项 | 颜色下拉（`{ id, label }`，`id` 是 Tailwind `text-*` 类名，`''` 表示不设置） |
 | `headerButton` | `true` | 顶栏是否加一个「图标」按钮（点开面板并聚焦搜索框） |
 | `cache` | `'idb'` | 持久缓存后端：`idb` / `memory` / `off`（都不影响进程内缓存） |
 | `dbName` | `'webpager-icons'` | IndexedDB 库名，改名等于让老缓存整体失效一次 |
@@ -94,7 +98,7 @@ demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建�
 - 名字表 `GET {base}/collection?prefix=mdi`（浏览模式，每个集合只拉一次）；
 - 服务端搜索 `GET {base}/search?query=&limit=`（仅「全部集合」用）；
 - 图标主体 `GET {base}/{prefix}.json?icons=a,b`，一次一屏（按集合分组，通常 1–3 个请求），
-  **不带 color 参数**——颜色是本地替换 `currentColor`。
+  **不带 color 参数**——图形里保持 `currentColor`，不烤颜色进字节。
 - 响应按 URL 缓存（插件内 LRU，默认 200 条）；
 - 名字表 / 图形主体 / 搜索结果三层持久缓存（见下节），刷新页面、关标签再打开都不用重拉；
 - 超时 12s；失败在面板里给一句可读原因（`HTTP 503` / `请求超时` / `网络请求失败`），不抛到控制台。
@@ -149,7 +153,7 @@ pluginsOpts: {
 
 - `tests/icons.test.ts`：客户端名字表合并 / URL 拼接 / 顺序 / 别名 / 两层缓存 / 颜色替换 / 错误分类；
   持久层四条（换客户端零请求、存原始 body 换色不增条目、过期后用旧值兜底、同 URL 并发合并）；
-  `parseSvgBody` 两条（嵌套组与多图形保结构、丢掉 `xmlns` / `xlink:*`）；
+  `toSvgBody` 两条（图形与几何属性保留、自带尺寸与脚本/事件洗掉）；
   插件端到端（面板默认浏览、本地过滤不发搜索请求、`再显示` 分页、命令、**原生 `<svg>` 落地**（子节点是 `path`、
   `viewBox` / `width` 对、颜色在内联 `color` 上、素材库不多记录）、插入位置、重绘保状态），所有网络打桩。
 - `tests/e2e/icons.spec.ts`：真浏览器里 `page.route` 打桩 Iconify，验「开面板即出图标 → 过滤 → 点图标 → 画布出 svg」、
@@ -158,9 +162,9 @@ pluginsOpts: {
 
 ## 已知边界
 
-- 只做**图标**：多色品牌图标（`simple-icons`）能插，但颜色选择器对它们没意义（主体里没有 `currentColor`）。
+- 只做**图标**：多色品牌图标（`simple-icons`）能插，但颜色类对它们没意义（主体里没有 `currentColor`）。
 - 不做收藏 / 最近使用（要跨会话保存就落到 `pluginsOpts` 或宿主自己的存储，插件不写工程文件）。
-- 不做 SVG 的 `stroke` 粗细调节：那要改写图形属性，需要的话在样式面板选中具体子节点手动加 `stroke-width`。
-- 颜色选择器**只影响预览与之后插入的图标**；已插入的图标改它自己的 `color` 样式即可（子节点继承）。
+- 不做 SVG 的 `stroke` 粗细调节：图形整段在 `rawHtml` 里，要改就在导出的 HTML 上改。
+- 颜色类**只影响之后插入的图标**；已插入的图标改它自己的 `text-*` 类或 `color` 即可。
 - 一个集合的名字表整份放内存（mdi 含别名约 1.3 万条字符串），过滤是纯数组 `includes`，不做索引；
   真要更大的集合（十万级）再加前缀索引。

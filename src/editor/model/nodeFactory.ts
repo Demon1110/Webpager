@@ -32,7 +32,11 @@ export interface TextSpec {
 export interface ElementSpec extends Partial<Omit<ElementNode, 'kind' | 'id' | 'tag' | 'children'>> {
   kind?: 'element';
   tag: string;
-  children?: Node[];
+  /**
+   * 子节点。`null` = **惰性子树**：内容留在 `rawHtml` 里原样输出，不再往下拆节点。
+   * 图标这类「一个 svg 就是一颗」的整体控件用它——插十个图标不该多出几百个节点。
+   */
+  children?: Node[] | null;
   /** 便捷写法：等价于 `children: [createTextNode(text)]` */
   text?: string;
 }
@@ -128,7 +132,7 @@ const defaultCreator: NodeCreator = (spec) => {
     parseStatus: spec.parseStatus,
     intent: spec.intent,
     hidden: spec.hidden,
-    children: spec.text !== undefined ? [createTextNode(spec.text)] : spec.children ?? []
+    children: spec.text !== undefined ? [createTextNode(spec.text)] : spec.children === null ? null : spec.children ?? []
   });
   // `createElementNode` 只认它自己列出的字段，图层名 / 锁定 / 可见在这里补齐
   if (spec.name !== undefined) node.name = spec.name;

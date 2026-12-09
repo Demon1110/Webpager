@@ -36,7 +36,8 @@ export class DropOverlay {
     ghost.className = 'wp-drag-ghost';
     const glyph = document.createElement('span');
     glyph.className = 'wp-drag-ghost-ico';
-    glyph.innerHTML = icon ?? '';
+    // `icon` 只接受标记片段；传进来的是 URL / data URI 时宁可不画，否则 ghost 里会显示一长串编码
+    glyph.innerHTML = icon && icon.trimStart().startsWith('<') ? icon : '';
     const body = document.createElement('span');
     body.className = 'wp-drag-ghost-body';
     const name = document.createElement('span');

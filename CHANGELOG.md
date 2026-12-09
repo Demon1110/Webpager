@@ -9,12 +9,14 @@
 ### 新增
 
 - **图标插件改插原生 `<svg>`**：不再走「`svg` 字节 → 素材库 → `<img assetId>`」这条格式转换，
-  插入产物是一个 `<svg>` 节点 + 每个图形一个子节点（`parseSvgBody()` 解析 Iconify body），
-  画布上能单独选中某一段、能加类名、导出还是内联 SVG。颜色改为把 `currentColor` 留在图形里、
-  颜色写到 svg 节点的 `color` 内联样式上（换色不重取字节、不多副本）。
+  插入产物是**一个 `<svg>` 节点**，图形主体放进它的 `rawHtml`、`children` 保持 `null`。
+  `svg` 就是最小可控单位：不把 `path`/`circle` 拆成节点（拆了图层树会爆炸、命中检测变慢，
+  而单独调某一段 `path` 几乎没人用）。颜色**不默认给**：图形里留 `currentColor`、不写内联样式，
+  跟随父级文字色；要指定就选一个内置的 Tailwind `text-*` 类写进 `classList`，不产垃圾 CSS。
 - **图标支持拖到画布指定位置**：按住瓦片移动超过 4px 进入拖拽，复用画布落点算法（插入线 / 自动滚动 /
   Esc 取消）。为此新增 `EditorApp.startDrag(event, payload)` 扩展点与 `DragPayload.kind: 'custom'` +
   `onDrop(spot)`，插件只声明「放下之后写什么」，不自己造一套拖拽；拖完不会再被 click 补插一个。
+  ghost 只显示图标名（不再把 `data:` 预览串当标记插进 DOM，拖起来不会看到一堆编码代码）。
 - **sanitize 放行 SVG 图形子树**：`SVG_TAGS` / `SVG_ATTRS` 白名单（`path` / `circle` / `g` / `viewBox` /
   `d` / `stroke-width` …），粘贴或再导入时图标不会被剥成空壳；`href` / `xlink:href` 与事件属性仍挡掉。
 - **框架层 IndexedDB 能力（`storage/idb.ts`）**：`openIdbDatabase`（按库名复用连接、

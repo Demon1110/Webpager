@@ -11,7 +11,7 @@ import { panelManager } from '../src/editor/ui/panels';
 import { IconifyClient, IconifyError, parseIconId } from '../src/editor/plugins/icons/api';
 import type { IconCacheArea, IconCacheStore } from '../src/editor/plugins/icons/cache';
 import { iconsPlugin } from '../src/editor/plugins/icons';
-import { parseSvgBody } from '../src/editor/plugins/icons/svg';
+import { toSvgBody } from '../src/editor/plugins/icons/svg';
 
 const apps: EditorApp[] = [];
 
@@ -321,25 +321,25 @@ describe('IconifyClient', () => {
   });
 });
 
-describe('图标主体 → 节点规格（svg.ts）', () => {
-  it('多图形与嵌套组都保留结构，外层尺寸交给调用方', () => {
-    const specs = parseSvgBody(
+describe('图标主体 → 内联标记（svg.ts）', () => {
+  it('图形原样保留，只去掉自带尺寸（外层 svg 说了算）', () => {
+    const body = toSvgBody(
       '<path width="10" height="10" fill="currentColor" d="M0 0h4v4H0z"></path><g stroke="currentColor" stroke-width="2"><circle cx="4" cy="4" r="2"></circle></g>'
     );
-    expect(specs).toHaveLength(2);
-    expect(specs[0]!.tag).toBe('path');
-    expect(specs[0]!.attrs.d).toBe('M0 0h4v4H0z');
-    expect(specs[0]!.attrs.width).toBeUndefined();
-    expect(specs[1]!.tag).toBe('g');
-    expect(specs[1]!.attrs['stroke-width']).toBe('2');
-    expect(specs[1]!.children[0]!.tag).toBe('circle');
-    expect(specs[1]!.children[0]!.attrs.cx).toBe('4');
+    expect(body).toContain('d="M0 0h4v4H0z"');
+    expect(body).toContain('fill="currentColor"');
+    expect(body).toContain('stroke-width="2"');
+    expect(body).toContain('<circle');
+    expect(body).not.toContain('width="10"');
+    expect(body).not.toContain('height="10"');
   });
 
-  it('丢掉 xlink:* 与外层 xmlns，空 body 返回空数组', () => {
-    const specs = parseSvgBody('<use xlink:href="#a" xmlns="http://www.w3.org/2000/svg"></use>');
-    expect(specs[0]!.attrs).toEqual({});
-    expect(parseSvgBody('   ')).toEqual([]);
+  it('脚本 / 事件属性 / 外链一律洗掉；空 body 返回空串', () => {
+    const body = toSvgBody('<script>alert(1)</script><path d="M0 0" onclick="alert(2)"></path>');
+    expect(body).not.toContain('script');
+    expect(body).not.toContain('onclick');
+    expect(body).toContain('d="M0 0"');
+    expect(toSvgBody('   ')).toBe('');
   });
 });
 
@@ -360,10 +360,10 @@ describe('图标插件（面板 + 插入）', () => {
     expect(result.ids).toEqual(['mdi:home', 'tabler:home']);
   });
 
-  it('icons:insert 落成原生 `<svg>` 节点（不是 img，也不进素材库）', async () => {
+  it('icons:insert 落成一个原生 `<svg>` 节点（惰性子树，不拆子节点、不写内联颜色）', async () => {
     const { app } = mount(makeFetch().fetchImpl);
     await settle(app);
-    const nodeId = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home', size: 20, color: '#ff0000' });
+    const nodeId = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:home', size: 20 });
     expect(nodeId).toBeTruthy();
     const node = app.Nodes.get(nodeId!)!;
     expect(node.kind).toBe('element');
@@ -373,17 +373,23 @@ describe('图标插件（面板 + 插入）', () => {
     expect(node.attrs?.width).toBe('20');
     expect(node.attrs?.height).toBe('20');
     expect(node.attrs?.viewBox).toBe('0 0 24 24');
-    // 颜色走 CSS：图形里保留 currentColor，颜色挂在这一层
-    expect(node.inlineStyle?.color).toBe('#ff0000');
-    // 图形是**子节点**，不是一坨字符串：能单独选中、加类名
-    const children = node.children ?? [];
-    expect(children).toHaveLength(1);
-    const path = children[0];
-    expect(path.kind === 'element' && path.tag).toBe('path');
-    if (path.kind !== 'element') return;
-    expect(path.attrs.fill).toBe('currentColor');
-    // 素材库里不该多出东西
+    // svg 是**最小节点单位**：图形留在 rawHtml 里，children 为 null，不往下拆
+    expect(node.children).toBeNull();
+    expect(node.rawHtml).toContain('<path');
+    // 不塞内联颜色（垃圾 CSS），默认跟随父级文字色
+    expect(node.inlineStyle?.color).toBeUndefined();
+    expect(node.classList).toEqual(['inline-block', 'align-middle']);
     expect(app.Assets.list()).toHaveLength(0);
+  });
+
+  it('颜色只写成 Tailwind text-* 类，不写内联样式', async () => {
+    const { app } = mount(makeFetch().fetchImpl);
+    await settle(app);
+    const nodeId = await runAsync<string | null>(app, 'icons:insert', { id: 'mdi:menu', colorClass: 'text-indigo-500' });
+    const node = app.Nodes.get(nodeId!)!;
+    if (node.kind !== 'element') return;
+    expect(node.classList).toContain('text-indigo-500');
+    expect(node.inlineStyle?.color).toBeUndefined();
   });
 
   it('插入到当前选中的容器里；选中 svg 图标时退回页面根', async () => {
