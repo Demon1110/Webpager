@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支新提交进来时，取消还在跑的老任务
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: 类型 / 单测 / lib 构建 / 包校验（Node ${{ matrix.node }}）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      # `verify` = typecheck + vitest + build:lib（含 tokens / layers 守卫）+ check:pack
+      - run: npm run verify
+
+      - name: 产物体积（仅供人看，不设阈值）
+        run: |
+          ls -lh dist-lib/*.js dist-lib/*.css dist-lib/collab.js
+
+      # 真装一次：把打好的 tarball 装进一个空项目，按 exports 逐个 import，
+      # 防止「本地全绿、装进去 404」这类只在消费端才暴露的问题
+      - name: 空项目安装冒烟
+        run: |
+          npm pack --pack-destination /tmp
+          mkdir -p /tmp/consumer && cd /tmp/consumer
+          npm init -y >/dev/null
+          # react / vue 是 peerDependency，空项目按需装（这里只验 react 那条链路）
+          npm i /tmp/webpager-*.tgz react react-dom >/dev/null
+          node --input-type=module -e "
+            const main = await import('webpager');
+            const collab = await import('webpager/collab');
+            const react = await import('webpager/react');
+            const en = await import('webpager/locales/en');
+            console.log('main.VERSION =', main.VERSION);
+            console.log('createEditor =', typeof main.createEditor, '| CrdtSync in main =', 'CrdtSync' in main);
+            console.log('collab.CrdtSync =', typeof collab.CrdtSync, '| ProjectProjector =', typeof collab.ProjectProjector);
+            console.log('react.WebpagerEditor =', typeof react.WebpagerEditor);
+            console.log('en locale keys =', Object.keys(en).length);
+            if (!main.createEditor || typeof collab.CrdtSync !== 'function' || 'CrdtSync' in main) process.exit(1);
+            if (typeof react.WebpagerEditor !== 'function') process.exit(1);
+          "
+
+  e2e:
+    name: e2e（Playwright + Chromium）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # 本地默认用系统 Edge（不下载浏览器）；CI 上装 chromium 并让配置改用它
+      - run: npx playwright install --with-deps chromium
+
+      - run: npm run test:e2e
+        env:
+          WP_E2E_CHANNEL: chromium
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: test-results
+          retention-days: 7
