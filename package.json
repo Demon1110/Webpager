@@ -1,6 +1,6 @@
 {
   "name": "webpager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "可视化页面搭建器内核：可嵌入任意前端的 Web 编辑器 lib",
@@ -83,12 +83,13 @@
     "dev": "vite",
     "build": "vite build",
     "build:lib": "node scripts/check-tokens.mjs && node scripts/check-layers.mjs && node scripts/build-lib.mjs",
+    "check:pack": "node scripts/check-pack.mjs",
     "check:tokens": "node scripts/check-tokens.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "verify": "npm run typecheck && npm run test && npm run build:lib",
+    "verify": "npm run typecheck && npm run test && npm run build:lib && npm run check:pack",
     "verify:all": "npm run verify && npm run test:e2e",
     "measure:css": "node scripts/measure-css.mjs && node scripts/measure-css-browser.mjs",
     "frag:new": "node scripts/frag-new.mjs"
