@@ -95,6 +95,22 @@ describe('几何指纹分档', () => {
     // 没带这个字段的旧数据保持原样，不多出尾巴
     expect(driftRows([base])[0].body).toBe('偏差 384.0px · 画布 768×240 / 导出 384×240');
   });
+
+  it('导出缺规则时点出来——和「媒体查询没命中」是两种病', () => {
+    const entry = {
+      nodeId: 'n_a',
+      viewport: 768,
+      canvasRect: { x: 0, y: 0, w: 224, h: 129 },
+      exportRect: { x: 0, y: 0, w: 720, h: 109 },
+      deltaPx: 496,
+      status: 'drift' as const,
+      breakpoint: 'md',
+      missingRules: ['md:grid-cols-3']
+    };
+    expect(driftRows([entry])[0].body).toBe(
+      '偏差 496.0px · 画布 224×129 / 导出 720×109 · 档 md · 导出缺规则 md:grid-cols-3'
+    );
+  });
 });
 
 describe('素材元信息', () => {

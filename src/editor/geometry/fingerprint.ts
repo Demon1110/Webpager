@@ -10,13 +10,16 @@ export type GeometryStatus = 'match' | 'near' | 'drift';
 
 export interface FingerprintEntry {
   nodeId: string;
-  viewport: 375 | 768 | 1024 | 1280;
+  /** 测量时的视口宽度（缺省为 375/768/1024/1280，宿主可换成设备表的档宽） */
+  viewport: number;
   canvasRect: { x: number; y: number; w: number; h: number };
   exportRect: { x: number; y: number; w: number; h: number };
   deltaPx: number;
   status: GeometryStatus;
   /** 量这一档时画布用的断点档 id；null = 没切档（剩下的偏差基本都是假的） */
   breakpoint?: string | null;
+  /** 偏差项：导出 CSS 里根本没生成的变体类（不是媒体查询没命中，而是规则缺失） */
+  missingRules?: string[];
 }
 
 export const VIEWPORTS = [375, 768, 1024, 1280] as const;
@@ -35,9 +38,21 @@ export function driftRows(entries: FingerprintEntry[], limit = 6): { title: stri
       `偏差 ${entry.deltaPx.toFixed(1)}px · 画布 ${Math.round(entry.canvasRect.w)}×${Math.round(entry.canvasRect.h)}` +
       ` / 导出 ${Math.round(entry.exportRect.w)}×${Math.round(entry.exportRect.h)}` +
       // 档位是排查第一现场：`md:grid-cols-*` 这类规则只在该档生效，档位没切就必然「差一整列」
-      (entry.breakpoint === undefined ? '' : ` · 档 ${entry.breakpoint ?? '未切'}`),
+      (entry.breakpoint === undefined ? '' : ` · 档 ${entry.breakpoint ?? '未切'}`) +
+      (entry.missingRules?.length ? ` · 导出缺规则 ${entry.missingRules.join(' ')}` : ''),
     tone: 'error' as const
   }));
+}
+
+/** 导出 CSS 里没生成规则的变体类（`md:grid-cols-3` 这类），空数组 = 规则都在 */
+function missingVariantsOf(canvas: HTMLElement, nodeId: string, utilitiesCss: string, fragmentsCss: string): string[] {
+  const el = canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
+  if (!el) return [];
+  const css = `${utilitiesCss}\n${fragmentsCss}`;
+  return Array.from(el.classList)
+    .filter((name) => name.includes(':'))
+    .filter((name) => !css.includes(`.${name.replace(/[:/]/g, '\\$&')}`))
+    .slice(0, 3);
 }
 
 export function collectNodeIds(node: Node, out: string[] = []): string[] {
@@ -110,6 +125,15 @@ export interface FingerprintOptions {
    * 而导出的 375px iframe 是真媒体查询、已经叠成一列——偏差会直接等于列宽（约 375px）。
    */
   breakpointOf?: (width: number) => string | null;
+  /**
+   * 要测的视口宽度；缺省用 375/768/1024/1280。
+   *
+   * 导出 CSS 的媒体阈值来自设备表的档位宽度（`@media (min-width: <档宽>px)`），
+   * 所以宿主把档宽改过之后（或老工程存着旧表），写死的 768 就不再落在 `md` 区间里：
+   * 画布按 `md` 排三列，导出在 768 的 iframe 里仍是单列，偏差正好是列宽。
+   * 编辑器要传设备表里各档的宽度，量到的宽度才和媒体阈值同一个口径。
+   */
+  viewports?: number[];
   onSkip?: (reason: string) => void;
 }
 
@@ -136,12 +160,16 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
   const previousWidth = canvas.style.width;
   const previousMaxWidth = canvas.style.maxWidth;
   const previousBreakpoint = canvas.dataset.wpBp;
+  const viewports = (options.viewports?.length ? options.viewports : [...VIEWPORTS])
+    .filter((width) => Number.isFinite(width) && width > 0)
+    .sort((a, b) => a - b)
+    .filter((width, index, list) => index === 0 || list[index - 1] !== width);
 
   // 画布侧的图也得先解码，否则基准就是 0 高
   await settleMedia(canvas, timeoutMs);
 
   try {
-    for (const viewport of VIEWPORTS) {
+    for (const viewport of viewports) {
       canvas.style.width = `${viewport}px`;
       canvas.style.maxWidth = 'none';
       // 宽度和断点档必须一起切：只切宽度等于「用桌面排版量移动端」，
@@ -215,7 +243,10 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
             exportRect: { x: exportRect.x, y: exportRect.y, w: exportRect.width, h: exportRect.height },
             deltaPx,
             status: statusOf(deltaPx),
-            breakpoint
+            breakpoint,
+            // 只对偏差项查原因：变体类在导出 CSS 里到底有没有规则。没有 = 导出根本不是
+            // 「媒体查询没命中」，而是这条规则压根没生成，两种修法完全不同
+            missingRules: deltaPx > 1 ? missingVariantsOf(canvas, nodeId, utilitiesCss, fragmentsCss) : undefined
           });
         }
       } finally {

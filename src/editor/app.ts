@@ -5072,7 +5072,9 @@ export class EditorApp {
           // 测量文档里的图必须真能加载：srcdoc 取不到 `assets/<文件>`，只能用 object URL
           resolveAssetSrc: (asset) => this.assetSrcById(asset.id),
           // 画布的工具类按 `data-wp-bp` 档位切换，量哪一档就得把档位也切过去
-          breakpointOf: (width) => this.deviceTable.byViewport(width)?.id ?? null
+          breakpointOf: (width) => this.deviceTable.byViewport(width)?.id ?? null,
+          // 导出媒体阈值就是各档宽度；档宽改过时写死的 768 不在 md 区间，必然差一整列
+          viewports: this.deviceTable.breakpoints().map((device) => device.width).filter((width) => width > 0)
         });
         entries.push(...result.entries);
         if (result.skipped) skipped = result.skipped;
