@@ -110,11 +110,52 @@ describe('校验器新增编码', () => {
     expect(run(project, { utilitiesCss: '.p-4{padding:16px}' }).some((item) => item.code === 'E-SNAPSHOT')).toBe(false);
   });
 
-  it('E-GEOMETRY：存在 >4px 偏差', () => {
+  it('E-GEOMETRY：存在 >4px 偏差，消息带条数与最差值', () => {
     const project = createEmptyProject();
     project.pages[0].root.children = [createElementNode('div', { children: [createTextNode('x')] })];
     const records = run(project, { geometryDrift: [{ nodeId: 'n_1', viewport: 375, deltaPx: 9 }] });
-    expect(records.some((item) => item.code === 'E-GEOMETRY' && item.severity === 'Blocker')).toBe(true);
+    const record = records.find((item) => item.code === 'E-GEOMETRY');
+    expect(record?.severity).toBe('Blocker');
+    expect(record?.message).toContain('1 处');
+    expect(record?.message).toContain('9.0px');
+    expect(record?.message).toContain('@375');
+  });
+
+  it('E-ALT：素材库里有待确认的图，但没插进任何页面时不拦导出', () => {
+    const project = createEmptyProject();
+    project.assets['a_1'] = {
+      id: 'a_1',
+      fileName: '备用图.webp',
+      mime: 'image/webp',
+      width: 800,
+      height: 600,
+      bytes: 1024,
+      origin: 'local',
+      alt: '备用图',
+      altStatus: 'pending'
+    };
+    project.pages[0].root.children = [createElementNode('div', { children: [createTextNode('x')] })];
+    expect(run(project).some((item) => item.code === 'E-ALT')).toBe(false);
+  });
+
+  it('E-ALT：图被插进页面才拦，并报出文件名', () => {
+    const project = createEmptyProject();
+    project.assets['a_1'] = {
+      id: 'a_1',
+      fileName: '产品 图.webp',
+      mime: 'image/webp',
+      width: 800,
+      height: 600,
+      bytes: 1024,
+      origin: 'local',
+      alt: '产品 图',
+      altStatus: 'pending'
+    };
+    project.pages[0].root.children = [createElementNode('img', { assetId: 'a_1', children: [] })];
+    const record = run(project).find((item) => item.code === 'E-ALT');
+    expect(record?.severity).toBe('Blocker');
+    expect(record?.message).toContain('产品 图.webp');
+    expect(record?.detail?.asset).toBe('a_1');
   });
 
   it('E-NAV-LINK：锚点未命中目标页 id', () => {

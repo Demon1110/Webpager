@@ -106,7 +106,7 @@ describe('validate', () => {
     expect(records.some((r) => r.code === 'E-DUP-PATH')).toBe(true);
   });
 
-  it('E-ALT：pending 的图片阻断', () => {
+  it('E-ALT：pending 的图片被页面引用才阻断（挂着没用的不拦）', () => {
     const project = createEmptyProject();
     project.assets.a1 = {
       id: 'a1',
@@ -119,8 +119,15 @@ describe('validate', () => {
       alt: '',
       altStatus: 'pending'
     };
-    const records = validate({ project, htmlByPage: new Map(), cssBytes: 0, knownFragmentIds: new Set() });
-    expect(records.some((r) => r.code === 'E-ALT' && r.severity === 'Blocker')).toBe(true);
+    const run = () => validate({ project, htmlByPage: new Map(), cssBytes: 0, knownFragmentIds: new Set() });
+
+    // 素材在库里，但没有任何节点引用它：不拦导出（备用图不该把发版卡死）
+    expect(run().some((r) => r.code === 'E-ALT')).toBe(false);
+
+    project.pages[0].root.children = [createElementNode('img', { assetId: 'a1', children: [] })];
+    const record = run().find((r) => r.code === 'E-ALT');
+    expect(record?.severity).toBe('Blocker');
+    expect(record?.message).toContain('hero.webp');
   });
 
   it('E-DUPID：最终 HTML 重复 id', () => {

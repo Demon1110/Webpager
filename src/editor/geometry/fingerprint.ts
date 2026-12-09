@@ -33,10 +33,10 @@ export function collectNodeIds(node: Node, out: string[] = []): string[] {
   return out;
 }
 
-/** 页面内所有带 data-wp-id 的元素，坐标相对页面根元素 */
-function rectsOf(doc: Document, origin: DOMRect): Map<string, DOMRect> {
+/** 画布范围内所有带 data-wp-id 的元素，坐标相对给定原点 */
+function rectsOf(scope: Document | HTMLElement, origin: DOMRect): Map<string, DOMRect> {
   const map = new Map<string, DOMRect>();
-  for (const el of doc.querySelectorAll<HTMLElement>('[data-wp-id]')) {
+  for (const el of scope.querySelectorAll<HTMLElement>('[data-wp-id]')) {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) continue;
     map.set(el.dataset.wpId!, new DOMRect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height));
@@ -53,6 +53,15 @@ export interface FingerprintOptions {
   /** 要测量的页面；缺省测第一页。画布必须当前渲染的就是这一页 */
   pageId?: string;
   timeoutMs?: number;
+  /**
+   * 视口宽度 → 画布断点档（设备 id）。
+   *
+   * **必须传**，否则只有宽度变了、断点档没变：画布的工具类是
+   * `.wp-canvas[data-wp-bp="md"]` 这种属性选择器，不是媒体查询。
+   * 只把宽度压到 375px 而档位还停在 `xl`，`md:grid-cols-3` 仍是三列，
+   * 而导出的 375px iframe 是真媒体查询、已经叠成一列——偏差会直接等于列宽（约 375px）。
+   */
+  breakpointOf?: (width: number) => string | null;
   onSkip?: (reason: string) => void;
 }
 
@@ -77,13 +86,19 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
 
   const previousWidth = canvas.style.width;
   const previousMaxWidth = canvas.style.maxWidth;
+  const previousBreakpoint = canvas.dataset.wpBp;
 
   try {
     for (const viewport of VIEWPORTS) {
       canvas.style.width = `${viewport}px`;
       canvas.style.maxWidth = 'none';
+      // 宽度和断点档必须一起切：只切宽度等于「用桌面排版量移动端」，
+      // 量出来的偏差全是假的（见 FingerprintOptions.breakpointOf 的说明）
+      const breakpoint = options.breakpointOf?.(viewport) ?? null;
+      if (breakpoint) canvas.dataset.wpBp = breakpoint;
+      else delete canvas.dataset.wpBp;
       const canvasOrigin = canvas.getBoundingClientRect();
-      const canvasRects = rectsOf(canvas.ownerDocument, canvasOrigin);
+      const canvasRects = rectsOf(canvas, canvasOrigin);
       if (!canvasRects.size) continue;
 
       const html = renderDocument(page, {
@@ -143,6 +158,8 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
   } finally {
     canvas.style.width = previousWidth;
     canvas.style.maxWidth = previousMaxWidth;
+    if (previousBreakpoint === undefined) delete canvas.dataset.wpBp;
+    else canvas.dataset.wpBp = previousBreakpoint;
   }
 
   return { entries, skipped: entries.length ? null : '未采集到测量点（画布为空或元素未渲染）' };

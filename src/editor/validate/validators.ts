@@ -2,6 +2,7 @@
  * 校验器（§6.1）：对象是最终 HTML（renderDocument 之后交给 DOMParser）。
  */
 import { getFragment } from '../fragments/registry';
+import { walkElements } from '../model/treeIterator';
 import type { Node, Project } from '../model/types';
 import { isPaletteColor } from '../tailwind/palette';
 import { parseUtilityClass } from '../tailwind/parseUtilityClass';
@@ -71,9 +72,22 @@ export function validate(input: ValidationInput): ValidationRecord[] {
   const pagePathOf = new Map(project.pages.map((page) => [page.id, normalizePath(page.path)]));
 
   // E-ALT：未确认的图片
+  // 只算「真的被页面用到的」素材：素材库里躺着没插进任何页面的图不该拦导出
+  // （以前是遍历全部 assets，导致传了几张备用图就再也导不出来）。
+  const usedAssetIds = new Set<string>();
+  for (const page of project.pages) {
+    for (const node of walkElements(page.root)) {
+      if (node.tag === 'img' && node.assetId) usedAssetIds.add(node.assetId);
+    }
+  }
   for (const asset of Object.values(project.assets)) {
-    if (asset.altStatus === 'pending') {
-      records.push({ code: 'E-ALT', severity: 'Blocker', message: '图片 alt 未确认', detail: { asset: asset.id } });
+    if (asset.altStatus === 'pending' && usedAssetIds.has(asset.id)) {
+      records.push({
+        code: 'E-ALT',
+        severity: 'Blocker',
+        message: `图片「${asset.fileName}」的 alt 待确认：选中它，在右侧检视器补一句描述，或点「装饰性」`,
+        detail: { asset: asset.id }
+      });
     }
   }
 
@@ -312,14 +326,17 @@ export function validate(input: ValidationInput): ValidationRecord[] {
   // E-GEOMETRY：几何指纹有 >4px 偏差
   const drift = input.geometryDrift ?? [];
   if (drift.length > 0) {
-    const preview = drift
-      .slice(0, 10)
-      .map((item) => `${item.nodeId}@${item.viewport}:${item.deltaPx.toFixed(1)}px`);
+    const worst = drift.reduce((max, item) => (item.deltaPx > max.deltaPx ? item : max), drift[0]);
     records.push({
       code: 'E-GEOMETRY',
       severity: 'Blocker',
-      message: '画布与导出几何偏差超过 4px',
-      detail: { count: drift.length, worst: preview }
+      message:
+        `画布与导出有 ${drift.length} 处几何偏差超过 4px` +
+        `（最大 ${worst.deltaPx.toFixed(1)}px：${worst.nodeId}@${worst.viewport}）`,
+      detail: {
+        count: drift.length,
+        worst: drift.slice(0, 10).map((item) => `${item.nodeId}@${item.viewport}:${item.deltaPx.toFixed(1)}px`)
+      }
     });
   }
 

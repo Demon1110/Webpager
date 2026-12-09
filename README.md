@@ -318,7 +318,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
 - **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.0`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
 - **无障碍**：axe 三态零违规；模态打开时背景 `inert`（读屏虚拟光标也进不去）；选中变化经唯一的 `aria-live` 活区播报「已选中 h2 · 第 2 层 · 「…」」；**画布节点本身仍不可聚焦**（需改交互模型），清单见 `docs/arch/2026-12-08-a11y.md`
-- **测试分层**：74 文件 / 711 例 jsdom 单测 + 16 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）
+- **测试分层**：74 文件 / 713 例 jsdom 单测 + 18 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测、**几何指纹零漂移与测量后还原**）
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配
@@ -338,7 +338,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - 拖拽：画布上**直接按即拖**（拖的是按下点所在的整段），片段库 → 画布、落到片段实例自动进 slot（组名 + maxItems 校验）；拖动时全局 `grabbing` 光标、跟随 ghost 卡片（带「Esc 取消」提示，无落点时转红）、源节点淡出，落点容器虚线高亮 + 路径标签，插入线压在缝隙正中（横排容器里画成竖线）；`Esc` / 失焦 / `pointercancel` 都能中途退出，指针停在画布上下沿自动滚动（说明见 `docs/impl/drag-feedback.md`）
 - 存档与导入导出：IndexedDB 防抖存档（失败降级内存模式并标状态）、`.wp.json` 导入前全量校验（版本/路径/节点数/大小）
 - 图片：位图统一转 webp（长边 1920、不放大、q0.85）、SVG 原样、`alt` 待确认状态
-- 几何指纹：375/768/1024/1280 四档 iframe 实测，坐标以页面根为原点，输出 ≤1px / 1–4px / >4px 三档
+- 几何指纹：375/768/1024/1280 四档 iframe 实测，**宽度与画布断点档一起切**（画布的工具类按 `data-wp-bp` 生效，只改宽度会量出整列位移的假偏差），坐标以页面根为原点，输出 ≤1px / 1–4px / >4px 三档
 - 编辑器外壳：顶栏固定，左中右三栏各自独立滚动（`min-height:0` + `overscroll-behavior: contain`），页面本身不滚动；≤1023px 退回单列并交回页面滚动
 - 节点操作：选中后画布右上角浮出 GrapesJS 式工具条 `↑ ✥ ⧉ ✕ ⋯`（选中父级 / 拖动排序 / 复制 / 删除 / 更多菜单）；工具条 fixed 定位、随滚动跟随并在顶部滚出时吸附到可视区顶边，“⋯” 菜单含上移、下移、选中父级、插入图片、删除；`Delete` / `Backspace` 同样删除选中节点（输入框、下拉、可编辑区内不触发）；插入或选中后画布只滚动自身把节点带进视野
 - 拖拽落点：边缘带（24% 夹 12–40px）由外向内判「插到前/后」，容器中间按**缝隙距离**算下标——横排 `grid`/`flex` 按 X、纵向堆叠按 Y，可精确插到任意两个区块之间；同父下移的下标按「就位后的真实下标」换算，撤销对称（口径见 `docs/arch/2026-12-09-drag-drop.md`）

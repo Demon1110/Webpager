@@ -5065,7 +5065,9 @@ export class EditorApp {
           // 指纹在 iframe 里算几何，用导出模式的真媒体查询，不能用量按预览档翻译的画布版
           utilitiesCss: generateUtilityCss(collectClassNames(page.root), 'export'),
           fragmentsCss: fragmentsCss(),
-          pageId: page.id
+          pageId: page.id,
+          // 画布的工具类按 `data-wp-bp` 档位切换，量哪一档就得把档位也切过去
+          breakpointOf: (width) => this.deviceTable.byWidth(width)?.id ?? null
         });
         entries.push(...result.entries);
         if (result.skipped) skipped = result.skipped;

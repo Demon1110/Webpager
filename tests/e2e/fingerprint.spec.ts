@@ -1,0 +1,72 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * 几何指纹：真浏览器里量。jsdom 没有布局，这条只能在 e2e 验。
+ *
+ * 回归的是 2026-12-09 修的那个 bug：画布的工具类按 `data-wp-bp` 档位切换，
+ * 指纹以前只改宽度不改档位，于是 375px 下画布仍是桌面三列、导出的 375px iframe
+ * 已经叠成一列，偏差正好等于列宽（约 375px），把导出永久拦死。
+ */
+
+async function boot(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.waitForSelector('#wp-canvas');
+  await page.waitForFunction(() => !!(window as any).__wpEditor?.nodeCount);
+}
+
+async function insert(page: Page, fragmentId: string, times = 1): Promise<void> {
+  await page.evaluate(
+    ([id, count]) => {
+      const app = (window as any).__wpEditor;
+      for (let index = 0; index < count; index += 1) app.runCommand('fragment:insert', { fragmentId: id });
+    },
+    [fragmentId, times] as const
+  );
+}
+
+test.describe('几何指纹', () => {
+  test.beforeEach(async ({ page }) => {
+    await boot(page);
+  });
+
+  test('横向网格在 375 下不再误报约 375px 的偏差', async ({ page }) => {
+    await insert(page, 'feature-cards');
+    await insert(page, 'text-block');
+    await expect
+      .poll(() => page.evaluate(() => document.querySelectorAll('#wp-canvas [data-wp-id]').length))
+      .toBeGreaterThan(6);
+
+    // 指纹按钮在顶栏；点完等抽屉（测量是异步的，最多 4s/档）
+    await page.click('#wp-fingerprint');
+    const drawer = page.locator('.wp-drawer');
+    await expect(drawer).toBeVisible({ timeout: 20_000 });
+    await expect(drawer).toContainText('≤1px 占比', { timeout: 20_000 });
+
+    const text = (await drawer.innerText()).replace(/\s+/g, ' ');
+    // 关键断言：没有漂移项（修好之前是「漂移 94」这个量级）
+    expect(text).toContain('漂移 0');
+    // 也不该出现「偏差 374.8px」这类整列位移
+    expect(text).not.toMatch(/偏差 3[0-9]{2}/);
+
+    const ratio = Number(/(\d+)%/.exec(text)?.[1] ?? '0');
+    expect(ratio).toBeGreaterThanOrEqual(90);
+  });
+
+  test('量完把画布宽度与断点档还原（不留在 1280/最后一档）', async ({ page }) => {
+    await insert(page, 'text-block');
+    const before = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLElement>('#wp-canvas')!;
+      return { width: canvas.style.width, bp: canvas.dataset.wpBp ?? null };
+    });
+
+    await page.click('#wp-fingerprint');
+    await expect(page.locator('.wp-drawer')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.wp-drawer')).toContainText('≤1px 占比', { timeout: 20_000 });
+
+    const after = await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLElement>('#wp-canvas')!;
+      return { width: canvas.style.width, bp: canvas.dataset.wpBp ?? null };
+    });
+    expect(after).toEqual(before);
+  });
+});
