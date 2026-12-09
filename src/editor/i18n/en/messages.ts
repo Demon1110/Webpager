@@ -50,4 +50,6 @@ export const MESSAGES_EN: Record<string, string> = {
   '已导出 site.zip · {count} 个文件': 'Exported site.zip · {count} files',
   '页面上已有切换按钮，直接在画布上点它就能预览': 'The page already has a toggle — click it on the canvas to preview',
   '选择器不合法：只允许常规选择器字符，不能含 {} ; < > 或 @ 规则': 'Invalid selector: only plain selector characters, no {} ; < > or @ rules',
+  '已选中 {name}': 'Selected {name}',
+  已取消选中: 'Selection cleared',
 };

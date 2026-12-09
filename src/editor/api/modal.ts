@@ -44,6 +44,14 @@ export class ModalManager {
   /** 打开前的焦点，关闭时还回去（键盘用户不该被丢在页面顶部） */
   private previousFocus: HTMLElement | null = null;
   /**
+   * 打开期间被本弹窗置 `inert` 的背景元素。
+   *
+   * 焦点陷阱只拦得住 Tab，拦不住读屏的「虚拟光标」——它会把弹窗背后整页念一遍。
+   * 所以打开时把祖先链上的兄弟节点逐个 `inert`（浏览器会同时屏蔽焦点、指针与可访问树），
+   * 关闭时精确还原「自己设过的那几个」，避免把别人（另一个弹窗、宿主自己）设的 inert 抹掉。
+   */
+  private inerted: Element[] = [];
+  /**
    * 挂载点：默认 `document.body`。编辑器实例会传自己的 portal，
    * 这样同页多个编辑器各自的弹窗互不干扰，实例销毁时一并清掉。
    */
@@ -96,6 +104,32 @@ export class ModalManager {
       event.preventDefault();
       first.focus();
     }
+  }
+
+  /**
+   * 从弹窗往上逐层把「不在自己这条链上」的兄弟节点标 `inert`。
+   *
+   * 为什么要往上走而不是只处理一层：弹窗挂在编辑器的 portal 里（`host` 是 `.wp-app` 的子节点），
+   * 只处理 portal 的兄弟不够——`.wp-app` 在宿主页面上还有兄弟，读屏照样能念到。
+   * 已经是 `inert` 的不进 `inerted`：那是别人（外层弹窗 / 宿主）设的，不该由我们解开。
+   */
+  private applyInert(overlay: HTMLElement): void {
+    let node: Element | null = overlay;
+    while (node && node !== document.body && node.parentElement) {
+      const parent: HTMLElement = node.parentElement;
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === node || sibling.hasAttribute('inert')) continue;
+        sibling.setAttribute('inert', '');
+        this.inerted.push(sibling);
+      }
+      node = parent;
+    }
+  }
+
+  /** 只解自己设过的那几个；顺序无关，但去重后逐个 `removeAttribute` 更省事 */
+  private restoreInert(): void {
+    for (const element of this.inerted) element.removeAttribute('inert');
+    this.inerted = [];
   }
 
   getContent(): string | Node | null {
@@ -167,6 +201,7 @@ export class ModalManager {
     overlay.append(panel);
     (this.host ?? document.body).append(overlay);
     modalStack.push(this);
+    this.applyInert(overlay);
     this.overlay = overlay;
     this.panelEl = panel;
     this.bodyEl = body;
@@ -202,6 +237,7 @@ export class ModalManager {
     const index = modalStack.indexOf(this);
     if (index >= 0) modalStack.splice(index, 1);
     this.overlay.remove();
+    this.restoreInert();
     this.overlay = null;
     this.panelEl = null;
     this.bodyEl = null;

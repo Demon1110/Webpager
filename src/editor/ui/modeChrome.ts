@@ -9,6 +9,7 @@
  * 也方便以后换 UI 皮肤（不同宿主可能需要不同的标记约定）。
  */
 import type { EditorMode } from '../core/mode';
+import { announce, clearAnnouncer } from './announcer';
 
 export interface ModeChromeTargets {
   /** 编辑器根元素（`.wp-app`） */
@@ -24,22 +25,15 @@ function labelOf(mode: EditorMode): string {
 }
 
 /** 给读屏播一句模式变化：`aria-readonly` 挂在 div 上是非法属性（axe: aria-allowed-attr），
- *  改用 status 活区广播，视觉用户看角标、读屏用户听播报，两边都不落空。 */
-function announce(root: HTMLElement, mode: EditorMode): void {
-  let live = root.querySelector<HTMLElement>(':scope > .wp-css-announcer');
-  if (!live) {
-    live = document.createElement('p');
-    live.className = 'wp-css-announcer';
-    root.append(live);
-  }
-  live.setAttribute('role', 'status');
-  live.setAttribute('aria-live', 'polite');
-  live.textContent = mode === 'edit' ? '已切换到编辑模式' : `已切换到${labelOf(mode)}模式：只能查看，不能修改`;
+ *  改用 status 活区广播，视觉用户看角标、读屏用户听播报，两边都不落空。
+ *  活区本身归 `announcer.ts` 管（选中变化也写同一块，见那里的注释）。 */
+function announceMode(root: HTMLElement, mode: EditorMode): void {
+  announce(root, mode === 'edit' ? '已切换到编辑模式' : `已切换到${labelOf(mode)}模式：只能查看，不能修改`);
 }
 
 export function applyModeChrome({ root, canvas }: ModeChromeTargets, mode: EditorMode): void {
   root.dataset.wpMode = mode;
-  announce(root, mode);
+  announceMode(root, mode);
 
   canvas.dataset.wpMode = mode;
   // 角标挂在 `.wp-stage` 上：它才有定位上下文（画布区右上角）
@@ -50,7 +44,7 @@ export function applyModeChrome({ root, canvas }: ModeChromeTargets, mode: Edito
 /** 销毁时抹掉标记：宿主容器要恢复原样，读屏也不该以为这块还是只读编辑器 */
 export function clearModeChrome(root: HTMLElement): void {
   delete root.dataset.wpMode;
-  root.querySelector(':scope > .wp-css-announcer')?.remove();
+  clearAnnouncer(root);
   const stage = root.querySelector<HTMLElement>('.wp-stage');
   if (stage) delete stage.dataset.wpModeLabel;
 }

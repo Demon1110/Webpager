@@ -111,7 +111,10 @@ const zhUI: Messages = {
   类名生效数: '{count} 类名 · {active} 生效',
   片段数: '{count} 个',
   导航项数: '{count} 项',
-  色彩数: '{count} 色'
+  色彩数: '{count} 色',
+  // 读屏播报：选中变化（取消选中用键本身）
+  '已选中 {name}': '已选中 {name}',
+  已取消选中: '已取消选中'
 };
 
 export const DEFAULT_MESSAGES: Record<string, Messages> = {

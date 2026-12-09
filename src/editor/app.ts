@@ -118,6 +118,7 @@ import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-section
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
+import { bindSelectionA11y } from './ui/announcer';
 import { showDrawer, showToast } from './ui/overlays';
 import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
@@ -461,6 +462,16 @@ export class EditorApp {
         this.render();
         return true;
       }
+    });
+    // 选中变化播报：读屏用户拿不到描边和工具条，只有这句话能告诉他们「现在选了什么」。
+    // 订阅随实例存活即可，销毁时 Selection 一起丢。
+    bindSelectionA11y({
+      root: this.root,
+      subscribe: (listener) => {
+        this.Selection.onChange(listener);
+      },
+      pageRoot: () => this.page().root,
+      t: (path, params) => this.t(path, params)
     });
     this.Canvas = new CanvasManager({
       frame: () => this.canvas,
