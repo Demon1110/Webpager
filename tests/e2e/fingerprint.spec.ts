@@ -69,4 +69,55 @@ test.describe('几何指纹', () => {
     });
     expect(after).toEqual(before);
   });
+
+  test('图在测量文档里真的能加载（无尺寸资产不再产生整块假偏差）', async ({ page }) => {
+    // 2026-12-09 的回归：指纹 iframe 是 srcdoc，图还是 `assets/<文件>`，
+    // 字节取不到 → 破图 + `height:auto` 塌成 0 → 整页缩小，最大假偏差 770px。
+    await page.evaluate(async () => {
+      const app = (window as any).__wpEditor;
+      app.runCommand('fragment:insert', { fragmentId: 'hero-banner' });
+      app.runCommand('fragment:insert', { fragmentId: 'feature-cards' });
+
+      // 一张 900×700 的图，资产尺寸故意留 0（导入时拿不到尺寸的老资产就这样）
+      const bitmap = document.createElement('canvas');
+      bitmap.width = 900;
+      bitmap.height = 700;
+      const ctx = bitmap.getContext('2d')!;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, 0, 900, 700);
+      const blob: Blob = await new Promise((resolve) => bitmap.toBlob((item) => resolve(item!), 'image/png'));
+
+      const project = app.currentProject();
+      project.assets['a_probe'] = {
+        id: 'a_probe',
+        fileName: 'probe.png',
+        mime: 'image/png',
+        bytes: blob.size,
+        width: 0,
+        height: 0,
+        alt: '探针图',
+        createdAt: new Date().toISOString(),
+        origin: 'local'
+      };
+      app.assetBytes.set('a_probe', new Uint8Array(await blob.arrayBuffer()));
+      project.pages[0].root.children.push({
+        kind: 'element',
+        id: 'n_probeimg',
+        tag: 'img',
+        attrs: {},
+        classList: ['w-full'],
+        fragment: null,
+        children: [],
+        assetId: 'a_probe'
+      });
+      app.Project.load(project);
+    });
+
+    await page.click('#wp-fingerprint');
+    const drawer = page.locator('.wp-drawer');
+    await expect(drawer).toContainText('≤1px 占比', { timeout: 30_000 });
+    const text = (await drawer.innerText()).replace(/\s+/g, ' ');
+    expect(text).toContain('漂移 0');
+    expect(text).not.toMatch(/偏差 [0-9]{3}/);
+  });
 });

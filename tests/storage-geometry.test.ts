@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assetMetaFrom } from '../src/editor/assets/importAsset';
-import { statusOf } from '../src/editor/geometry/fingerprint';
+import { driftRows, statusOf } from '../src/editor/geometry/fingerprint';
 import { createElementNode, createEmptyProject, createTextNode } from '../src/editor/model/project';
 import { importProject, serializeProject } from '../src/editor/storage/projectIO';
 
@@ -59,6 +59,24 @@ describe('几何指纹分档', () => {
     expect(statusOf(2)).toBe('near');
     expect(statusOf(4)).toBe('near');
     expect(statusOf(4.5)).toBe('drift');
+  });
+
+  it('漂移行带画布 / 导出的宽高，最多 6 条', () => {
+    const entry = {
+      nodeId: 'n_a',
+      viewport: 768 as const,
+      canvasRect: { x: 0, y: 0, w: 672, h: 240 },
+      exportRect: { x: 0, y: 0, w: 224, h: 480 },
+      deltaPx: 448,
+      status: 'drift' as const
+    };
+    const rows = driftRows([entry, { ...entry, nodeId: 'n_b' }]);
+    expect(rows[0]).toEqual({
+      title: 'n_a @768',
+      body: '偏差 448.0px · 画布 672×240 / 导出 224×480',
+      tone: 'error'
+    });
+    expect(driftRows(Array.from({ length: 9 }, () => entry))).toHaveLength(6);
   });
 });
 

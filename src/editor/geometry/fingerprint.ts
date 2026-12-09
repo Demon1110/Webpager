@@ -3,7 +3,7 @@
  * 在隐藏 iframe 里测量，与画布侧矩形对比，按 ≤1px / 1–4px / >4px 三档给状态。
  * 坐标统一以页面根元素左上角为原点，避免画布与 iframe 的容器偏移影响结果。
  */
-import type { Node, Project } from '../model/types';
+import type { AssetMeta, Node, Project } from '../model/types';
 import { renderDocument, type RenderContext } from '../render/renderNode';
 
 export type GeometryStatus = 'match' | 'near' | 'drift';
@@ -25,6 +25,17 @@ export function statusOf(deltaPx: number): GeometryStatus {
   return 'drift';
 }
 
+/** 漂移项 → 抽屉行：带上「画布 w×h / 导出 w×h」，一眼分得清换列还是折行 */
+export function driftRows(entries: FingerprintEntry[], limit = 6): { title: string; body: string; tone: 'error' }[] {
+  return entries.slice(0, limit).map((entry) => ({
+    title: `${entry.nodeId} @${entry.viewport}`,
+    body:
+      `偏差 ${entry.deltaPx.toFixed(1)}px · 画布 ${Math.round(entry.canvasRect.w)}×${Math.round(entry.canvasRect.h)}` +
+      ` / 导出 ${Math.round(entry.exportRect.w)}×${Math.round(entry.exportRect.h)}`,
+    tone: 'error' as const
+  }));
+}
+
 export function collectNodeIds(node: Node, out: string[] = []): string[] {
   if (node.kind === 'text') return out;
   out.push(node.id);
@@ -44,6 +55,31 @@ function rectsOf(scope: Document | HTMLElement, origin: DOMRect): Map<string, DO
   return map;
 }
 
+/**
+ * 等图与字体就位再量。
+ *
+ * 不等的话量到的是「图还没解码」的中间态：`img` 的 `height:auto` 依赖内在尺寸，
+ * 字节没回来就是 0 高，一页图多的文档会整片漂移（实测能差几百 px），
+ * 而这种偏差在导出站点里根本不存在——纯属测量时机造成的假阳性。
+ */
+async function settleMedia(scope: Document | HTMLElement, timeoutMs: number): Promise<void> {
+  const images = Array.from(scope.querySelectorAll('img'));
+  const fonts = (scope as Document).fonts;
+  const waits: Promise<unknown>[] = images.map((img) =>
+    img.complete
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          img.addEventListener('load', () => resolve(), { once: true });
+          img.addEventListener('error', () => resolve(), { once: true });
+        })
+  );
+  if (fonts) waits.push(fonts.ready);
+  await Promise.race([Promise.all(waits), new Promise((resolve) => window.setTimeout(resolve, timeoutMs))]);
+  // 两帧：让解码后的内在尺寸参与一次真正的布局
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 export interface FingerprintOptions {
   project: Project;
   canvas: HTMLElement;
@@ -53,6 +89,14 @@ export interface FingerprintOptions {
   /** 要测量的页面；缺省测第一页。画布必须当前渲染的就是这一页 */
   pageId?: string;
   timeoutMs?: number;
+  /**
+   * 资产 → 可加载的地址（编辑器传 `assetSrcById`，本地上传的图给 object URL）。
+   *
+   * **必须传**，否则测量文档里是 `assets/<文件名>`，而 iframe 是 srcdoc、
+   * 根本取不到那些字节：图全变破图，`height:auto` 塌成 0，父级跟着缩，
+   * 量出来的偏差是假的（图越多越惨）。
+   */
+  resolveAssetSrc?: (asset: AssetMeta) => string;
   /**
    * 视口宽度 → 画布断点档（设备 id）。
    *
@@ -88,6 +132,9 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
   const previousMaxWidth = canvas.style.maxWidth;
   const previousBreakpoint = canvas.dataset.wpBp;
 
+  // 画布侧的图也得先解码，否则基准就是 0 高
+  await settleMedia(canvas, timeoutMs);
+
   try {
     for (const viewport of VIEWPORTS) {
       canvas.style.width = `${viewport}px`;
@@ -97,6 +144,8 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
       const breakpoint = options.breakpointOf?.(viewport) ?? null;
       if (breakpoint) canvas.dataset.wpBp = breakpoint;
       else delete canvas.dataset.wpBp;
+      // 切档后图片可能因为容器变窄重新布局，等它稳定再读矩形
+      await settleMedia(canvas, timeoutMs);
       const canvasOrigin = canvas.getBoundingClientRect();
       const canvasRects = rectsOf(canvas, canvasOrigin);
       if (!canvasRects.size) continue;
@@ -105,15 +154,20 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
         mode: 'editor',
         nav: project.nav,
         assets: project.assets,
+        resolveAssetSrc: options.resolveAssetSrc,
         overrides: new Map()
       } as RenderContext).replace(
         '</head>',
-        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}</style></head>`
+        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}html{overflow:hidden}</style></head>`
       );
 
+      // 高度对齐窗口：`100vh` 在画布里就是窗口高，iframe 给同一把尺子；
+      // `overflow:hidden` 顺手把滚动条排除掉——滚动条会吃掉十几 px 视口宽，
+      // 让 `md:` 这类 min-width 媒体查询在 768 上不生效，排版直接换一套。
+      const viewportHeight = Math.max(480, window.innerHeight);
       const iframe = document.createElement('iframe');
       iframe.setAttribute('aria-hidden', 'true');
-      iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${viewport}px;height:1600px;border:0;visibility:hidden;`;
+      iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${viewport}px;height:${viewportHeight}px;border:0;visibility:hidden;`;
       document.body.append(iframe);
 
       try {
@@ -132,6 +186,8 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
         if (!root) {
           return { entries, skipped: '导出文档未渲染页面根节点' };
         }
+        // 图没加载完就量 = 量到塌陷的图（这正是以前几百 px 假偏差的来源）
+        await settleMedia(doc, timeoutMs);
         const exportRects = rectsOf(doc, root.getBoundingClientRect());
         for (const [nodeId, canvasRect] of canvasRects) {
           const exportRect = exportRects.get(nodeId);

@@ -46,7 +46,7 @@ import { expandFragment } from './fragments/expand';
 import { templateHtmlFromNode } from './fragments/fromNodes';
 import { BlockManager, type BlockCategory, type LibraryItemInput } from './fragments/library';
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
-import { collectFingerprint, type FingerprintEntry } from './geometry/fingerprint';
+import { collectFingerprint, driftRows, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
 import { collectAssetUsage, resolveImageTarget } from './model/imageTarget';
 import { AssetManager } from './model/assets';
@@ -5069,6 +5069,8 @@ export class EditorApp {
           utilitiesCss: generateUtilityCss(collectClassNames(page.root), 'export'),
           fragmentsCss: fragmentsCss(),
           pageId: page.id,
+          // 测量文档里的图必须真能加载：srcdoc 取不到 `assets/<文件>`，只能用 object URL
+          resolveAssetSrc: (asset) => this.assetSrcById(asset.id),
           // 画布的工具类按 `data-wp-bp` 档位切换，量哪一档就得把档位也切过去
           breakpointOf: (width) => this.deviceTable.byWidth(width)?.id ?? null
         });
@@ -5221,10 +5223,7 @@ export class EditorApp {
         body: `匹配 ${match} · 轻微 ${near} · 漂移 ${drift}（${this.project.pages.length} 页共 ${entries.length} 个测量点）`,
         tone: ratio >= 95 ? undefined : 'warn'
       },
-      ...entries
-        .filter((entry) => entry.status === 'drift')
-        .slice(0, 6)
-        .map((entry) => ({ title: `${entry.nodeId} @${entry.viewport}`, body: `偏差 ${entry.deltaPx.toFixed(1)}px`, tone: 'error' as const }))
+      ...driftRows(entries.filter((entry) => entry.status === 'drift'))
     ]);
   }
 

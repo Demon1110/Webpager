@@ -27,6 +27,15 @@
 
 - 导出的 zip 里图片变空文件：字节只在内存时，刷新后导出拿不到 `blobOfAsset`。现在导出前先
   `await Assets.hydrate()`。
+- **导出又被几何指纹拦住（一片几百 px）**：测量 iframe 是 srcdoc，图片却还是 `assets/<文件名>`
+  ——字节根本取不到，于是全是破图、`height:auto` 塌成 0，父级跟着缩；图越多偏差越大（实测单条 770px）。
+  现在把 `resolveAssetSrc` 一起传进测量文档（本地上传的图给 object URL），并在读矩形前
+  等图解码完、等字体就位、走两帧 rAF，量到的才是最终布局。
+- **测量 iframe 的滚动条改了视口宽**：Windows 上 iframe 会给经典滚动条留十几 px，
+  768 的 iframe 实际只有 753，`md:` 这类 `min-width: 768px` 媒体查询直接不生效，版面换一套。
+  测量文档注入 `html{overflow:hidden}` 关掉滚动条，只读矩形不受裁切影响；iframe 高度改成
+  `window.innerHeight`，让 `100vh` / `min-h-screen` 和画布用同一把尺子。
+- `E-GEOMETRY` 与指纹抽屉的漂移项补上「画布 w×h / 导出 w×h」，一眼能分清是换列还是折行。
 
 ## [0.3.1] - 2026-12-09
 
