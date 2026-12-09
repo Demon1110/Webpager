@@ -28,6 +28,7 @@
  * 墓碑回收（删除只标墓碑，体积随编辑量增长）。
  */
 import { TextRegister, type TextChar, type TextSnapshot } from './text';
+import { covers, type VersionVector } from './watermark';
 
 export interface Stamp {
   /** Lamport 计数：本地每写一次 +1，收到更大的就对齐上去 */
@@ -131,6 +132,14 @@ export class CollabDoc {
    */
   private readonly childIndex = new Map<string, Map<string, Set<string>>>();
   private readonly listeners = new Set<(change: DocChange) => void>();
+  /**
+   * 版本向量：`{replica → 见过的最大 clock}`。
+   *
+   * 与标量 `clock` 并行维护，理由见 `watermark.ts` 开头：标量只能回答「我抬到多高」，
+   * 回答不了「我见过谁的第几号」。回收（compact）需要后者，否则会把别人还没收到的
+   * 字符当垃圾删掉，之后那条 op 一到就引用空指针。
+   */
+  private readonly progress: VersionVector = {};
 
   constructor(readonly replica: string) {
     if (!replica) throw new Error('CollabDoc: replica 不能为空（它参与 LWW 决胜）');
@@ -150,16 +159,28 @@ export class CollabDoc {
   /** 本地写操作要用的戳：本地时钟 +1 */
   stamp(): Stamp {
     this.clock += 1;
+    this.progress[this.replica] = this.clock;
     return { clock: this.clock, replica: this.replica };
   }
 
-  /** 收到远端戳后把本地时钟抬到不低于它 */
+  /** 收到远端戳后把本地时钟抬到不低于它，并把该端的进度记进向量 */
   observe(stamp: Stamp): void {
     if (stamp.clock > this.clock) this.clock = stamp.clock;
+    if (stamp.clock > (this.progress[stamp.replica] ?? 0)) this.progress[stamp.replica] = stamp.clock;
   }
 
   get lamport(): number {
     return this.clock;
+  }
+
+  /**
+   * 本端见过的一切操作，按 replica 汇总成版本向量。
+   *
+   * 这是「我确认到哪」的证据，用于算水线（`watermark.ts`）：各端交换它，
+   * 逐分量取最小就是「所有人都确认过」的前缀。返回快照，改它不会影响内核。
+   */
+  vector(): VersionVector {
+    return { ...this.progress };
   }
 
   // ---------- 本地写入（返回 op，调用方拿去广播） ----------
@@ -434,21 +455,30 @@ export class CollabDoc {
   /**
    * 回收墓碑（compact）：把「删掉之后又没人需要」的节点与字符真正丢掉，返回删了多少。
    *
-   * `upto` 是**水位线**：调用方保证「所有副本都已经见过 clock ≤ upto 的操作」。
-   * 传 `Infinity` 等价于「我是唯一副本 / 全部对过账」，否则请传一个保守的值
-   * （例如各端上报的 `doc.lamport` 最小值）。回收之后再收到那个区间的旧 op 不会有副作用
+   * `upto` 是**水位线**，两种写法：
+   *
+   * - **版本向量**（推荐，多端）：`{replica → clock}`，表示「每个 replica 从 1 到该 clock
+   *   的操作，所有副本都确认过了」。用 `WatermarkTracker.watermark()` 算出来再传进来。
+   *   判断按 `(replica, clock)` 落在矩阵里比，不比大小——两个端各自的 12 号 op 毫无关系。
+   * - 标量（单机 / 全部对过账）：`clock ≤ upto` 即安全，`Infinity` = 「我是唯一副本」。
+   *
+   * 传空向量 `{}` 等于什么都不回收：算不出水线时宁可不回收，也别删掉别人还没收到的字符。
+   * 回收之后再收到那个区间的旧 op 不会有副作用
    * （重复投递幂等），但**引用已回收节点的 later op 会挂空**——这就是水位线的意义。
    *
    * 不删的两类节点：`alive=false` 但时钟晚于水位线的；以及**被移动出去的后代**——
  * 后者在移动时已经从旧父的子索引里摘掉了，所以按子索引递归不会误伤。
    */
-  compact(upto = Number.POSITIVE_INFINITY): { nodes: number; chars: number } {
+  compact(upto: number | VersionVector = Number.POSITIVE_INFINITY): { nodes: number; chars: number } {
+    // 向量按「矩阵」比：stamp 的 (replica, clock) 都要被水线覆盖；标量退化成比大小
+    const safe = (stamp: Stamp): boolean =>
+      typeof upto === 'number' ? stamp.clock <= upto : covers(upto, stamp);
     let chars = 0;
     const garbage = new Set<string>();
     for (const [id, record] of this.nodes) {
       if (record.text) chars += record.text.compact(upto);
       if (record.alive.value !== false) continue;
-      if (record.alive.stamp.clock > upto) continue;
+      if (!safe(record.alive.stamp)) continue;
       this.collectGarbage(id, garbage);
     }
     for (const id of garbage) {

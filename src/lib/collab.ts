@@ -44,3 +44,13 @@ export {
 } from '../editor/collab/presence';
 export { createDefaultStore, createMemoryStore, OutboxJournal, type OutboxOptions, type OutboxStore } from '../editor/collab/journal';
 export { TextRegister, type TextChar, type TextSnapshot } from '../editor/collab/text';
+export {
+    bump,
+    covers,
+    emptyVector,
+    mergeVector,
+    minVector,
+    WatermarkTracker,
+    type VersionVector,
+    type WatermarkTrackerOptions
+} from '../editor/collab/watermark';

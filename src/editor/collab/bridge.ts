@@ -31,6 +31,7 @@ import { ConflictTracker, type InsertAnchor } from './conflicts';
 import { OutboxJournal, type OutboxOptions } from './journal';
 import { opsFromCommand } from './patchOps';
 import { projectFromDoc, seedDocFromProject } from './projectSync';
+import { WatermarkTracker, type VersionVector } from './watermark';
 
 export type CrdtMessage =
   | { kind: 'ops'; from: string; ops: CrdtOp[] }
@@ -39,7 +40,13 @@ export type CrdtMessage =
   /** 请求对方把全量状态发过来 */
   | { kind: 'state-request'; from: string }
   /** 在线状态 / 光标（`presence.ts` 用同一根通道；文档内核直接忽略） */
-  | { kind: 'presence'; from: string; state: unknown };
+  | { kind: 'presence'; from: string; state: unknown }
+  /**
+   * 进度上报：`vector` 是发送方见过的 `{replica → 最大 clock}`。
+   * 各端交换它，逐分量取最小就是水线（`watermark.ts`）——compact 的上界。
+   * 单独一种消息而不是塞进 ops：它不进内核、不产生 lamport 推进。
+   */
+  | { kind: 'ack'; from: string; vector: VersionVector };
 
 export interface CrdtTransport {
   send(message: CrdtMessage): void;
@@ -59,6 +66,11 @@ export interface CrdtSyncOptions {
    * 传配置对象会自动建 `OutboxJournal`，也可以直接传实例（多个同步器共用一份日志）。
    */
   journal?: OutboxOptions | OutboxJournal;
+  /**
+   * 写多少条 op 后自动广播一次版本向量（默认 20）。
+   * 水线靠 ack 推进，报得太少回收不动，报得太勤白占带宽。
+   */
+  ackEvery?: number;
 }
 
 export class CrdtSync {
@@ -71,7 +83,16 @@ export class CrdtSync {
   private readonly journal: OutboxJournal | null;
   /** 同锚点并发插入的检测表（永远可用，画布据此提示「这块两边都插了」） */
   readonly conflicts: ConflictTracker;
+  /**
+   * 各端的版本向量汇总，用来算「所有端都确认到哪」（水线）。
+   *
+   * 自己也会被 `report` 进来，所以单端场景水线 = 自己的向量（可以正常回收）；
+   * 一旦有第二个端连上但还没上报，它的分量是 0，水线随之归零——宁可不回收。
+   */
+  private readonly acks: WatermarkTracker;
   private online = true;
+  /** 距上次广播 ack 又写了多少条 op（达到 `ackEvery` 就再报一次） */
+  private sinceAck = 0;
 
   constructor(private readonly options: CrdtSyncOptions) {
     this.doc = new CollabDoc(options.selfId);
@@ -84,6 +105,9 @@ export class CrdtSync {
           ? new OutboxJournal(journal)
           : null;
     this.conflicts = new ConflictTracker({ isAlive: (id) => this.doc.isAlive(id) });
+    this.acks = new WatermarkTracker({ self: options.selfId });
+    // 自己也要在册，否则单端场景水线永远是空向量（等于什么都不回收）
+    this.acks.report(options.selfId, this.doc.vector(), 0);
   }
 
   get selfId(): string {
@@ -105,16 +129,58 @@ export class CrdtSync {
     return this.journal?.size ?? 0;
   }
 
-  /** 回收墓碑：`upto` 见 `CollabDoc.compact`（默认「全部副本都同步过」） */
-  compact(upto?: number): { nodes: number; chars: number } {
+  /** 回收墓碑：`upto` 见 `CollabDoc.compact`（向量或标量；默认「全部副本都同步过」） */
+  compact(upto?: number | VersionVector): { nodes: number; chars: number } {
     return this.doc.compact(upto);
+  }
+
+  /**
+   * 按水线回收：先把本地进度报进表，再按「所有端都确认过」的那条线回收。
+   *
+   * 这是多端场景下**唯一安全**的回收入口。`compact()` 不带参用 `Infinity`
+   * 只在单机 / 确定所有人都已下线时成立。
+   */
+  compactSafe(): { nodes: number; chars: number; watermark: VersionVector } {
+    this.acks.report(this.selfId, this.doc.vector());
+    const watermark = this.acks.watermark();
+    // 空向量（连自己都算不出来）= 不回收，交回去让宿主知道为什么没动
+    if (Object.keys(watermark).length === 0) return { nodes: 0, chars: 0, watermark };
+    const { nodes, chars } = this.doc.compact(watermark);
+    return { nodes, chars, watermark };
+  }
+
+  /** 当前水线：所有活跃端逐分量取最小；`{}` 表示还不敢回收 */
+  watermark(): VersionVector {
+    this.acks.report(this.selfId, this.doc.vector());
+    return this.acks.watermark();
+  }
+
+  /** 主动上报一次「我看到哪了」，并广播给其他端（宿主也可以定时调） */
+  announceAck(): void {
+    this.sinceAck = 0;
+    const vector = this.doc.vector();
+    this.acks.report(this.selfId, vector);
+    const message: CrdtMessage = { kind: 'ack', from: this.selfId, vector };
+    if (!this.online) return;
+    try {
+      this.options.transport.send(message);
+    } catch (error) {
+      // ack 丢了不影响正确性（下一轮还会报），不要让它拖垮调用方
+      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /** 某端已断开：把它从水线里摘掉，否则水线会永远卡在它最后上报的位置 */
+  forgetPeer(peer: string): void {
+    this.acks.forget(peer);
   }
 
   start(): void {
     if (this.unsubscribe) return;
     this.unsubscribe = this.options.transport.subscribe((message) => this.receive(message));
-    // 上线先把离线期间攒的 op 补发出去（幂等，重复发无害）
+    // 上线先把离线期间攒的 op 补发出去（幂等，重复发无害），再报到
     this.flush();
+    this.announceAck();
   }
 
   stop(): void {
@@ -130,7 +196,10 @@ export class CrdtSync {
    */
   setOnline(online: boolean): void {
     this.online = online;
-    if (online) this.flush();
+    if (!online) return;
+    this.flush();
+    // 重连先报一次：对面可能等这条 ack 才能推进水线
+    this.announceAck();
   }
 
   get isOnline(): boolean {
@@ -164,7 +233,11 @@ export class CrdtSync {
     } catch (error) {
       this.journal?.append(ops);
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
+      return;
     }
+    // 写够一批就顺手上报一次进度：水线要往前走，compact 才有得回收
+    this.sinceAck += ops.length;
+    if (this.sinceAck >= (this.options.ackEvery ?? 20)) this.announceAck();
   }
 
   /** 编辑器每次本地提交后调用（`EditorApp.attachCrdt` 会自动接上） */
@@ -242,8 +315,17 @@ export class CrdtSync {
 
   receive(message: CrdtMessage): void {
     if (!message || message.from === this.selfId) return;
+    // 收到任何消息都先把对方登记进表（空向量）：在它 ack 之前，
+    // 水线会被拉到 0，谁也不敢回收。否则「连上但从不说话」的端等于隐身，
+    // 我们会按自己的进度往下删，而它其实一条都没收到。
+    if (this.acks.viewOf(message.from) === null) this.acks.report(message.from, {});
     // presence 走同一根通道但由 `presence.ts` 自己消费，文档内核不管
     if (message.kind === 'presence') return;
+    // 进度上报：只更新水线表，不动文档
+    if (message.kind === 'ack') {
+      this.acks.report(message.from, message.vector);
+      return;
+    }
     if (message.kind === 'state-request') {
       this.broadcastState();
       return;

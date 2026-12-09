@@ -25,6 +25,7 @@
  * 不做墓碑回收（与 `doc.ts` 保持同一策略：删除只标墓碑，体积随编辑量增长，换实现简单）。
  */
 import type { Stamp } from './doc';
+import { covers, type VersionVector } from './watermark';
 
 export interface TextChar {
   /** 全局唯一：种子是 `${nodeId}#${i}`，真实输入是 `${clock}:${replica}:${seq}` */
@@ -199,7 +200,10 @@ export class TextRegister {
    *
    * 返回真正删掉的字符数。
    */
-  compact(upto = Number.POSITIVE_INFINITY): number {
+  compact(upto: number | VersionVector = Number.POSITIVE_INFINITY): number {
+    // 字符自带 (clock, replica)，可以直接落进水线矩阵；标量退化成比 clock
+    const safe = (char: TextChar): boolean =>
+      typeof upto === 'number' ? char.clock <= upto : covers(upto, { clock: char.clock, replica: char.replica });
     const keep = new Set<string>();
     for (const [id] of this.chars) if (!this.deleted.has(id)) keep.add(id);
     // 锚点闭包：活字引用的左邻居必须留着（沿 origin 链一直往上）
@@ -218,7 +222,7 @@ export class TextRegister {
 
     let removed = 0;
     for (const [id, char] of [...this.chars]) {
-      if (keep.has(id) || char.clock > upto) continue;
+      if (keep.has(id) || !safe(char)) continue;
       this.chars.delete(id);
       this.deleted.delete(id);
       removed += 1;
