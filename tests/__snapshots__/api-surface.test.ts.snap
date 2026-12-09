@@ -3,11 +3,18 @@
 exports[`collab 子入口 > 子入口导出与快照一致 1`] = `
 [
   "CollabDoc",
+  "ConflictTracker",
   "CrdtSync",
+  "OutboxJournal",
+  "PresenceChannel",
   "ProjectProjector",
   "ROOT",
+  "TextRegister",
+  "colorFor",
   "compareSiblings",
+  "createDefaultStore",
   "createLocalCrdtTransport",
+  "createMemoryStore",
   "fieldsOfNode",
   "opsFromCommand",
   "opsFromPatch",

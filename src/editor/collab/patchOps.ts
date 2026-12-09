@@ -56,13 +56,35 @@ function findNodeById(node: Node, id: string): Node | null {
   return null;
 }
 
-/** 目标列表里「第 index 位」该用的顺序键（`excludeId` 用于 move：自己不算自己的邻居） */
-function ordForIndex(doc: CollabDoc, parent: string, slot: string, index: number, excludeId?: string): string {
+/** 目标列表里「第 index 位」该用的顺序键，以及插入点两侧的兄弟键（冲突检测的锚点对） */
+function slotAt(
+  doc: CollabDoc,
+  parent: string,
+  slot: string,
+  index: number,
+  excludeId?: string
+): { ord: string; lo: string | null; hi: string | null } {
   const ords = doc
     .childrenOf(parent, slot)
     .filter((view) => view.id !== excludeId)
     .map((view) => view.place!.ord);
-  return ordAt(ords, index);
+  const at = Math.max(0, Math.min(index, ords.length));
+  return { ord: ordAt(ords, index), lo: at > 0 ? ords[at - 1] : null, hi: at < ords.length ? ords[at] : null };
+}
+
+/**
+ * 生成 op 时的旁听钩子：`bridge` 用它记下「我插在哪两个兄弟之间」，
+ * 后续远端插入落在同一锚点对时即可提示「同锚点并发插入」。
+ */
+export interface OpsHooks {
+  onInsert?(info: {
+    nodeId: string;
+    parent: string;
+    slot: string;
+    ord: string;
+    lo: string | null;
+    hi: string | null;
+  }): void;
 }
 
 /** 新子树整块写入（insert 用；子节点顺序是新分配的，不需要对齐旧状态） */
@@ -146,7 +168,13 @@ function reconcileSubtree(
 }
 
 /** 单条 patch → 操作。无法定位（例如容器已被删）时返回空数组，调用方按「这条 patch 不参与合并」处理 */
-export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, patch: Patch): CrdtOp[] {
+export function opsFromPatch(
+  doc: CollabDoc,
+  project: Project,
+  pageId: string,
+  patch: Patch,
+  hooks?: OpsHooks
+): CrdtOp[] {
   if (patch.op === 'styles') {
     const after = patch.stylesAfter;
     if (!after) return [];
@@ -175,7 +203,9 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
       }
     }
     const index = patch.index === undefined ? doc.childrenOf(container.id, slot).length : patch.index;
-    ops.push(...writeSubtree(doc, after, container.id, slot, ordForIndex(doc, container.id, slot, index)));
+    const at = slotAt(doc, container.id, slot, index);
+    ops.push(...writeSubtree(doc, after, container.id, slot, at.ord));
+    hooks?.onInsert?.({ nodeId: after.id, parent: container.id, slot, ord: at.ord, lo: at.lo, hi: at.hi });
     return ops;
   }
 
@@ -193,7 +223,7 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
     if (!nodeId) return [];
     const slot = slotKeyOf(patch.slot);
     const target = patch.after && 'index' in patch.after ? patch.after.index : (patch.index ?? 0);
-    return [doc.putNode(nodeId, { place: { parent: container.id, slot, ord: ordForIndex(doc, container.id, slot, target, nodeId) } })];
+    return [doc.putNode(nodeId, { place: { parent: container.id, slot, ord: slotAt(doc, container.id, slot, target, nodeId).ord } })];
   }
 
   const nodeId = patch.path.at(-1);
@@ -209,7 +239,7 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
   const page = project.pages.find((entry) => entry.id === pageId);
   const parent = page?.root.id;
   if (!parent) return [];
-  return reconcileSubtree(doc, after, parent, 'children', ordForIndex(doc, parent, 'children', Number.MAX_SAFE_INTEGER));
+  return reconcileSubtree(doc, after, parent, 'children', slotAt(doc, parent, 'children', Number.MAX_SAFE_INTEGER).ord);
 }
 
 /**
@@ -219,11 +249,17 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
  * 用内核视图重建一份 project 当下一条的定位依据。这条重建**只读**，于是可以放心用增量投影——
  * 一条 20 个 patch 的拖动不再做 20 次整档重建，只重走 20 次脏路径。
  */
-export function opsFromCommand(doc: CollabDoc, project: Project, pageId: string, command: Command): CrdtOp[] {
+export function opsFromCommand(
+  doc: CollabDoc,
+  project: Project,
+  pageId: string,
+  command: Command,
+  hooks?: OpsHooks
+): CrdtOp[] {
   const ops: CrdtOp[] = [];
   if (command.patches.length < 2) {
     // 单 patch 用不上游标重建，省掉一次投影
-    for (const patch of command.patches) ops.push(...opsFromPatch(doc, project, pageId, patch));
+    for (const patch of command.patches) ops.push(...opsFromPatch(doc, project, pageId, patch, hooks));
     return ops;
   }
 
@@ -232,7 +268,7 @@ export function opsFromCommand(doc: CollabDoc, project: Project, pageId: string,
   try {
     let cursor = project;
     for (const patch of command.patches) {
-      ops.push(...opsFromPatch(doc, cursor, pageId, patch));
+      ops.push(...opsFromPatch(doc, cursor, pageId, patch, hooks));
       cursor = projector.project();
     }
   } finally {

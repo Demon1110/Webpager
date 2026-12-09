@@ -27,5 +27,20 @@ export {
     type Stamp
 } from '../editor/collab/doc';
 export { compareSiblings, ordAt, ordBetween } from '../editor/collab/order';
-export { opsFromCommand, opsFromPatch } from '../editor/collab/patchOps';
+export { opsFromCommand, opsFromPatch, type OpsHooks } from '../editor/collab/patchOps';
 export { fieldsOfNode, projectFromDoc, ProjectProjector, seedDocFromProject } from '../editor/collab/projectSync';
+export {
+    ConflictTracker,
+    type CollabConflict,
+    type ConflictTrackerOptions,
+    type InsertAnchor
+} from '../editor/collab/conflicts';
+export {
+    colorFor,
+    PresenceChannel,
+    type Peer,
+    type PresenceOptions,
+    type PresenceState
+} from '../editor/collab/presence';
+export { createDefaultStore, createMemoryStore, OutboxJournal, type OutboxOptions, type OutboxStore } from '../editor/collab/journal';
+export { TextRegister, type TextChar, type TextSnapshot } from '../editor/collab/text';

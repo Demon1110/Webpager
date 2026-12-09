@@ -182,6 +182,63 @@ export class TextRegister {
     return max;
   }
 
+  /** 已删字符数（诊断 / compact 前后对比用） */
+  get tombstoneCount(): number {
+    let count = 0;
+    for (const id of this.chars.keys()) if (this.deleted.has(id)) count += 1;
+    return count;
+  }
+
+  /**
+   * 回收墓碑字符（compact）。
+   *
+   * 只删**同时满足**两条的字符：已经删掉、且时钟不晚于 `upto`（调用方保证「所有副本都见过这条删除」）。
+   * 另外两类别动：
+   * - 活字的左邻居（`after` 指向它）：留着当锚点，否则后到的并发插入无处可挂，会落到段首或段尾；
+   * - 晚于 `upto` 的删除：别的副本可能还没收到，删了再收到插入就会「复活」一个字。
+   *
+   * 返回真正删掉的字符数。
+   */
+  compact(upto = Number.POSITIVE_INFINITY): number {
+    const keep = new Set<string>();
+    for (const [id] of this.chars) if (!this.deleted.has(id)) keep.add(id);
+    // 锚点闭包：活字引用的左邻居必须留着（沿 origin 链一直往上）
+    let frontier = [...keep];
+    while (frontier.length > 0) {
+      const next: string[] = [];
+      for (const id of frontier) {
+        const origin = this.chars.get(id)?.after;
+        if (origin && !keep.has(origin) && this.chars.has(origin)) {
+          keep.add(origin);
+          next.push(origin);
+        }
+      }
+      frontier = next;
+    }
+
+    let removed = 0;
+    for (const [id, char] of [...this.chars]) {
+      if (keep.has(id) || char.clock > upto) continue;
+      this.chars.delete(id);
+      this.deleted.delete(id);
+      removed += 1;
+    }
+    if (removed === 0) return 0;
+    // 索引整表重建：删掉的字符可能还挂在 children 里（比逐个摘更不容易出错）
+    this.children.clear();
+    for (const char of this.chars.values()) {
+      const origin = char.after ?? '';
+      const bucket = this.children.get(origin) ?? [];
+      bucket.push(char.id);
+      this.children.set(origin, bucket);
+    }
+    for (const bucket of this.children.values()) {
+      bucket.sort((left, right) => compareChar(this.chars.get(right)!, this.chars.get(left)!));
+    }
+    this.cached = null;
+    return removed;
+  }
+
   snapshot(): TextSnapshot {
     return {
       chars: [...this.chars.values()].sort(compareChar),

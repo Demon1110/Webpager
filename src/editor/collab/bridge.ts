@@ -27,6 +27,8 @@ import type { Command, Patch } from '../commands/patch';
 import type { HistoryEntry } from '../core/history';
 import type { Project } from '../model/types';
 import { CollabDoc, type CrdtOp, type DocView } from './doc';
+import { ConflictTracker, type InsertAnchor } from './conflicts';
+import { OutboxJournal, type OutboxOptions } from './journal';
 import { opsFromCommand } from './patchOps';
 import { projectFromDoc, seedDocFromProject } from './projectSync';
 
@@ -35,7 +37,9 @@ export type CrdtMessage =
   /** 全量对账：新端接入、或怀疑丢消息时用 */
   | { kind: 'state'; from: string; view: DocView }
   /** 请求对方把全量状态发过来 */
-  | { kind: 'state-request'; from: string };
+  | { kind: 'state-request'; from: string }
+  /** 在线状态 / 光标（`presence.ts` 用同一根通道；文档内核直接忽略） */
+  | { kind: 'presence'; from: string; state: unknown };
 
 export interface CrdtTransport {
   send(message: CrdtMessage): void;
@@ -50,6 +54,11 @@ export interface CrdtSyncOptions {
   /** 合并结果落到编辑器（通常 `editor.applyRemoteProject`） */
   apply(project: Project): void;
   onError?(error: Error): void;
+  /**
+   * 离线 outbox：断线期间没发出去的 op 落盘，`start()` / `setOnline(true)` 时重放。
+   * 传配置对象会自动建 `OutboxJournal`，也可以直接传实例（多个同步器共用一份日志）。
+   */
+  journal?: OutboxOptions | OutboxJournal;
 }
 
 export class CrdtSync {
@@ -58,10 +67,23 @@ export class CrdtSync {
   private applying = 0;
   /** 命令 id → 提交时的内核时钟（撤销的冲突基线） */
   private readonly baselines = new Map<string, number>();
+  /** 离线期间没发出去的 op（可选：宿主给 `journal` 才有） */
+  private readonly journal: OutboxJournal | null;
+  /** 同锚点并发插入的检测表（永远可用，画布据此提示「这块两边都插了」） */
+  readonly conflicts: ConflictTracker;
+  private online = true;
 
   constructor(private readonly options: CrdtSyncOptions) {
     this.doc = new CollabDoc(options.selfId);
     seedDocFromProject(this.doc, options.project);
+    const journal = options.journal;
+    this.journal =
+      journal instanceof OutboxJournal
+        ? journal
+        : journal
+          ? new OutboxJournal(journal)
+          : null;
+    this.conflicts = new ConflictTracker({ isAlive: (id) => this.doc.isAlive(id) });
   }
 
   get selfId(): string {
@@ -78,14 +100,71 @@ export class CrdtSync {
     return this.applying > 0;
   }
 
+  /** 还压着没发出去的 op 条数（没接 journal 时恒为 0） */
+  get pending(): number {
+    return this.journal?.size ?? 0;
+  }
+
+  /** 回收墓碑：`upto` 见 `CollabDoc.compact`（默认「全部副本都同步过」） */
+  compact(upto?: number): { nodes: number; chars: number } {
+    return this.doc.compact(upto);
+  }
+
   start(): void {
     if (this.unsubscribe) return;
     this.unsubscribe = this.options.transport.subscribe((message) => this.receive(message));
+    // 上线先把离线期间攒的 op 补发出去（幂等，重复发无害）
+    this.flush();
   }
 
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+  }
+
+  /**
+   * 断线 / 恢复。
+   *
+   * 断线期间本地照常编辑：op 直接进 outbox，不碰 transport（多数 WebSocket 实现
+   * 在断开时 send 是静默丢消息的，不抛错，靠它判断不可靠）。恢复时 `flush()` 一次补齐。
+   */
+  setOnline(online: boolean): void {
+    this.online = online;
+    if (online) this.flush();
+  }
+
+  get isOnline(): boolean {
+    return this.online;
+  }
+
+  /** 把 outbox 里的 op 发出去并清账，返回发了几条 */
+  flush(): number {
+    if (!this.journal || !this.online) return 0;
+    const pending = this.journal.pending();
+    if (pending.length === 0) return 0;
+    try {
+      this.options.transport.send({ kind: 'ops', from: this.selfId, ops: pending });
+      this.journal.ack(pending.length);
+      return pending.length;
+    } catch (error) {
+      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
+      return 0;
+    }
+  }
+
+  /** 发一批 op：在线直接发；断线或发送抛错就压进 outbox，等下次 flush */
+  private dispatch(ops: CrdtOp[]): void {
+    if (ops.length === 0) return;
+    if (!this.online) {
+      this.journal?.append(ops);
+      return;
+    }
+    try {
+      this.options.transport.send({ kind: 'ops', from: this.selfId, ops });
+    } catch (error) {
+      this.journal?.append(ops);
+      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   /** 编辑器每次本地提交后调用（`EditorApp.attachCrdt` 会自动接上） */
@@ -96,9 +175,13 @@ export class CrdtSync {
     // 记下「这条命令提交时内核的时钟」：撤销时拿它判断其后有没有别人动过同一节点
     this.baselines.set(command.id, this.doc.lamport);
     try {
-      const ops = opsFromCommand(this.doc, this.project, pageId, command);
-      if (ops.length === 0) return;
-      this.options.transport.send({ kind: 'ops', from: this.selfId, ops });
+      const inserts: InsertAnchor[] = [];
+      const ops = opsFromCommand(this.doc, this.project, pageId, command, {
+        onInsert: (info) => inserts.push({ ...info, at: Date.now() })
+      });
+      // 记下「我插在哪两个兄弟之间」：远端插到同一锚点对时要提示冲突
+      this.conflicts.noteLocal(inserts);
+      this.dispatch(ops);
     } catch (error) {
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
     }
@@ -128,9 +211,8 @@ export class CrdtSync {
     if (kept.length === 0) return { pushed: 0, skipped };
     try {
       const ops = opsFromCommand(this.doc, this.project, entry.pageId, { ...entry.command, patches: kept });
-      if (ops.length === 0) return { pushed: 0, skipped };
-      this.options.transport.send({ kind: 'ops', from: this.selfId, ops });
-      return { pushed: kept.length, skipped };
+      this.dispatch(ops);
+      return { pushed: ops.length > 0 ? kept.length : 0, skipped };
     } catch (error) {
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
       return { pushed: 0, skipped };
@@ -160,6 +242,8 @@ export class CrdtSync {
 
   receive(message: CrdtMessage): void {
     if (!message || message.from === this.selfId) return;
+    // presence 走同一根通道但由 `presence.ts` 自己消费，文档内核不管
+    if (message.kind === 'presence') return;
     if (message.kind === 'state-request') {
       this.broadcastState();
       return;
@@ -170,7 +254,23 @@ export class CrdtSync {
       return;
     }
     if (message.kind === 'ops') {
+      // 先按「应用前的状态」算出对方插在哪两个兄弟之间，再应用——应用之后就分不出哪条是新的了
+      const anchors: InsertAnchor[] = [];
+      const now = Date.now();
+      for (const op of message.ops) {
+        if (op.kind !== 'node' || !op.place) continue;
+        const around = this.doc.neighborsAround(op.place.parent, op.place.slot, op.place.ord);
+        anchors.push({
+          nodeId: op.id,
+          parent: op.place.parent,
+          slot: op.place.slot,
+          lo: around.lo,
+          hi: around.hi,
+          at: now
+        });
+      }
       const applied = this.doc.applyAll(message.ops);
+      if (anchors.length > 0) this.conflicts.noteRemote(message.from, anchors);
       if (applied > 0) this.emit();
     }
   }

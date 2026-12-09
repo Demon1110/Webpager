@@ -370,6 +370,24 @@ export class CollabDoc {
     return out;
   }
 
+  /**
+   * 某个顺序键两侧的邻居键（不含自己）。
+   *
+   * 冲突检测的锚点对：两端都从「同两个兄弟之间」插入时，这组 `(lo, hi)` 相同——
+   * 比最终 `ord` 稳定得多（`ordBetween` 是纯函数，但两端看到的前后邻居往往不同）。
+   */
+  neighborsAround(parent: string, slot: string, ord: string): { lo: string | null; hi: string | null } {
+    let lo: string | null = null;
+    let hi: string | null = null;
+    for (const view of this.childrenOf(parent, slot)) {
+      const other = view.place?.ord;
+      if (!other || other === ord) continue;
+      if (other < ord && (lo === null || other > lo)) lo = other;
+      if (other > ord && (hi === null || other < hi)) hi = other;
+    }
+    return { lo, hi };
+  }
+
   /** 当前全量视图。节点按 id 排序，保证「同一组操作 → 同一个视图」可逐字节比较 */
   view(): DocView {
     const nodes: NodeView[] = [...this.nodes.keys()]
@@ -396,6 +414,67 @@ export class CollabDoc {
     const out: Record<string, unknown> = {};
     for (const key of [...this.meta.keys()].sort()) out[key] = this.meta.get(key)!.value;
     return out;
+  }
+
+  /** 体积诊断：compact 前后对比用 */
+  stats(): { nodes: number; tombstones: number; chars: number; charTombstones: number } {
+    let tombstones = 0;
+    let chars = 0;
+    let charTombstones = 0;
+    for (const record of this.nodes.values()) {
+      if (record.alive.value === false) tombstones += 1;
+      if (record.text) {
+        chars += record.text.size;
+        charTombstones += record.text.tombstoneCount;
+      }
+    }
+    return { nodes: this.nodes.size, tombstones, chars, charTombstones };
+  }
+
+  /**
+   * 回收墓碑（compact）：把「删掉之后又没人需要」的节点与字符真正丢掉，返回删了多少。
+   *
+   * `upto` 是**水位线**：调用方保证「所有副本都已经见过 clock ≤ upto 的操作」。
+   * 传 `Infinity` 等价于「我是唯一副本 / 全部对过账」，否则请传一个保守的值
+   * （例如各端上报的 `doc.lamport` 最小值）。回收之后再收到那个区间的旧 op 不会有副作用
+   * （重复投递幂等），但**引用已回收节点的 later op 会挂空**——这就是水位线的意义。
+   *
+   * 不删的两类节点：`alive=false` 但时钟晚于水位线的；以及**被移动出去的后代**——
+ * 后者在移动时已经从旧父的子索引里摘掉了，所以按子索引递归不会误伤。
+   */
+  compact(upto = Number.POSITIVE_INFINITY): { nodes: number; chars: number } {
+    let chars = 0;
+    const garbage = new Set<string>();
+    for (const [id, record] of this.nodes) {
+      if (record.text) chars += record.text.compact(upto);
+      if (record.alive.value !== false) continue;
+      if (record.alive.stamp.clock > upto) continue;
+      this.collectGarbage(id, garbage);
+    }
+    for (const id of garbage) {
+      const record = this.nodes.get(id);
+      if (record?.place) this.unindex(id, record.place.value);
+      this.nodes.delete(id);
+    }
+    if (garbage.size > 0) this.emit({ ids: [], formerParents: [], meta: false });
+    return { nodes: garbage.size, chars };
+  }
+
+  /**
+   * 把「墓碑节点 + 它的整棵子树」标成垃圾。
+   *
+   * 子树里那些「自己还活着」的节点也是垃圾：父节点不可达，投影根本走不到它们。
+   * 之后如果撤销删除把父节点复活，`writeSubtree` 会连着子树一起重写回来（id 不变），
+   * 所以丢掉的只是「看不见的那部分内存」。
+   */
+  private collectGarbage(id: string, garbage: Set<string>): void {
+    if (garbage.has(id)) return;
+    garbage.add(id);
+    const slots = this.childIndex.get(id);
+    if (!slots) return;
+    for (const bucket of slots.values()) {
+      for (const child of bucket) this.collectGarbage(child, garbage);
+    }
   }
 
   /** 全量状态导出（新端接入时用它建初始状态；比逐条 op 简单，代价是体积） */
