@@ -199,3 +199,37 @@ export function pathOf(root: Node, targetId: string): string[] | null {
   }
   return null;
 }
+
+/** 节点在父级里的位置：父节点 id + 插槽名 + 下标（根节点返回 null） */
+export interface NodeLocation {
+  parentId: string;
+  slot?: string;
+  index: number;
+}
+
+/**
+ * 找节点在树里的位置。
+ *
+ * 与 `pathOf` 互补：`pathOf` 给的是「怎么走到它」，这里给的是「它排在谁的第几个」，
+ * 移动、删除、协作 patch 的 `before` 快照都要这个。
+ */
+export function locateNode(root: Node, targetId: string): NodeLocation | null {
+  if (root.kind === 'text') return null;
+  const direct = (root.children ?? []).findIndex((child) => child.id === targetId);
+  if (direct >= 0) return { parentId: root.id, index: direct };
+  for (const [name, list] of Object.entries(root.slots ?? {})) {
+    const at = list.findIndex((child) => child.id === targetId);
+    if (at >= 0) return { parentId: root.id, slot: name, index: at };
+  }
+  for (const child of root.children ?? []) {
+    const hit = locateNode(child, targetId);
+    if (hit) return hit;
+  }
+  for (const list of Object.values(root.slots ?? {})) {
+    for (const child of list) {
+      const hit = locateNode(child, targetId);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}

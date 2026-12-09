@@ -34,6 +34,7 @@ import { PluginManager, type PluginHistory, type PluginRecord } from './core/plu
 import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
 import type { SyncBridge } from './core/sync';
 import { DragController, type DragPayload } from './dnd/dragController';
+import { bindCanvasDragSource } from './dnd/dragSource';
 import { exportProject, zipExport } from './export/exportProject';
 import { CodeGeneratorRegistry } from './export/generators';
 import { createComponentInstance } from './fragments/componentInstance';
@@ -56,6 +57,7 @@ import {
     createElementNode,
     createEmptyProject,
     findNode,
+    locateNode,
     newNodeId,
     pathOf,
     resolvePath
@@ -313,6 +315,7 @@ export class EditorApp {
   /** 图片“更换”目标节点：弹窗里等用户上传或从素材库选一张后直接替换 */
   private imageReplaceTarget: string | null = null;
   private readonly drag: DragController;
+  private offCanvasDrag: (() => void) | null = null;
   private viewport = 0;
   /** 当前画布尺寸档：`auto` 或设备管理器里的设备 id */
   private viewportId = 'auto';
@@ -683,12 +686,9 @@ export class EditorApp {
     this.drag = new DragController({
       canvas: this.canvas,
       layer: this.portal,
-      groupOf: (nodeId) => {
-        const node = this.nodeOf(nodeId);
-        return node?.kind === 'element' && node.fragment ? getFragment(node.fragment.id)?.group ?? 'inline' : 'inline';
-      },
       pathOf: (nodeId) => this.pathOf(nodeId),
       findNode: (nodeId) => this.nodeOf(nodeId),
+      scrollEl: () => this.root.querySelector<HTMLElement>('.wp-stage-scroll'),
       rootInfo: () => ({ id: this.page().root.id, count: this.page().root.children?.length ?? 0 }),
       canDragNode: (nodeId) => this.componentTable.can(this.nodeOf(nodeId), 'draggable'),
       canDropInto: (nodeId) => {
@@ -697,6 +697,10 @@ export class EditorApp {
         return this.componentTable.can(this.nodeOf(nodeId), 'droppable');
       },
       onDrop: (payload, target) => this.drop(payload, target),
+      onCancel: (reason) => {
+        // 拖出画布 / 失焦：明确告诉用户「没放成」，而不是静默消失
+        if (reason === 'outside') this.toast('松手的位置放不了，已取消这次拖动');
+      },
       onDragStateChange: (active) => {
         this.canvas.dataset.dragging = String(active);
         this.floatBar?.classList.toggle('is-dragging', active);
@@ -1224,6 +1228,8 @@ export class EditorApp {
   /** 释放资源；销毁后不再响应渲染与事件 */
   destroy(): void {
     if (this.lifecycle.is('destroyed')) return;
+    this.offCanvasDrag?.();
+    this.offCanvasDrag = null;
     this.offDevices();
     this.offPanels();
     void this.plugins.runHook('destroy');
@@ -1847,23 +1853,17 @@ export class EditorApp {
       this.render();
     });
 
-    // 画布内移动：Alt + 拖动
-    this.canvas.addEventListener('pointerdown', (event) => {
-      if (!event.altKey) return;
-      const target = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-id]');
-      if (!target) return;
-      const targetNode = target.dataset.wpId ? this.nodeOf(target.dataset.wpId) : null;
-      if (targetNode?.kind === 'element' && targetNode.locked) {
-        this.toast('该图层已锁定，先在右侧「图层」里解锁');
-        return;
-      }
-      if (!this.componentTable.can(targetNode, 'draggable')) {
-        this.toast('这个组件类型不允许拖动');
-        return;
-      }
-      event.preventDefault();
-      this.selectedId = target.dataset.wpId!;
-      this.drag.start(event, { kind: 'node', nodeId: target.dataset.wpId! });
+    // 画布内直接拖动（不必再按 Alt：那既不好发现，也会被 Windows 菜单抢走）
+    // 生效范围（输入控件 / 可编辑区除外）与理由见 dnd/dragSource.ts
+    this.offCanvasDrag = bindCanvasDragSource({
+      canvas: this.canvas,
+      nodeOf: (nodeId) => this.nodeOf(nodeId),
+      canDrag: (node) => this.mode.canWrite() && this.componentTable.can(node, 'draggable'),
+      onLocked: () => this.toast('该图层已锁定，先在右侧「图层」里解锁'),
+      onSelect: (nodeId) => {
+        this.selectedId = nodeId;
+      },
+      onStart: (event, nodeId) => this.drag.start(event, { kind: 'node', nodeId })
     });
 
     const jsonInput = this.must<HTMLInputElement>('#wp-file-json');
@@ -2425,7 +2425,8 @@ export class EditorApp {
   }
 
   private drop(payload: DragPayload, target: { parentPath: string[]; index: number; slot?: string }): void {
-    const containerId = target.parentPath.at(-1);
+    // slot 落点的 parentPath 末尾是 `slot:xxx` 标记，容器是它前面那个节点
+    const containerId = target.parentPath.filter((segment) => !segment.startsWith('slot:')).at(-1);
     if (!containerId) return;
     if (payload.kind === 'component' && payload.componentType) {
       this.insertComponent(payload.componentType, containerId, target.index);
@@ -2438,6 +2439,14 @@ export class EditorApp {
     if (payload.kind === 'node' && payload.nodeId && payload.nodeId !== containerId) {
       const location = this.locationOf(payload.nodeId);
       if (!location) return;
+      // 不能把节点拖进自己的子树（视图层已经拦了，这里再兜一次：模型错了视图也救不回来）
+      if (target.parentPath.includes(payload.nodeId)) return;
+      const sameParent = location.parentId === containerId && location.slot === target.slot;
+      // 落回原位（原位之前 / 原位之后）不产生一条空提交
+      if (sameParent && (target.index === location.index || target.index === location.index + 1)) return;
+      // target.index 是「插到第 N 个兄弟之前」；patch 记的是元素就位后的真实下标，
+      // 同一列表里往下移时元素已经被摘走，所以要减 1（否则 [A,B,C] 拖 A 会落成 [B,C,A]）。
+      const afterIndex = sameParent && target.index > location.index ? target.index - 1 : target.index;
       this.commit('移动节点', [
         {
           op: 'move',
@@ -2445,7 +2454,7 @@ export class EditorApp {
           slot: target.slot,
           fromSlot: location.slot,
           before: { parentId: location.parentId, index: location.index },
-          after: { parentId: containerId, index: target.index }
+          after: { parentId: containerId, index: afterIndex }
         }
       ]);
     }
@@ -2453,27 +2462,7 @@ export class EditorApp {
 
   /** 节点在父级中的位置：父节点 id + 插槽名 + 下标 */
   private locationOf(nodeId: string): { parentId: string; slot?: string; index: number } | null {
-    const visit = (node: Node): { parentId: string; slot?: string; index: number } | null => {
-      if (node.kind === 'text') return null;
-      const childIndex = (node.children ?? []).findIndex((child) => child.id === nodeId);
-      if (childIndex >= 0) return { parentId: node.id, index: childIndex };
-      for (const [name, list] of Object.entries(node.slots ?? {})) {
-        const index = list.findIndex((child) => child.id === nodeId);
-        if (index >= 0) return { parentId: node.id, slot: name, index };
-      }
-      for (const child of node.children ?? []) {
-        const hit = visit(child);
-        if (hit) return hit;
-      }
-      for (const list of Object.values(node.slots ?? {})) {
-        for (const child of list) {
-          const hit = visit(child);
-          if (hit) return hit;
-        }
-      }
-      return null;
-    };
-    return visit(this.page().root);
+    return locateNode(this.page().root, nodeId);
   }
 
   private removeNode(nodeId: string): void {
@@ -2971,7 +2960,7 @@ export class EditorApp {
       this.runNodeAction(action!, this.selectedId);
     });
 
-    // 拖动按钮：直接启动画布内移动（等价于 Alt + 拖动），拖动期间工具条让出命中。
+    // 拖动按钮：从工具条直接启动画布内移动（和直接在画布上拖一样），拖动期间工具条让出命中。
     // 用委托而不是逐个绑定，插槽重绘后依然有效。
     bar.addEventListener('pointerdown', (event) => {
       const move = (event.target as HTMLElement).closest<HTMLElement>('[data-float-action="move"]');
