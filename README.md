@@ -78,6 +78,7 @@ editor.dispose();                   // 移除 DOM / 浮层 / 样式（引用计�
 | `webpager.css` | 独立样式；也可 `injectEditorStyles()` 由 JS 注入 |
 | `@demon1110/webpager/locales/en` | 英文语言包（约 45KB 独立 chunk，不引就一个字节都不下） |
 | `@demon1110/webpager/collab` | 协作 CRDT 内核（50.6 KB / gzip 17.6 KB），只有多人同时编辑的宿主才引 |
+| `@demon1110/webpager/ai` | 提示词 → 页面/组件的生成管线（59.8 KB / gzip 19.6 KB），接 AI 的宿主才引 |
 | `@demon1110/webpager/style/*.css` | 12 个 `@layer` 分片，按需引入（用法见下） |
 | `types/` | `.d.ts`，`exports` 已声明，TS 开箱可用 |
 
@@ -223,6 +224,32 @@ createEditor('#editor', { locale: 'en-US', messages: { 'en-US': EN_MESSAGES } })
 
 自己改文案也行：`EN_MESSAGES` 就是普通对象，`{ ...EN_MESSAGES, '导出站点': 'Publish site' }` 覆盖几条再传即可。
 
+### AI 生成（`@demon1110/webpager/ai`）
+
+**模型只产 HTML，不产节点 JSON**：生成的片段走和「粘贴 HTML」完全相同的安全通道（净化 → 单根校验），再交给你决定插不插。密钥不进浏览器，`transport` 是唯一出口（默认打到同源 `/api/wp/ai`，由你的后端补 key）。
+
+```ts
+import { createFetchTransport, generateHtml, fragmentFromAiHtml } from '@demon1110/webpager/ai';
+
+const result = await generateHtml({
+  prompt: '做一个三列定价表，浅色系',
+  transport: createFetchTransport({ endpoint: '/api/wp/ai' }),
+  onChunk: (_delta, text) => (preview.textContent = text)  // 流式预览
+});
+
+if (!result.ok) return toast(result.message);          // E-AI-TIMEOUT / E-AI-TRANSPORT / E-AI-MULTIROOT …
+if (result.warnings.length) console.info(result.warnings); // 例如未知工具类：不阻断，只是它们不会生效
+
+const fragment = fragmentFromAiHtml({ name: '定价表', html: result.html! });
+// 之后照常 editor.command('fragment:insert', { fragmentId }) 或自己 insertNodes
+```
+
+- 失败一律走 `result.code`，不抛异常：UI 需要的是「显示什么」。
+- 生成结果**进撤销栈前**是你的决定；`fragmentFromAiHtml` 只是把它变成可插入的片段记录。
+- 校验失败会把问题清单回灌模型重试一次（`limits.maxRepair`，默认 1），仍失败就返回 `ok: false` 并带上原文，不做无上限重试。
+- 想给模型看主题令牌与已有片段：传 `brief: { themeTokens, breakpoints, fragments }`；「改写选中区块」传 `selectionHtml`。
+- 规划、取舍与分期见 `docs/arch/2026-12-09-ai-generation.md`；接线细节见 `docs/impl/ai-generation.md`。
+
 ### 框架适配（`@demon1110/webpager/react` / `/vue` / `/element`）
 
 三个薄适配层，各 20–40 行，`react` / `vue` 走 `peerDependencies`（都不装也能用主入口）。
@@ -291,7 +318,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
 - **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.0`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
 - **无障碍**：axe 三态零违规；模态打开时背景 `inert`（读屏虚拟光标也进不去）；选中变化经唯一的 `aria-live` 活区播报「已选中 h2 · 第 2 层 · 「…」」；**画布节点本身仍不可聚焦**（需改交互模型），清单见 `docs/arch/2026-12-08-a11y.md`
-- **测试分层**：72 文件 / 681 例 jsdom 单测 + 16 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）
+- **测试分层**：74 文件 / 711 例 jsdom 单测 + 16 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点与同父下移、横向网格插列、Esc 取消、只读不起拖、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配

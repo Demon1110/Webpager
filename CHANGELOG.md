@@ -1,8 +1,8 @@
 # 变更日志
 
 版本语义：破坏性改动能 / 不能用（`0.x` 阶段 `minor` 即破坏点）；新增能力 `minor`；修 bug `patch`。
-稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
-`@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
+稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/ai`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
+`@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 八个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
 ## [未发布]
 
@@ -16,6 +16,13 @@
   画布上**直接按即拖**（不再需要 Alt），拖的是按下点所在的整段，更细的节点走工具条把手。
   说明见 `docs/impl/drag-feedback.md`，决策见 `docs/arch/2026-12-09-drag-drop.md`。
 - `locateNode(root, id)`（`model/project.ts`）：节点在父级里的「父 id + slot + 下标」，与 `pathOf` 互补。
+- **AI 生成子入口 `@demon1110/webpager/ai`**（59.8 KB / gzip 19.6 KB，不进主包）：`generateHtml()` 把提示词变成
+  可落地的 HTML——模型只产 HTML（限定本项目 Tailwind 子集），落地走和「粘贴 HTML」完全相同的安全通道
+  （`ParsePipeline` 净化 → 单根校验），不让模型直接输出节点 JSON。含 `AiTransport` 契约（密钥只在宿主服务端）、
+  SSE 读取（跨块拼接、`openai` / `anthropic` 两种方言）、提示词组装（标签白名单 + 从 `EXACT`/`scales` 生成的工具类清单 +
+  项目摘要 + 选区截断）、失败回灌一次修复、`fragmentFromAiHtml()` 转可插入片段。失败一律走 `result.code`
+  （`E-AI-EMPTY / TRANSPORT / TIMEOUT / ABORTED / MULTIROOT`），不抛异常。说明见 `docs/impl/ai-generation.md`，
+  决策见 `docs/arch/2026-12-09-ai-generation.md`。
 
 ### 修复
 

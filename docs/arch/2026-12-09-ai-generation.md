@@ -1,6 +1,6 @@
 # ADR-017：AI 生成接缝（提示词 → 页面 / 组件）
 
-- 状态：Proposed（只做规划，未实现）
+- 状态：**Accepted — v0.4 已落地核心**（provider 契约 / 提示词组装 / 生成管线 / 修复轮 / 子入口与测试；UI 面板与预览草稿仍在 v0.5）
 - 日期：2026-12-09
 - 关联：ADR-002（lib 与九种模式）、ADR-012（Tailwind 子集与净化）、ADR-015（`./collab` 子入口）
 
@@ -8,7 +8,7 @@
 
 可以做，而且成本比预想低：**项目里已经有一条从 HTML 到节点树的安全通道**——`ParsePipeline` → `sanitizeHtml` → `createFragmentFromHtml`。AI 只要产出 HTML（用我们自己的 Tailwind 子集），就能走这条现成通道落地，不必让模型直接输出节点 JSON。
 
-要新建的只有一个薄层：`src/editor/ai/`，四个文件、约 600 行、零运行时依赖，走 `webpager/ai` 子入口按需加载（与 `./collab` 同样的分发方式），不进主包。
+v0.4 实测：新增 `src/editor/ai/` 三个文件 + `src/lib/ai.ts` 子入口，`ai.js` 59.8 KB（gzip 19.6 KB）——比预估重，因为它顺带把类名解析（`tailwind/runtime`）、净化与片段生成几条纯函数打了进来。仍然不进主包，不接 AI 的宿主不付这份字节；如果要瘦，得把 `ruleForClass` 换成「只查 `EXACT` + 刻度表」的轻量判定，代价是清单与运行时可能漂移，暂不取。
 
 ```
 提示词 ──▶ AiProvider（适配器）──▶ HTML 片段
@@ -136,18 +136,18 @@ new WebpagerEditor(el, {
 
 | 版本 | 范围 | 交付判据 |
 | --- | --- | --- |
-| v0.4 | 契约 + 一个 provider + `scope: 'block'` 生成 + 预览/接受 + 修复轮 | 假 provider 单测全绿；e2e 用 `page.route` 回放 SSE，点生成 → 预览 → 接受 → 撤销回到原状 |
-| v0.5 | `selection` 局部改写、流式骨架、无 key 兜底（片段检索） | 改选中区块后撤销一步即回原样；无网络可用 |
+| v0.4 ✅ | 契约 + 一个 provider + `scope: 'block'` 生成 + 修复轮（预览/接受推到 v0.5） | 假 provider 单测全绿（28 例，覆盖多根回灌、超时、取消、跨块 SSE）；子入口 `check:pack` 命中 |
+| v0.5 | UI 面板（提示词 / 流式预览 / 接受·重来·放弃）、`selection` 局部改写、无 key 兜底（片段检索） | 点生成 → 草稿出现 → 接受 → 撤销一步回原状；无网络可用 |
 | v0.6 | 整页 / 多页、主题一致性检查（生成结果里出现非令牌色值即警告）、协作下的落地面 | 协作会话中 AI 落地表现为一次本地 commit，另一端收到一次合并 |
 | 之后 | 截图 → 页面（多模态，`AiRequest` 预留 `attachments`） | — |
 
-## 11. 要补的缺口（实现前）
+## 11. 缺口清单（v0.4 后的剩余项）
 
-1. `src/editor/ai/` 四个文件 + `package.json` 的 `./ai` 入口 + `check:pack` 的入口清单。
-2. `tailwind/exact.ts` 导出一份「可发给模型的类清单」压缩形式（现在只有运行时判定，没有清单可发）。
-3. 面板文案进 `i18n`（`zh-CN` / `en-US`），流式输出挂 `aria-live="polite"`，键盘可达。
-4. `usage`（token 数、耗时、attempts）要能出去——走既有事件总线，不新开日志系统。
-5. 草稿态的样式进 `styles/feedback.css`（`@layer wp.feedback`），令牌只用 `--wp-*`，`check:tokens` 要过。
+1. ~~`src/editor/ai/` + `package.json` 的 `./ai` 入口~~ → 已完成，`check:pack` 24 个精确入口全命中。
+2. ~~导出一份「可发给模型的类清单」~~ → 不新增导出，`ai/prompt.ts` 直接从 `EXACT` + `scales` 生成，避免多一份需要同步的清单。
+3. 面板文案进 `i18n`（`zh-CN` / `en-US`），流式输出挂 `aria-live="polite"`，键盘可达 —— **未做**（v0.5，随 UI 面板一起）。
+4. `usage` 已进结果对象；接进事件总线（宿主做成本看板）—— **未做**。
+5. 草稿态样式进 `styles/feedback.css`（`@layer wp.feedback`）—— **未做**（v0.5）。
 
 ## 12. 明确不做的
 
