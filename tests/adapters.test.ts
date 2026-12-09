@@ -26,6 +26,19 @@ afterEach(() => {
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 轮询等条件成立。React / Vue 的渲染与 `useEffect` 是异步调度的，
+ * 固定 `tick(20)` 在慢机器（CI 容器、并行 worker）上会偶发跑不到，见 adapters 的
+ * `.wp-app` 断言：div 已渲染（inline height 在了）但副作用还没挂上编辑器。
+ */
+async function until(check: () => boolean, timeout = 3000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`等待条件超时（${timeout}ms）`);
+    await tick(5);
+  }
+}
+
 describe('框架无关控制器', () => {
   it('attach 建实例、重复 attach 幂等、detach 清 DOM', () => {
     const host = document.createElement('div');
@@ -82,7 +95,7 @@ describe('Custom Element', () => {
     el.setAttribute('mode', 'readonly');
     el.setAttribute('height', '480');
     document.body.append(el);
-    await tick(10);
+    await until(() => Boolean(el.instance));
 
     expect(el.style.height).toBe('480px');
     expect(el.getAttribute('data-wp-mode')).toBe('readonly');
@@ -98,7 +111,7 @@ describe('Custom Element', () => {
     defineWebpagerElement();
     const el = document.createElement(WP_EDITOR_TAG) as HTMLElement & { instance: { mode: { mode: string } } | null };
     document.body.append(el);
-    await tick(10);
+    await until(() => Boolean(el.instance));
     expect(el.instance?.mode.mode).toBe('edit');
 
     el.setAttribute('mode', 'preview');
@@ -122,7 +135,7 @@ describe('React 适配器', () => {
         mode: 'readonly'
       })
     );
-    await tick(20);
+    await until(() => host.firstElementChild?.classList.contains('wp-app') === true);
 
     const inner = host.firstElementChild as HTMLElement;
     expect(inner.style.height).toBe('520px');
@@ -131,7 +144,7 @@ describe('React 适配器', () => {
     expect(inner.getAttribute('data-wp-mode')).toBe('readonly');
 
     root.unmount();
-    await tick(10);
+    await until(() => host.childElementCount === 0);
     expect(host.childElementCount).toBe(0);
   });
 });
@@ -152,14 +165,15 @@ describe('Vue 适配器', () => {
         })
     });
     app.mount(host);
-    await tick(20);
+    await until(() => Boolean(host.querySelector('.wp-app')));
 
     const inner = host.querySelector('.wp-app') as HTMLElement;
     expect(inner).toBeTruthy();
+    await until(() => inner.getAttribute('data-wp-mode') === 'edit');
     expect(inner.getAttribute('data-wp-mode')).toBe('edit');
 
     state.mode = 'readonly';
-    await tick(20);
+    await until(() => inner.getAttribute('data-wp-mode') === 'readonly');
     expect(inner.getAttribute('data-wp-mode')).toBe('readonly');
 
     app.unmount();
