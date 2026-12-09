@@ -46,6 +46,55 @@ describe('sanitizeHtml', () => {
     expect(result.html).toContain('<em>斜</em>');
   });
 
+  it('svg 子树按图形白名单保留（图标不会被剥成空壳）', () => {
+    const svg =
+      '<svg viewBox="0 0 24 24" width="32" height="32"><path d="M0 0h24v24H0z" fill="currentColor"></path><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"></circle></svg>';
+    const result = sanitizeHtml(svg);
+    expect(result.html).toContain('<svg');
+    expect(result.html).toContain('viewBox="0 0 24 24"');
+    expect(result.html).toContain('d="M0 0h24v24H0z"');
+    expect(result.html).toContain('fill="currentColor"');
+    expect(result.html).toContain('<circle');
+    expect(result.html).toContain('stroke-width="2"');
+    expect(result.removedTags).toBe(0);
+  });
+
+  it('svg 子树里的脚本与事件属性仍被剥掉', () => {
+    const result = sanitizeHtml('<svg viewBox="0 0 8 8" onload="alert(1)"><script>alert(2)</script><path d="M0 0" onclick="alert(3)"></path></svg>');
+    const lower = result.html.toLowerCase();
+    expect(lower).not.toContain('onload');
+    expect(lower).not.toContain('onclick');
+    expect(lower).not.toContain('<script');
+    expect(result.html).toContain('viewBox="0 0 8 8"');
+  });
+
+  it('svg 子树不放行 href（避免注入外链）', () => {
+    const result = sanitizeHtml('<svg viewBox="0 0 8 8"><use href="https://evil.example/x.svg#a"></use></svg>');
+    expect(result.html).not.toContain('evil.example');
+  });
+
+  it('svg 子树连图形属性一起保留（图标 round-trip 不失真）', () => {
+    const result = sanitizeHtml(
+      '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>'
+    );
+    expect(result.html).toContain('viewBox="0 0 24 24"');
+    expect(result.html).toContain('<path');
+    expect(result.html).toContain('fill="currentColor"');
+    expect(result.html).toContain('d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"');
+    expect(result.removedTags).toBe(0);
+  });
+
+  it('svg 子树里的事件属性与非白名单标签照样剥掉', () => {
+    const result = sanitizeHtml(
+      '<svg onload="alert(1)" viewBox="0 0 24 24"><foreignObject><div onclick="alert(1)">x</div></foreignObject><path d="M0 0h24" ONCLICK="alert(1)"/></svg>'
+    );
+    const lower = result.html.toLowerCase();
+    expect(lower).not.toContain('onload');
+    expect(lower).not.toContain('onclick');
+    expect(lower).not.toContain('foreignobject');
+    expect(result.html).toContain('<path');
+  });
+
   it('button 无链接保留 button 语义，并补 type=button', () => {
     const result = sanitizeHtml('<button class="btn">按钮</button>');
     expect(result.html).toContain('<button class="btn" type="button">');

@@ -70,6 +70,83 @@ const DROP_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'form', 'input
 
 const ATTR_WHITELIST = new Set(['class', 'id', 'href', 'src', 'alt', 'title', 'target', 'rel', 'width', 'height', 'role']);
 
+/**
+ * SVG 子树（`<svg>` 里面）单独一套白名单。
+ *
+ * 为什么需要：正文标签白名单管的是 HTML 语义，`<path>` / `<circle>` 这类图形标签不在里面，
+ * 而 `d` / `viewBox` / `stroke-width` 这些属性也不在通用属性表里。没有这一套的话，
+ * 粘贴一个 `<svg>` 只能剩个空壳，图标导入回来就消失了。
+ *
+ * 名字一律小写：HTML 解析器进来时已经小写化（`viewBox` → `viewbox`，导出时浏览器会再纠回去）。
+ */
+const SVG_TAGS = new Set([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'defs',
+  'use',
+  'symbol',
+  'title',
+  'desc',
+  'clippath',
+  'mask',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'pattern',
+  'text',
+  'tspan'
+]);
+
+const SVG_ATTRS = new Set([
+  'viewbox',
+  'xmlns',
+  'version',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'd',
+  'points',
+  'transform',
+  'fill',
+  'fill-rule',
+  'fill-opacity',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-miterlimit',
+  'stroke-opacity',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'opacity',
+  'clip-rule',
+  'clip-path',
+  'color',
+  'preserveaspectratio',
+  'focusable',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientunits',
+  'gradienttransform',
+  'patternunits'
+]);
+
 const STYLE_PROPS = new Set([
   'background',
   'background-color',
@@ -167,7 +244,8 @@ export function sanitizeInlineStyle(
 function cleanAttributes(
   el: Element,
   allowData: boolean,
-  warnings?: SanitizeWarning[]
+  warnings?: SanitizeWarning[],
+  svgScope = false
 ): { removedAttrs: number; converted: 'a' | null; node: Element } {
   let removedAttrs = 0;
   let converted: 'a' | null = null;
@@ -175,7 +253,10 @@ function cleanAttributes(
 
   for (const attr of [...el.attributes]) {
     const name = attr.name.toLowerCase();
-    const keep = ATTR_WHITELIST.has(name) || (allowData && name.startsWith('data-')) || name.startsWith('aria-');
+    // SVG 子树用图形属性表；它自己的 href（`<use>`）仍不放行，避免 xlink 注入
+    const keep = svgScope
+      ? SVG_ATTRS.has(name) || name.startsWith('aria-') || (allowData && name.startsWith('data-'))
+      : ATTR_WHITELIST.has(name) || (allowData && name.startsWith('data-')) || name.startsWith('aria-');
     if (!keep) {
       el.removeAttribute(attr.name);
       removedAttrs += 1;
@@ -226,8 +307,10 @@ function cleanAttributes(
   return { removedAttrs, converted, node: current };
 }
 
-function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResult): void {
+function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResult, insideSvg = false): void {
   const tag = el.tagName.toLowerCase();
+  const svgScope = insideSvg || tag === 'svg';
+  const inWhitelist = insideSvg ? SVG_TAGS.has(tag) : allowed.has(tag);
 
   if (DROP_TAGS.has(tag)) {
     if (tag === 'script' || tag === 'iframe' || tag === 'object' || tag === 'embed') result.removedScripts += 1;
@@ -236,14 +319,14 @@ function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResu
     return;
   }
 
-  if (!allowed.has(tag)) {
+  if (!inWhitelist) {
     // 表外标签整体剥离，文本子节点上提；上提后的元素要继续净化，不能跳过
     const parent = el.parentNode!;
     const promoted = [...el.children];
     while (el.firstChild) parent.insertBefore(el.firstChild, el);
     el.remove();
     result.removedTags += 1;
-    for (const child of promoted) sanitizeElement(child, allowed, result);
+    for (const child of promoted) sanitizeElement(child, allowed, result, insideSvg);
     return;
   }
 
@@ -257,12 +340,12 @@ function sanitizeElement(el: Element, allowed: Set<string>, result: SanitizeResu
 
   if (el.getAttribute('loading')?.toLowerCase() === 'lazy') result.skippedLazy += 1;
 
-  const { removedAttrs, converted, node } = cleanAttributes(el, true, result.warnings);
+  const { removedAttrs, converted, node } = cleanAttributes(el, true, result.warnings, svgScope);
   result.removedAttrs += removedAttrs;
   if (converted) result.convertedButtons += 1;
 
   // button 可能被换成 a/span：改用替换后的元素继续向下净化
-  for (const child of [...node.children]) sanitizeElement(child, allowed, result);
+  for (const child of [...node.children]) sanitizeElement(child, allowed, result, svgScope);
 }
 
 /** 注释整段丢掉（构建期样板注释没有保留价值），并计入剥离统计 */
