@@ -36,12 +36,12 @@ npm run frag:new -- <id>   # 生成片段目录骨架
 
 1. `prepare` 跑 `scripts/bump-version.mjs`：同步 `package.json`、`package-lock.json`（两处）和 CHANGELOG 的 `[未发布]` 标题，tag 已存在直接拒绝；
 2. `checks` 在新版本号上跑 `npm run verify` + Chromium e2e；
-3. `publish` 用刚验过的 `dist-lib` 打 tarball 并 `npm publish`（带 `--provenance` 时由 GitHub OIDC 签供应链证明）；
+3. `publish` 用刚验过的 `dist-lib` 打 tarball 并 `npm publish`，身份走 **npm Trusted Publisher**（GitHub OIDC），仓库里不存任何 npm token，provenance 自动生成；
 4. `release` 最后才提交版本变更、打 tag、创建 GitHub Release 并附上同一个 tarball。
 
 任何一步失败都不会在分支上留下「只改了版本号」的提交，也不会产生 tag。发版前唯一需要人做的事：在 `CHANGELOG.md` 顶部写一节 `## [未发布]`（脚本刻意不允许「没有变更说明」的发布）。
 
-本地等价操作：`node scripts/bump-version.mjs --bump patch --dry-run` 先看会变成什么版本；真发版需要仓库 secret `NPM_TOKEN`（对 `@demon1110/webpager` 有 publish 权限），不配就把 `publish_to_npm` 关掉，只发 GitHub Release。
+本地等价操作：`node scripts/bump-version.mjs --bump patch --dry-run` 先看会变成什么版本；只想发 GitHub Release 不碰 npm 就把 `publish_to_npm` 关掉。Trusted Publisher 出问题时勾上 `use_token` 可以退回 `NPM_TOKEN` secret（需要一个带 bypass 2FA 的 granular token）。
 
 e2e 单独在 `.github/workflows/e2e.yml` 里手动触发（真浏览器慢，不挂在每次 push 上；发版流水线里仍会自动跑一遍）。
 
