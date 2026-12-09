@@ -198,7 +198,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist # npm pack --pack-destination 要求目录已存在
           npm pack --pack-destination dist
-          TARBALL="$(ls dist/*.tgz)"
+          # 输出**绝对路径**：`npm publish dist/x.tgz` 这种相对路径不会被当成文件，
+          # npm 会拿它当包名解析，找不到就回落到 git，报
+          # `git ls-remote ssh://git@github.com/dist/x.tgz.git` + Permission denied (128)。
+          TARBALL="$(realpath "$(ls dist/*.tgz | tail -1)")"
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
           # 先落盘再截行：`tar -t | head` 里 head 读够 20 行就关管道，tar 收到 SIGPIPE
           # 退出 2（日志是 `tar: stdout: write error`），配上 `set -o pipefail` 整步判红。

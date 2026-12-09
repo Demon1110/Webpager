@@ -63,6 +63,9 @@
 
 ### 修复
 
+- **发版 `npm publish` 把 tarball 当成包名**：`npm pack` 输出的是相对路径 `dist/x.tgz`，直接传给 `npm publish`
+  会被解析成包名，找不到就回落到 git，报 `git@github.com: Permission denied (publickey)`（退出码 128）；
+  `Pack` 步骤改为输出 `realpath` 后的绝对路径。
 - **发版 `Pack` 步骤被 SIGPIPE 打断**：`tar -tzf | head -20` 里 `head` 读够就关管道，`tar` 写 stdout 失败退出 2，
   配上 `set -o pipefail` 整步判红；改成先把清单落盘再截行。
 - **发版 `npm ci` 报 `EALLOWREMOTE`**：`package-lock.json` 里 148 条 `resolved` 是本机镜像 `registry.npmmirror.com`（`npm install` 时被写进去的），
