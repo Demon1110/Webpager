@@ -3,7 +3,7 @@
  * 在隐藏 iframe 里测量，与画布侧矩形对比，按 ≤1px / 1–4px / >4px 三档给状态。
  * 坐标统一以页面根元素左上角为原点，避免画布与 iframe 的容器偏移影响结果。
  */
-import type { AssetMeta, Node, Project } from '../model/types';
+import type { AssetMeta, Project } from '../model/types';
 import { renderDocument, type RenderContext } from '../render/renderNode';
 
 export type GeometryStatus = 'match' | 'near' | 'drift';
@@ -22,7 +22,8 @@ export interface FingerprintEntry {
   missingRules?: string[];
 }
 
-export const VIEWPORTS = [375, 768, 1024, 1280] as const;
+/** 宿主没给视口时用的兜底档宽；正式测量以设备表的档宽为准（见 viewports） */
+const DEFAULT_VIEWPORTS = [375, 768, 1024, 1280] as const;
 
 export function statusOf(deltaPx: number): GeometryStatus {
   if (deltaPx <= 1) return 'match';
@@ -76,7 +77,7 @@ function debugReport(viewport: number, breakpoint: string | null, doc: Document,
   if (!win) return;
   const media = win.matchMedia('(min-width: 768px)').matches;
   const grid = doc.querySelector<HTMLElement>('[class*="grid-cols"]');
-  const cols = grid ? winnerStyle(grid).gridTemplateColumns : '';
+  const cols = grid ? win.getComputedStyle(grid).gridTemplateColumns : '';
   console.debug(
     '[fp]',
     JSON.stringify({
@@ -91,10 +92,6 @@ function debugReport(viewport: number, breakpoint: string | null, doc: Document,
   );
 }
 
-function winnerStyle(el: HTMLElement): CSSStyleDeclaration {
-  return (el.ownerDocument.defaultView ?? window).getComputedStyle(el);
-}
-
 /** 导出 CSS 里没生成规则的变体类（`md:grid-cols-3` 这类），空数组 = 规则都在 */
 function missingVariantsOf(canvas: HTMLElement, nodeId: string, utilitiesCss: string, fragmentsCss: string): string[] {
   const el = canvas.querySelector<HTMLElement>(`[data-wp-id="${nodeId}"]`);
@@ -104,14 +101,6 @@ function missingVariantsOf(canvas: HTMLElement, nodeId: string, utilitiesCss: st
     .filter((name) => name.includes(':'))
     .filter((name) => !css.includes(`.${name.replace(/[:/]/g, '\\$&')}`))
     .slice(0, 3);
-}
-
-export function collectNodeIds(node: Node, out: string[] = []): string[] {
-  if (node.kind === 'text') return out;
-  out.push(node.id);
-  for (const child of node.children ?? []) collectNodeIds(child, out);
-  for (const list of Object.values(node.slots ?? {})) for (const child of list) collectNodeIds(child, out);
-  return out;
 }
 
 /** 画布范围内所有带 data-wp-id 的元素，坐标相对给定原点 */
@@ -185,7 +174,6 @@ export interface FingerprintOptions {
    * 编辑器要传设备表里各档的宽度，量到的宽度才和媒体阈值同一个口径。
    */
   viewports?: number[];
-  onSkip?: (reason: string) => void;
 }
 
 export interface FingerprintResult {
@@ -211,7 +199,7 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
   const previousWidth = canvas.style.width;
   const previousMaxWidth = canvas.style.maxWidth;
   const previousBreakpoint = canvas.dataset.wpBp;
-  const viewports = (options.viewports?.length ? options.viewports : [...VIEWPORTS])
+  const viewports = (options.viewports?.length ? options.viewports : [...DEFAULT_VIEWPORTS])
     .filter((width) => Number.isFinite(width) && width > 0)
     .sort((a, b) => a - b)
     .filter((width, index, list) => index === 0 || list[index - 1] !== width);
