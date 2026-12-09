@@ -15,15 +15,34 @@ import { fileURLToPath } from 'node:url';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-const npmBin = path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
+
+/**
+ * 找到「怎么调 npm」。
+ *
+ * 不能假设 npm 就躺在 `dirname(process.execPath)/node_modules/npm`：那是官方 Node 安装包的布局，
+ * GitHub Actions 的 setup-node、nvm、Volta、pnpm 都不长这样（CI 上就因为这个直接 MODULE_NOT_FOUND）。
+ * 优先用 npm 自己注入的 `npm_execpath`（`npm run` 里一定有），它可能是 .js 也可能是垫片脚本；
+ * 都拿不到时退回 PATH 上的 npm，Windows 需要 shell 才能执行 .cmd。
+ */
+function npmInvocation(args) {
+  const execpath = process.env.npm_execpath;
+  if (execpath) {
+    return /\.(c|m)?js$/.test(execpath)
+      ? { cmd: process.execPath, args: [execpath, ...args], shell: false }
+      : { cmd: execpath, args, shell: false };
+  }
+  return { cmd: 'npm', args, shell: process.platform === 'win32' };
+}
 
 /** `npm pack --dry-run --json` 给出的是相对路径（含 `package/` 前缀的那份在旧版本才有，这里统一去掉） */
 function packedFiles() {
   let raw;
   try {
-    raw = execFileSync(process.execPath, [npmBin, 'pack', '--dry-run', '--json'], {
+    const { cmd, args, shell } = npmInvocation(['pack', '--dry-run', '--json']);
+    raw = execFileSync(cmd, args, {
       cwd: projectRoot,
       encoding: 'utf8',
+      shell,
       stdio: ['ignore', 'pipe', 'pipe']
     });
   } catch (error) {
