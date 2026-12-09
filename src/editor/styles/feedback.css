@@ -266,4 +266,96 @@
     color: #94a3b8;
     letter-spacing: 0.04em;
   }
+
+  /* ---------- 协作面板：冲突择一 + 在线成员 ----------
+     与 toast / 弹窗同一套浮层体系（挂在 .wp-portal 上，fixed 定位）。
+     不用 absolute 的原因：.wp-portal 是 `display: contents`，没有可靠的定位参照物；
+     给 .wp-app 加 relative 又会改变现有绝对定位子元素的参照块。 */
+  .wp-collab-panel {
+    position: fixed;
+    top: calc(var(--wp-header-h) + var(--wp-space-3));
+    right: var(--wp-space-4);
+    z-index: 55;
+    width: min(300px, calc(100vw - var(--wp-space-6)));
+    display: grid;
+    gap: var(--wp-space-2);
+    padding: 10px 12px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .wp-collab-panel > header {
+    font-weight: 700;
+    color: var(--wp-fg, #134e4a);
+  }
+
+  .wp-collab-conflicts,
+  .wp-collab-peers {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .wp-collab-conflicts li {
+    display: grid;
+    gap: 6px;
+    padding: 8px;
+    border: 1px dashed var(--wp-accent, #ea580c);
+    border-radius: 8px;
+  }
+
+  .wp-collab-text {
+    margin: 0;
+    color: var(--wp-fg, #134e4a);
+  }
+
+  .wp-collab-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .wp-collab-btn {
+    padding: 4px 8px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--wp-fg, #134e4a);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .wp-collab-btn:hover,
+  .wp-collab-btn:focus-visible {
+    border-color: var(--wp-primary);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+  }
+
+  .wp-collab-btn-primary {
+    border-color: var(--wp-primary);
+    background: var(--wp-primary);
+    color: #fff;
+  }
+
+  .wp-collab-peers li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-collab-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--wp-peer-color, var(--wp-secondary, #64748b));
+  }
 }

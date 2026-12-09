@@ -54,4 +54,11 @@ export const MESSAGES_EN: Record<string, string> = {
   已取消选中: 'Selection cleared',
   '已撤销，{count} 处因他人已修改而跳过': 'Undone — {count} change(s) skipped because someone else edited them',
   '已重做，{count} 处因他人已修改而跳过': 'Redone — {count} change(s) skipped because someone else edited them',
+  协作: 'Collaboration',
+  '{peer} 也在同一位置插入了内容': '{peer} also inserted something at the same spot',
+  保留我的: 'Keep mine',
+  保留对方的: 'Keep theirs',
+  都留着: 'Keep both',
+  '{name} 正在编辑「{node}」': '{name} is editing “{node}”',
+  '{name} 在线': '{name} is online',
 };

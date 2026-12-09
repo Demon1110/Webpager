@@ -181,6 +181,18 @@
     outline: none;
   }
 
+  /* 协作：同锚点并发插入（需要人决策）与协作者正在编辑的位置。
+     都用虚线，和选中态（实线）区分；outline 不影响布局，也不进导出。 */
+  .wp-canvas .wp-collab-conflict {
+    outline: 2px dashed var(--wp-accent, #ea580c);
+    outline-offset: -2px;
+  }
+
+  .wp-canvas .wp-collab-peer {
+    outline: 2px dashed var(--wp-peer-color, var(--wp-secondary, #64748b));
+    outline-offset: -2px;
+  }
+
   .wp-canvas-empty {
     display: grid;
     place-items: center;

@@ -18,6 +18,7 @@ import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, clampInto, type SpotReason } from './canvas/spots';
 import type { CrdtSync } from './collab/bridge';
+import type { PresenceChannel } from './collab/presence';
 import { applyCommand, type Command, type Patch } from './commands/patch';
 import { ChangeCoalescer, type CoalescedChange } from './core/changes';
 import { CommandRegistry } from './core/commands';
@@ -120,6 +121,7 @@ import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layou
 import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
 import { bindSelectionA11y } from './ui/announcer';
 import { showDrawer, showToast } from './ui/overlays';
+import { createCollabLayer, type CollabLayer } from './ui/collabLayer';
 import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
@@ -344,6 +346,12 @@ export class EditorApp {
   private syncBridge: SyncBridge | null = null;
   /** CRDT 协作通道（可合并的那条；与 syncBridge 互不影响，宿主二选一） */
   private crdt: CrdtSync | null = null;
+  /** 协作可视化（冲突框 + 择一面板 + 在线成员）；由 attachCrdt / attachPresence 懒建 */
+  private collabLayer: CollabLayer | null = null;
+  /** presence 通道：在线状态与协同光标；为空表示没接 */
+  private presence: PresenceChannel | null = null;
+  private presenceOff: (() => void) | null = null;
+  private conflictsOff: (() => void) | null = null;
   /** 顶栏视图：工程名 / 撤销重做 / 导入导出 / 状态文本 */
   private readonly header: HeaderView;
   /** 页面视图：页面页签 + 导航编辑器 */
@@ -1238,6 +1246,13 @@ export class EditorApp {
     for (const tag of this.styleTags.values()) tag.remove();
     this.styleTags.clear();
     this.hideFloatMenu();
+    // 协作订阅跟着实例走：通道本身归宿主，这里只解自己的订阅、摘掉面板
+    this.presenceOff?.();
+    this.presenceOff = null;
+    this.conflictsOff?.();
+    this.conflictsOff = null;
+    this.collabLayer?.dispose();
+    this.collabLayer = null;
     this.spots.destroy();
     this.floatBar?.remove();
     this.floatBar = null;
@@ -1428,7 +1443,85 @@ export class EditorApp {
    * 宿主只需把 `CrdtSync` 的 `apply` 指向 `applyRemoteProject`。
    */
   attachCrdt(sync: CrdtSync | null): void {
+    this.conflictsOff?.();
+    this.conflictsOff = null;
     this.crdt = sync;
+    if (!sync) {
+      this.paintCollab();
+      return;
+    }
+    // 冲突是「有人在同一个锚点插了内容」的提示，不是错误：进面板等用户择一，
+    // 不自动合并、不自动删——自动挑一边等于替用户决定内容。
+    this.conflictsOff = sync.conflicts.subscribe(() => this.paintCollab());
+    this.paintCollab();
+  }
+
+  /**
+   * 挂上在线状态通道（`collab/presence.ts`）；传 `null` 关掉。
+   *
+   * presence 不走 CRDT 的原因写在那个文件里：它每秒都在变，进 lamport 时钟会污染
+   * 撤销的冲突基线。所以它是一条独立的旁路，这里只负责「收到变了就重画」。
+   */
+  attachPresence(channel: PresenceChannel | null): void {
+    this.presenceOff?.();
+    this.presenceOff = null;
+    this.presence = channel;
+    if (!channel) {
+      this.paintCollab();
+      return;
+    }
+    const offChange = channel.subscribe(() => this.paintCollab());
+    // 光标位置 = 选中节点。选中变化即上报，节流在通道里做（默认 120ms）
+    const offSelect = this.Selection.onChange((nodeId) => channel.setState({ nodeId }));
+    this.presenceOff = () => {
+      offChange();
+      offSelect();
+    };
+    channel.setState({ nodeId: this.selectedId });
+    this.paintCollab();
+  }
+
+  /** 协作层的图省事入口：懒建 + 一次重画（渲染完、冲突变、有人上线都走这里） */
+  private paintCollab(): void {
+    const hasWork = this.crdt !== null || this.presence !== null;
+    if (!hasWork) {
+      this.collabLayer?.dispose();
+      this.collabLayer = null;
+      return;
+    }
+    this.collabLayer ??= createCollabLayer({
+      canvas: () => this.canvas,
+      portal: () => this.portal,
+      t: (path, params) => this.t(path, params),
+      conflicts: () => this.crdt?.conflicts.list() ?? [],
+      resolveConflict: (id, keep) => this.crdt?.conflicts.resolve(id, keep) ?? null,
+      dismissConflict: (id) => this.crdt?.conflicts.dismiss(id),
+      peers: () => this.presence?.list() ?? [],
+      removeNode: (id) => {
+        this.Nodes.remove(id);
+      },
+      labelOf: (id) => this.collabLabel(id),
+      selfId: () => this.crdt?.selfId ?? ''
+    });
+    this.collabLayer.paint();
+  }
+
+  /** 面板里的节点称呼：优先正文前 12 字，退化到标签名 */
+  private collabLabel(id: string): string {
+    const node = this.nodeOf(id);
+    if (!node) return id.slice(-6);
+    if (node.kind === 'text') return node.text.slice(0, 12) || node.kind;
+    // 元素节点自己不带 text，正文在子节点里；只往下找第一段非空文本就够用了
+    const stack: Node[] = [...(node.children ?? [])];
+    while (stack.length) {
+      const next = stack.shift()!;
+      if (next.kind === 'text' && next.text.trim()) {
+        const text = next.text.trim();
+        return text.length > 12 ? `${text.slice(0, 12)}…` : text;
+      }
+      if (next.kind === 'element') stack.unshift(...(next.children ?? []));
+    }
+    return node.tag;
   }
 
   /**
@@ -2807,6 +2900,8 @@ export class EditorApp {
     }
     this.applyBaseCss();
     this.canvasView.render();
+    // 协作装饰必须在渲染之后：类名挂在刚生成的 DOM 上，先画就被 innerHTML 冲掉了
+    this.collabLayer?.paint();
   }
 
   private canvasPayload(): CanvasPayload {

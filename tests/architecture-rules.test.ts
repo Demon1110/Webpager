@@ -154,7 +154,9 @@ describe('文件体积预算', () => {
     // P13 协作：+37（attachCrdt / applyRemoteProject / crdt 字段与注释）
     // 无障碍第二轮：+10（选中播报的接线；播报实现本身在 ui/announcer.ts，这里只有 bindSelectionA11y 一处调用）
     // 协作撤销：+13（announceHistory 接线；冲突过滤与广播都在 collab/bridge.ts）
-    'editor/app.ts': 5222,
+    // 协作可视化：+95（attachPresence / paintCollab / collabLabel 三处接线；
+    //   高亮与面板本体在 ui/collabLayer.ts，这里只留「谁来画、什么时候画」）
+    'editor/app.ts': 5317,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,
