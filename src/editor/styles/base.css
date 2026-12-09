@@ -1,0 +1,506 @@
+/* 外壳骨架：border-box 复位、三栏网格、顶栏、插件插槽、按钮与通用控件
+   ------------------------------------------------------------------
+   层：wp.base（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.base {
+  /* 只在自己 DOM 内做 border-box 复位，不碰宿主 */
+  .wp-app,
+  .wp-app *,
+  .wp-portal,
+  .wp-portal * {
+    box-sizing: border-box;
+  }
+
+  .wp-app,
+  .wp-portal {
+    font-family: var(--wp-font);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--wp-fg);
+  }
+
+  /* 浮层容器不占位：里面的弹窗 / 抽屉 / toast 都是 position: fixed */
+  .wp-portal {
+    display: contents;
+  }
+
+  :where(.wp-app, .wp-portal) :is(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+  }
+
+  :where(.wp-app, .wp-portal) :focus-visible {
+    outline: 2px solid var(--wp-ring);
+    outline-offset: 2px;
+    border-radius: var(--wp-radius-sm);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(.wp-app, .wp-portal) * {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+
+  /* ---------- 应用外壳 ---------- */
+
+  .wp-app {
+    display: grid;
+    grid-template-rows: var(--wp-header-h) minmax(0, 1fr);
+    grid-template-columns: var(--wp-rail-w) minmax(0, 1fr) var(--wp-inspector-w);
+    grid-template-areas:
+      'header header header'
+      'rail canvas inspector';
+    height: 100vh;
+    height: var(--wp-app-height);
+    overflow: hidden;
+    background: var(--wp-bg);
+  }
+
+  /* 左栏收起只是把网格第一列压到图标条宽，展开时恢复用户拖出来的宽度 */
+  @media (min-width: 1024px) {
+    .wp-app.is-rail-collapsed {
+      grid-template-columns: 40px minmax(0, 1fr) var(--wp-inspector-w);
+    }
+  }
+
+  @media (max-width: 1180px) {
+    .wp-app {
+      --wp-rail-w: 220px;
+      --wp-inspector-w: 280px;
+      grid-template-columns: var(--wp-rail-w) minmax(0, 1fr) var(--wp-inspector-w);
+    }
+
+    .wp-app.is-rail-collapsed {
+      grid-template-columns: 40px minmax(0, 1fr) var(--wp-inspector-w);
+    }
+  }
+
+  /* 窄屏：单列堆叠，画布在最上，片段库与检查器依次向下 */
+  @media (max-width: 1023px) {
+    .wp-app {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto auto auto auto;
+      grid-template-areas:
+        'header'
+        'canvas'
+        'rail'
+        'inspector';
+      height: auto;
+      min-height: 100vh;
+      overflow: visible;
+    }
+
+    .wp-app.is-rail-collapsed {
+      grid-template-columns: 1fr;
+    }
+
+    /* 单列堆叠时左右栏没有水平拖动语义 */
+    .wp-split {
+      display: none;
+    }
+
+    /* 单列堆叠时三栏不再是独立滚动区，交回页面滚动（宿主容器自己滚） */
+
+    .wp-rail,
+    .wp-inspector,
+    .wp-stage-scroll {
+      overflow: visible;
+      min-height: 0;
+    }
+
+    .wp-header {
+      flex-wrap: wrap;
+      height: auto;
+      min-width: 0;
+      padding: var(--wp-space-2) var(--wp-space-3);
+      gap: var(--wp-space-2);
+    }
+
+    .wp-actions {
+      width: 100%;
+      max-width: 100%;
+      flex-wrap: wrap;
+      overflow: visible;
+      padding-bottom: 2px;
+    }
+
+    .wp-rail {
+      max-height: 260px;
+      border-right: 0;
+      border-top: 1px solid var(--wp-border);
+    }
+
+    .wp-frag-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    }
+
+    .wp-stage-scroll {
+      padding: var(--wp-space-3);
+    }
+
+    .wp-canvas {
+      min-height: 45vh;
+    }
+
+    .wp-inspector {
+      max-height: 60vh;
+      border-left: 0;
+      border-top: 1px solid var(--wp-border);
+    }
+  }
+
+  /* ---------- 顶栏 ---------- */
+
+  .wp-header {
+    grid-area: header;
+    position: relative;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-4);
+    padding: 0 var(--wp-space-5);
+    background: var(--wp-card);
+    border-bottom: 1px solid var(--wp-border);
+  }
+
+  .wp-brand {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-2);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+
+  .wp-brand-mark {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--wp-primary);
+    color: var(--wp-on-primary);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .wp-project-name {
+    min-width: 120px;
+    max-width: 260px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--wp-radius-sm);
+    background: transparent;
+    font-weight: 600;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .wp-project-name:hover {
+    border-color: var(--wp-border);
+  }
+
+  .wp-project-name:focus {
+    border-color: var(--wp-primary);
+    background: #fff;
+  }
+
+  .wp-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--wp-muted);
+    color: var(--wp-muted-fg);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .wp-status::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--wp-primary);
+  }
+
+  .wp-status[data-tone='dirty']::before {
+    background: var(--wp-accent);
+  }
+
+  .wp-status[data-tone='error'] {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .wp-status[data-tone='error']::before {
+    background: var(--wp-danger);
+  }
+
+  .wp-header-spacer {
+    flex: 1;
+  }
+
+  .wp-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-2);
+  }
+
+  /* 动作组已从顶栏移到画布舞台上沿；空间不足时整组换行并靠右 */
+  .wp-stage-bar .wp-actions {
+    margin-left: auto;
+  }
+
+  .wp-actions [data-slot-danger='1'] {
+    color: var(--wp-danger);
+    border-color: #fecaca;
+  }
+
+  .wp-actions [data-slot-danger='1']:hover {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fca5a5;
+  }
+
+  /* ---------- 插件插槽 ---------- */
+
+  /* 检查器插件页签的内容区（app 统一外壳，插件只管内容） */
+  .wp-insp-plugin-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wp-space-3);
+    padding: var(--wp-space-3) var(--wp-space-4) var(--wp-space-6);
+  }
+
+  .wp-insp-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* 插件页签里的行按内容自适应，不参与内置 .wp-row 的等分 */
+  .wp-insp-plugin-body .wp-row {
+    align-items: center;
+    font-size: 12px;
+  }
+
+  .wp-insp-plugin-body .wp-row > * {
+    flex: 0 0 auto;
+  }
+
+  .wp-row-label {
+    min-width: 64px;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .wp-path-sep {
+    color: var(--wp-muted-fg);
+  }
+
+  /* 插件往悬浮工具条塞的危险按钮 */
+  .wp-float-bar [data-slot-danger] {
+    color: var(--wp-danger);
+  }
+
+  /* ---------- 按钮 ---------- */
+
+  /* 功能开关靠 hidden 属性隐藏；显式覆盖 inline-flex 等 display 声明 */
+  .wp-app [hidden] {
+    display: none !important;
+  }
+
+  /* 顶栏插件扩展点：为空时不占位，避免右侧按钮错位 */
+  .wp-header-slot {
+    display: contents;
+  }
+
+  .wp-header-slot:empty {
+    display: none;
+  }
+
+  .wp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 12px;
+    white-space: nowrap;
+    flex: none;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: var(--wp-card);
+    color: var(--wp-fg);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .wp-btn:hover {
+    border-color: var(--wp-primary);
+    color: var(--wp-primary-strong);
+  }
+
+  .wp-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .wp-btn--primary {
+    border-color: var(--wp-primary);
+    background: var(--wp-primary);
+    color: var(--wp-on-primary);
+  }
+
+  .wp-btn--primary:hover {
+    background: var(--wp-primary-strong);
+    border-color: var(--wp-primary-strong);
+    color: #fff;
+  }
+
+  .wp-btn--ghost {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .wp-btn--ghost:hover {
+    background: var(--wp-muted);
+  }
+
+  .wp-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: var(--wp-card);
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .wp-icon-btn:hover {
+    background: var(--wp-muted);
+    border-color: var(--wp-primary);
+  }
+
+  .wp-icon-btn--danger {
+    color: #b91c1c;
+  }
+
+  .wp-icon-btn--danger:hover {
+    background: #fef2f2;
+    border-color: #fca5a5;
+  }
+
+  .wp-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* 清空页面：危险操作确认浮层（挂在垃圾桶按钮下方） */
+  .wp-clear-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .wp-confirm {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 60;
+    width: 236px;
+    padding: 12px;
+    border: 1px solid var(--wp-border);
+    border-radius: var(--wp-radius-md, 10px);
+    background: var(--wp-card);
+    box-shadow: 0 12px 32px rgb(15 23 42 / 14%);
+  }
+
+  .wp-confirm[hidden] {
+    display: none;
+  }
+
+  .wp-confirm::before {
+    content: '';
+    position: absolute;
+    top: -5px;
+    right: 13px;
+    width: 8px;
+    height: 8px;
+    border-top: 1px solid var(--wp-border);
+    border-left: 1px solid var(--wp-border);
+    background: var(--wp-card);
+    transform: rotate(45deg);
+  }
+
+  .wp-confirm-text {
+    margin: 0;
+    color: var(--wp-fg);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+  }
+
+  .wp-confirm-hint {
+    margin: 4px 0 0;
+    color: var(--wp-muted-fg);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .wp-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .wp-confirm-btn {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--wp-border);
+    border-radius: var(--wp-radius-sm);
+    background: var(--wp-card);
+    color: var(--wp-fg);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .wp-confirm-btn:hover {
+    background: var(--wp-muted);
+  }
+
+  .wp-confirm-btn--danger {
+    border-color: #dc2626;
+    background: #dc2626;
+    color: #fff;
+  }
+
+  .wp-confirm-btn--danger:hover {
+    border-color: #b91c1c;
+    background: #b91c1c;
+  }
+
+  .wp-icon {
+    width: 16px;
+    height: 16px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}

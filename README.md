@@ -9,8 +9,9 @@
 - Vite 5 + TypeScript 5（ES2022），无框架 / 无组件库 / 无路由库
 - 单文档架构：节点树是唯一真源，画布 `#wp-canvas` 是它的投影；编辑器外壳为普通 DOM + 一套设计 token
 - 自研 Tailwind 运行时（`src/editor/tailwind/runtime.ts`）：按需生成工具类写进 `<style data-tw>`，导出时原样快照为 `css/utilities.css`，不依赖外网 CDN
-- 视觉：Flat Design + Teal 主色（`#0D9488`）+ Plus Jakarta Sans，窄屏 ≤1023px 单列堆叠
-- 测试：Vitest（jsdom）
+- 视觉：Flat Design + Teal 主色（`--wp-primary: #0F766E`，与白字对比 5.9:1）+ 纯系统字体栈（不引任何网络字体），窄屏 ≤1023px 单列堆叠
+- 测试：Vitest（jsdom）单测 + Playwright 真浏览器 e2e（含 axe-core 无障碍扫描）
+- 许可：Apache-2.0（见 `LICENSE`、`CHANGELOG.md`）
 
 ## 命令
 
@@ -20,8 +21,11 @@ npm run dev        # 本地开发
 npm run build      # 构建应用（SPA）
 npm run build:lib  # 构建可被外部集成的 lib（dist-lib/）
 npm run typecheck  # 类型检查
-npm test           # 单测
+npm test           # 单测（jsdom）
+npm run test:e2e   # 真浏览器 e2e（Playwright，系统 Edge/Chrome，无需下载浏览器）
 npm run verify     # 类型 + 单测 + lib 构建，一条命令过闸
+npm run verify:all # 再加 e2e
+npm run measure:css # 首屏 CSS 实测：分片体积 + 浏览器命中率（写 docs/metrics/first-screen-css.json）
 npm run frag:new -- <id>   # 生成片段目录骨架
 ```
 
@@ -52,16 +56,151 @@ editor.dispose();                   // 移除 DOM / 浮层 / 样式（引用计�
 
 | 产物 | 用途 |
 | --- | --- |
-| `webpager.js` | ES module（Vite / webpack / Rspack） |
+| `webpager.js` | ES module（Vite / webpack / Rspack），含内核 + `zh-CN` 内置文案 |
 | `webpager.umd.cjs` | UMD，全局名 `Webpager`，`<script>` 直出 |
 | `webpager.css` | 独立样式；也可 `injectEditorStyles()` 由 JS 注入 |
+| `webpager/locales/en` | 英文语言包（约 45KB 独立 chunk，不引就一个字节都不下） |
+| `webpager/collab` | 协作 CRDT 内核（16.7 KB / gzip 6.2 KB），只有多人同时编辑的宿主才引 |
+| `webpager/style/*.css` | 12 个 `@layer` 分片，按需引入（用法见下） |
 | `types/` | `.d.ts`，`exports` 已声明，TS 开箱可用 |
+
+### 按需引入样式
+
+`webpager.css` 是 12 个分片的全量拼合。只想要编辑器的骨架、不要主题面板那几十 KB，就按需取：
+
+```ts
+import 'webpager/style/tokens.css';   // 必须有：--wp-* 令牌，其它分片全靠它
+import 'webpager/style/base.css';     // 三栏骨架、顶栏、按钮
+import 'webpager/style/canvas.css';
+import 'webpager/style/inspector.css';
+```
+
+分片清单与依赖：`tokens` 是所有人的前置，其余 11 个互不依赖，只依赖 `tokens`。**层顺序写在样式表里，引入顺序无所谓** —— 每个分片开头的 `@layer …;` 语句都一样，谁先到都一样。
+
+层序（从低到高）：`wp.preflight → wp.tokens → wp.base → wp.rail → wp.modal → wp.canvas → wp.inspector → wp.drawer → wp.floatbar → wp.style-panel → wp.feedback → wp.pages → wp.mode`。
+
+**一条必须知道的坑**：`@layer` 里的规则，优先级低于宿主**未分层**的规则。如果你的项目有 `button { background: none }` 这类没进层的 reset（Tailwind Preflight 就是一个），它现在会压过编辑器的按钮样式。两种解法，任选其一：
+
+```css
+/* A. 把自己的 reset 也分层（推荐，一行搞定，层声明必须在使用之前） */
+@layer reset;
+@layer reset { button { background: none; } }
+
+/* B. 让编辑器赢回来 */
+@layer wp.mode { button.wp-btn { background: var(--wp-primary); } }
+```
+
+编辑器自己注入的 preflight（`styles/base.ts`）已经包在 `wp.preflight` 层里，所以它不会反压自己的按钮 —— 只是它挡不住**你**的无层 reset。
+
+**能省多少（实测，不是估）**：`npm run measure:css` 会给两份数——静态口径（每片 raw / gzip / brotli）和浏览器口径（进页面后按 `@layer` 逐条规则 `querySelector` 判命中）。当前结论：
+
+- 全量 `webpager.css` 70.1 KB，gzip **15.5 KB**、brotli 12.9 KB；只看 raw 会三倍高估成本。
+- 只读/预览场景（`tokens+base+canvas+mode`）gzip **8.0 KB**，省掉 48.6%。
+- 空工程首屏里 **`pages`(0%)、`feedback`(0%)、`modal`(0%)、`drawer`(0%)** 一条规则都没命中——页面面板、toast、弹窗、抽屉都是「点一下才出现」；四片合计 raw 17.8 KB / gzip 约 6.9 KB。
+- 反过来 `base`(81%)、`canvas`(79%)、`inspector`(70%)、`rail`(69%) 是真正的首屏，砍了立刻变形。
+
+明细与原始数据：`docs/metrics/first-screen-css.json`，取舍见 ADR-014。
 
 三条约束（都给宿主留了出口）：
 
 - 样式只作用于 `.wp-app` / `.wp-portal`，不改宿主的 `html` / `body`；容器高度用 `--wp-app-height` 覆盖默认的 `100dvh`。
-- 浮层（弹窗 / 抽屉 / toast）挂在实例自己的 `.wp-portal` 里，同页多个编辑器互不干扰。
+- 浮层（弹窗 / 抽屉 / toast）挂在实例自己的 `.wp-portal` 里，同页多个编辑器互不干扰；Esc 只关栈顶弹窗。
+
+### 多人同时编辑（CRDT）
+
+两个人同时改同一份工程时，用 `attachCrdt`；一人写、其他人看用 `attachSync`（更轻）。
+
+**CRDT 内核在子入口 `webpager/collab`，不在主包里** —— 不用协作的宿主一个字节都不用下（主包因此回到 550.6 KB，`collab.js` 单独 16.7 KB / gzip 6.2 KB）：
+
+```ts
+import { createEditor } from 'webpager';
+import { CrdtSync } from 'webpager/collab';
+
+const editor = createEditor('#editor', { project });
+const sync = new CrdtSync({
+  selfId: 'alice',
+  project: editor.currentProject(),        // 两端必须同源
+  transport: { send, subscribe },          // WebSocket / BroadcastChannel 都行
+  apply: (merged) => editor.applyRemoteProject(merged)
+});
+editor.attachCrdt(sync);
+sync.start();
+```
+
+行为边界：结构（增删改移）可并发合并，字段按「谁更新谁赢」逐字段合并；
+但**同一段文字同时改是后到者胜**（不是字符级合并），撤销仍是本机栈，删掉的节点不会回收。
+细节与取舍见 `docs/arch/2026-12-08-collaboration.md`。
+
+超大工程（十万级节点）频繁合并时，别每轮都 `projectFromDoc` 全量重建，用增量投影器——它只重建「变了几层、几个兄弟」，其余子树直接复用：
+
+```ts
+import { seedDocFromProject, ProjectProjector } from 'webpager/collab';
+
+const doc = /* 你的 CollabDoc */;
+const projector = new ProjectProjector(doc);   // 订阅 doc 的变更，自动标脏
+const project = projector.project();           // 第二次起只重建脏路径
+projector.stats;                               // { rebuilt, reused, pages }，看这次重建了多少
+```
+
+拿到的是**只读视图**：共享子树同时存在于上一版 `Project` 里，不要就地改。需要可变副本就传 `{ share: false }`（退回全量重建）。
 - `mountEditor()` 的老用法不变；`createEditor()` 只是外面那层工厂 + 门面。
+
+### 能力探测（SSR / 老浏览器）
+
+`createEditor()` 第一行会做一次同步能力探测，缺东西时抛的是「缺什么 + 怎么修」，而不是崩在 `document.querySelector` 上：
+
+```ts
+import { isSupported, getSupportReport, assertSupported } from 'webpager';
+
+if (!isSupported()) console.warn(getSupportReport().missing);  // ['CSS.escape', ...]，不抛错
+```
+
+四项硬依赖：`document`、`PointerEvent`、`CSS.escape`、`structuredClone`。SSR 环境请在 `onMounted` / `useEffect` 里再挂载。
+
+### 英文界面（按需分包）
+
+```ts
+import { createEditor } from 'webpager';
+import { EN_MESSAGES } from 'webpager/locales/en';
+
+createEditor('#editor', { locale: 'en-US', messages: { 'en-US': EN_MESSAGES } });
+```
+
+自己改文案也行：`EN_MESSAGES` 就是普通对象，`{ ...EN_MESSAGES, '导出站点': 'Publish site' }` 覆盖几条再传即可。
+
+### 框架适配（`webpager/react` / `/vue` / `/element`）
+
+三个薄适配层，各 20–40 行，`react` / `vue` 走 `peerDependencies`（都不装也能用主入口）。
+
+```tsx
+// React：mode 是受控的，组件只同步不自己改
+import { WebpagerEditor, useWebpager } from 'webpager/react';
+<WebpagerEditor options={{ locale: 'zh-CN' }} mode={readonly ? 'readonly' : 'edit'} height={720} onReady={(i) => {}} />;
+```
+
+```vue
+<!-- Vue：emits ready / mode-change -->
+<WebpagerEditor :options="{ locale: 'zh-CN' }" :mode="readonly ? 'readonly' : 'edit'" @mode-change="(e) => (readonly = e.mode === 'readonly')" />
+```
+
+```html
+<!-- Custom Element：defineWebpagerElement() 幂等注册，事件 bubbles + composed -->
+<wp-editor mode="readonly" height="720"></wp-editor>
+```
+
+`el.options = { project }` 直接给工程对象，`src` 属性让它自己去 fetch；事件 `wp-ready` / `wp-mode-change` / `wp-change` / `wp-error`。
+
+### 主题定制（`applyTheme` + `--wp-*`）
+
+31 项令牌（颜色 / 间距 / 圆角 / 字体 / 布局）在 `src/editor/styles/tokens.css`，元数据在 `lib/theme.ts`：
+
+```ts
+import { applyTheme, TOKENS, listTokens } from 'webpager';
+applyTheme(document.documentElement, { '--wp-accent': '#0ea5e9' });  // 未知令牌告警后忽略
+```
+
+三种覆盖方式（`tokensToCss` / 行内变量 / 换一份 `webpager.css`）与完整令牌表见
+[`docs/arch/2026-12-08-tokens.md`](docs/arch/2026-12-08-tokens.md)。
 
 ## 目录
 
@@ -91,6 +230,12 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 ## 当前进度
 
 已实现：
+
+- **对外 lib**：`createEditor()` 工厂 + 门面、`webpager/react|vue|element` 三种适配、`applyTheme` 令牌层、`dispose()` 收口样式与浮层（详见上文与 `docs/arch/2026-12-08-tokens.md`）
+- **运行模式**：`edit / readonly / preview / destroyed` 状态机，写入口在内核层拦、UI 侧同步 `data-wp-mode` / 只读角标 / 光标 / 交互控件降级；模式切换用 `role=status` 活区播报（`aria-readonly` 挂在 `div` 上是非法属性，会被 axe 判 `aria-allowed-attr`）
+- **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
+- **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈
+- **测试分层**：59 文件 / 577 例 jsdom 单测 + 10 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点、只读拦截、增量更新、dispose 无残留、**axe 无障碍三态扫描**）；无障碍现状见 `docs/arch/2026-12-08-a11y.md`
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配

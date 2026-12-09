@@ -7,6 +7,9 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    include: ['tests/**/*.test.ts']
+    include: ['tests/**/*.test.ts'],
+    // 默认 vitest 把 CSS 导入换成空串（`?raw` 也一起变空）。分层守卫要读分片源码做纯文本断言，
+    // 比在浏览器里量级联便宜得多，所以这里打开 CSS 处理。
+    css: true
   }
 });

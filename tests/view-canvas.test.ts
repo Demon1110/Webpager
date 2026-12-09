@@ -200,14 +200,27 @@ describe('CanvasView', () => {
       expect(root.querySelector('[data-wp-id="n2"]')?.classList.contains('wp-selected')).toBe(false);
     });
 
-    it('结构真变了就重写', () => {
+    it('结构真变了就整块替换，且不再走 innerHTML 赋值', () => {
       const { view, root, payload } = harness();
-      const counter = countWrites(root);
       view.render();
+      const counter = countWrites(root);
       payload.html = '<p data-wp-id="n9">改了</p>';
       view.render();
-      expect(counter.writes).toBe(2);
       expect(root.querySelector('[data-wp-id="n9"]')?.textContent).toBe('改了');
+      // 变成增量更新后：结构对不上时走 replaceChildren，不再整串写 innerHTML
+      expect(counter.writes).toBe(0);
+      expect(view.getLastPatch()?.mode).toBe('full');
+    });
+
+    it('只改一个节点的属性时保住其它节点对象（增量更新）', () => {
+      const { view, root, payload } = harness();
+      view.render();
+      const keep = root.querySelector('[data-wp-id="n1"]')!;
+      payload.html = '<section data-wp-id="n1" class="hero">首页</section><div data-wp-id="n2" class="hero">区块</div>';
+      view.render();
+      expect(root.querySelector('[data-wp-id="n1"]')).toBe(keep);
+      expect(keep.getAttribute('class')).toBe('hero');
+      expect(view.getLastPatch()?.mode).toBe('targeted');
     });
 
     it('样式文本变了但结构没变时，样式标签照样更新', () => {

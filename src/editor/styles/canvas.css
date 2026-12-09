@@ -1,0 +1,193 @@
+/* 画布区：舞台、分栏拖动条、页面标签、落点高亮
+   ------------------------------------------------------------------
+   层：wp.canvas（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.canvas {
+  /* ---------- 画布区 ---------- */
+
+  .wp-stage {
+    grid-area: canvas;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--wp-bg);
+  }
+
+  /* 左右栏拖动分隔条：细线平时贴边，悬停 / 拖动时变成主色 */
+  .wp-split {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    width: 12px;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+  }
+
+  .wp-split--rail {
+    left: -6px;
+  }
+
+  .wp-split--inspector {
+    right: -6px;
+  }
+
+  .wp-split::before {
+    content: '';
+    width: 1px;
+    background: var(--wp-border);
+    transition: width 0.12s ease, background 0.12s ease;
+  }
+
+  .wp-split:hover::before,
+  .wp-split:focus-visible::before,
+  .wp-app.is-resizing .wp-split::before {
+    width: 2px;
+    background: var(--wp-primary);
+  }
+
+  .wp-app.is-resizing,
+  .wp-app.is-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+  }
+
+  .wp-app.is-rail-collapsed .wp-split--rail {
+    display: none;
+  }
+
+  .wp-stage-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--wp-space-2);
+    padding: var(--wp-space-2) var(--wp-space-4);
+    background: var(--wp-card);
+    border-bottom: 1px solid var(--wp-border);
+  }
+
+  /* 页面标签 */
+  .wp-page-path {
+    font-family: var(--wp-mono);
+    font-size: 10px;
+    font-weight: 500;
+    opacity: 0.65;
+  }
+
+  .wp-seg {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: var(--wp-muted);
+  }
+
+  .wp-seg button {
+    min-width: 52px;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--wp-muted-fg);
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .wp-seg button[aria-pressed='true'] {
+    background: var(--wp-card);
+    color: var(--wp-fg);
+    border: 1px solid var(--wp-border);
+  }
+
+  .wp-seg button.wp-seg-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    padding: 0 7px;
+  }
+
+  .wp-seg button.wp-seg-icon .wp-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .wp-seg button.wp-seg-icon[aria-pressed='true'] {
+    color: var(--wp-primary-strong);
+  }
+
+  .wp-stage-bar-spacer {
+    flex: 1;
+  }
+
+  .wp-stage-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: var(--wp-space-1);
+    overflow: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  .wp-canvas-frame {
+    width: 100%;
+    max-width: 100%;
+    background: var(--wp-color-bg, #fff);
+    border: 1px solid var(--wp-border);
+    border-radius: var(--wp-radius-no);
+    overflow: hidden;
+    transition: max-width 200ms ease;
+  }
+
+  .wp-canvas {
+    min-height: 70vh;
+    /* 跟随站点主题：改主题时画布立刻变，所见即所得 */
+    background: var(--wp-color-bg, #fff);
+    /* 与产物 body 保持同一条字体链，避免几何指纹出现字体度量偏差 */
+    font-family: var(--wp-font-body, system-ui, -apple-system, 'Segoe UI', sans-serif);
+    color: var(--wp-color-text, #111827);
+    font-size: var(--wp-body-size, 16px);
+    line-height: var(--wp-body-leading, 1.5);
+  }
+
+  .wp-canvas [data-wp-id]:hover {
+    outline: 1px dashed var(--wp-secondary);
+    outline-offset: -1px;
+  }
+
+  .wp-canvas .wp-selected {
+    outline: 2px solid var(--wp-primary);
+    outline-offset: -2px;
+  }
+
+  .wp-canvas[data-dragging='true'] [data-wp-id] {
+    outline-color: var(--wp-accent);
+  }
+
+  /* 拖动中只保留统一的落点高亮，隐藏逐层 hover 虚线，避免两套边框打架 */
+  .wp-canvas[data-dragging='true'] [data-wp-id]:hover {
+    outline: none;
+  }
+
+  .wp-canvas-empty {
+    display: grid;
+    place-items: center;
+    gap: var(--wp-space-2);
+    padding: var(--wp-space-6);
+    color: var(--wp-muted-fg);
+    font-size: 13px;
+    text-align: center;
+  }
+}

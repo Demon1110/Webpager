@@ -15,6 +15,7 @@ import { guardEditor } from '../editor/core/editorProxy';
 import { ModeMachine, type EditorMode } from '../editor/core/mode';
 import type { Project } from '../editor/model/types';
 import { injectEditorStyles, removeEditorStyles } from './styles';
+import { assertSupported } from './support';
 
 /** 可选初始模式：`destroyed` 只能由 dispose 产生，构造时不允许传 */
 export type InitialMode = Exclude<EditorMode, 'destroyed'>;
@@ -93,6 +94,8 @@ function resolveProject(input: Project | string | undefined): Project | undefine
  * ```
  */
 export function createEditor(target: string | HTMLElement, options: CreateEditorOptions = {}): EditorInstance {
+  // SSR / 老浏览器在这里给一条能照做的错误，而不是等到 `document.querySelector` 崩
+  assertSupported();
   const host = resolveTarget(target);
   const { project, mode, injectStyles = false, guardApi = true, ...rest } = options;
   const initialMode: InitialMode = mode ?? 'edit';

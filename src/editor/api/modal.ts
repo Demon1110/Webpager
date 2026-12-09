@@ -28,18 +28,37 @@ export interface ModalContext {
   setTitle(title: string): void;
 }
 
+/**
+ * 全局弹窗栈：同页可以挂多个编辑器，各自都能开弹窗。
+ * `Esc` 只该关「最上面那一个」——之前每个实例都往 `document` 上挂 keydown，
+ * 两个弹窗同时开着时按一次 Esc 会一起关掉。
+ */
+const modalStack: ModalManager[] = [];
+
 export class ModalManager {
   private overlay: HTMLElement | null = null;
+  private panelEl: HTMLElement | null = null;
   private bodyEl: HTMLElement | null = null;
   private titleEl: HTMLElement | null = null;
   private options: ModalOptions | null = null;
+  /** 打开前的焦点，关闭时还回去（键盘用户不该被丢在页面顶部） */
+  private previousFocus: HTMLElement | null = null;
   /**
    * 挂载点：默认 `document.body`。编辑器实例会传自己的 portal，
    * 这样同页多个编辑器各自的弹窗互不干扰，实例销毁时一并清掉。
    */
   private host: HTMLElement | null = null;
   private readonly onKeydown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && this.overlay && this.options?.dismissible !== false) this.close();
+    if (!this.overlay) return;
+    // 只有栈顶弹窗响应键盘
+    if (modalStack[modalStack.length - 1] !== this) return;
+    if (event.key === 'Escape') {
+      if (this.options?.dismissible === false) return;
+      event.stopPropagation();
+      this.close();
+      return;
+    }
+    if (event.key === 'Tab') this.trapFocus(event);
   };
 
   /** 指定挂载点；`destroy()` 之后调用无效，避免插件拿到已死的实例继续往页面上塞东西 */
@@ -49,6 +68,34 @@ export class ModalManager {
 
   isOpen(): boolean {
     return this.overlay !== null;
+  }
+
+  /** 把 Tab 焦点限制在弹窗内（最简实现：首尾回环） */
+  private trapFocus(event: KeyboardEvent): void {
+    const panel = this.panelEl;
+    if (!panel) return;
+    // 可见性判断只用 `hidden` 属性：`offsetParent` 在没有布局的环境（jsdom、display:contents 宿主）
+    // 恒为 null，会把所有候选都过滤掉
+    const focusable = [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ].filter((el) => !el.hidden);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (event.shiftKey && (active === first || !panel.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   getContent(): string | Node | null {
@@ -110,18 +157,26 @@ export class ModalManager {
       overlay.addEventListener('click', (event) => {
         if (event.target === overlay) this.close();
       });
-      document.addEventListener('keydown', this.onKeydown);
     }
+    // 键盘监听总是挂（`dismissible: false` 时也要拦 Tab 做焦点陷阱），
+    // 但只有栈顶实例会真的响应
+    document.addEventListener('keydown', this.onKeydown);
 
+    panel.tabIndex = -1;
     panel.append(head, body, foot);
     overlay.append(panel);
     (this.host ?? document.body).append(overlay);
+    modalStack.push(this);
     this.overlay = overlay;
+    this.panelEl = panel;
     this.bodyEl = body;
     this.titleEl = title;
+    this.previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.setTitle(options.title ?? '');
     if (options.content !== undefined) this.setContent(options.content);
     if (!foot.children.length) foot.remove();
+    // 有标题时用标题做无障碍名称，否则退化为「弹窗」
+    panel.setAttribute('aria-label', options.title ?? '弹窗');
     closeBtn.focus();
     return body;
   }
@@ -144,11 +199,18 @@ export class ModalManager {
     if (!this.overlay) return;
     const onClose = this.options?.onClose;
     document.removeEventListener('keydown', this.onKeydown);
+    const index = modalStack.indexOf(this);
+    if (index >= 0) modalStack.splice(index, 1);
     this.overlay.remove();
     this.overlay = null;
+    this.panelEl = null;
     this.bodyEl = null;
     this.titleEl = null;
     this.options = null;
+    const restore = this.previousFocus;
+    this.previousFocus = null;
+    // 还焦点：只有元素还在文档里才恢复（可能已被重绘替换）
+    if (restore?.isConnected) restore.focus();
     onClose?.();
   }
 

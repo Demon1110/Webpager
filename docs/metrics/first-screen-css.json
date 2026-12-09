@@ -1,0 +1,231 @@
+{
+  "generatedAt": "2026-12-09T00:33:50.398Z",
+  "empty": [
+    {
+      "source": "@layer wp.preflight",
+      "total": 9749,
+      "matched": 3829,
+      "rules": 53,
+      "matchedRules": 12
+    },
+    {
+      "source": "@layer wp.rail",
+      "total": 8909,
+      "matched": 6112,
+      "rules": 69,
+      "matchedRules": 47
+    },
+    {
+      "source": "@layer wp.pages",
+      "total": 8838,
+      "matched": 0,
+      "rules": 75,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.style-panel",
+      "total": 8203,
+      "matched": 443,
+      "rules": 73,
+      "matchedRules": 4
+    },
+    {
+      "source": "@layer wp.base",
+      "total": 7647,
+      "matched": 6107,
+      "rules": 72,
+      "matchedRules": 54
+    },
+    {
+      "source": "@layer wp.inspector",
+      "total": 5883,
+      "matched": 2136,
+      "rules": 48,
+      "matchedRules": 12
+    },
+    {
+      "source": "@layer wp.feedback",
+      "total": 4280,
+      "matched": 0,
+      "rules": 28,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.modal",
+      "total": 3500,
+      "matched": 0,
+      "rules": 23,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.canvas",
+      "total": 3180,
+      "matched": 2498,
+      "rules": 25,
+      "matchedRules": 17
+    },
+    {
+      "source": "@layer wp.floatbar",
+      "total": 1638,
+      "matched": 0,
+      "rules": 13,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.mode",
+      "total": 1515,
+      "matched": 178,
+      "rules": 7,
+      "matchedRules": 1
+    },
+    {
+      "source": "@layer wp.drawer",
+      "total": 1173,
+      "matched": 0,
+      "rules": 8,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.tokens",
+      "total": 842,
+      "matched": 842,
+      "rules": 1,
+      "matchedRules": 1
+    },
+    {
+      "source": "scrollbars.css",
+      "total": 745,
+      "matched": 745,
+      "rules": 7,
+      "matchedRules": 7
+    },
+    {
+      "source": "(inline-style)",
+      "total": 281,
+      "matched": 171,
+      "rules": 3,
+      "matchedRules": 2
+    },
+    {
+      "source": "host.css",
+      "total": 153,
+      "matched": 153,
+      "rules": 2,
+      "matchedRules": 2
+    }
+  ],
+  "editing": [
+    {
+      "source": "@layer wp.preflight",
+      "total": 9749,
+      "matched": 3829,
+      "rules": 53,
+      "matchedRules": 12
+    },
+    {
+      "source": "@layer wp.rail",
+      "total": 8909,
+      "matched": 6112,
+      "rules": 69,
+      "matchedRules": 47
+    },
+    {
+      "source": "@layer wp.pages",
+      "total": 8838,
+      "matched": 0,
+      "rules": 75,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.style-panel",
+      "total": 8203,
+      "matched": 2813,
+      "rules": 73,
+      "matchedRules": 25
+    },
+    {
+      "source": "@layer wp.base",
+      "total": 7647,
+      "matched": 6178,
+      "rules": 72,
+      "matchedRules": 55
+    },
+    {
+      "source": "@layer wp.inspector",
+      "total": 5883,
+      "matched": 4133,
+      "rules": 48,
+      "matchedRules": 30
+    },
+    {
+      "source": "@layer wp.feedback",
+      "total": 4280,
+      "matched": 0,
+      "rules": 28,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.modal",
+      "total": 3500,
+      "matched": 0,
+      "rules": 23,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.canvas",
+      "total": 3180,
+      "matched": 2509,
+      "rules": 25,
+      "matchedRules": 18
+    },
+    {
+      "source": "@layer wp.floatbar",
+      "total": 1638,
+      "matched": 982,
+      "rules": 13,
+      "matchedRules": 8
+    },
+    {
+      "source": "@layer wp.mode",
+      "total": 1515,
+      "matched": 424,
+      "rules": 7,
+      "matchedRules": 2
+    },
+    {
+      "source": "@layer wp.drawer",
+      "total": 1173,
+      "matched": 0,
+      "rules": 8,
+      "matchedRules": 0
+    },
+    {
+      "source": "@layer wp.tokens",
+      "total": 842,
+      "matched": 842,
+      "rules": 1,
+      "matchedRules": 1
+    },
+    {
+      "source": "scrollbars.css",
+      "total": 745,
+      "matched": 745,
+      "rules": 7,
+      "matchedRules": 7
+    },
+    {
+      "source": "(inline-style)",
+      "total": 281,
+      "matched": 171,
+      "rules": 3,
+      "matchedRules": 2
+    },
+    {
+      "source": "host.css",
+      "total": 153,
+      "matched": 153,
+      "rules": 2,
+      "matchedRules": 2
+    }
+  ]
+}

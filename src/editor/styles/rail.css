@@ -1,0 +1,547 @@
+/* 左栏：图标条、片段库、素材库、分类折叠、基础组件格
+   ------------------------------------------------------------------
+   层：wp.rail（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.rail {
+  /* ---------- 左侧片段库 ---------- */
+
+  .wp-rail {
+    grid-area: rail;
+    display: flex;
+    flex-direction: row;
+    gap: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--wp-card);
+    /* border-right: 1px solid var(--wp-border); */
+  }
+
+  /* 左侧图标条：一条竖排 tab，只显示图标，悬停出名称气泡 */
+  .wp-rail-tabs {
+    position: relative;
+    z-index: 3;
+    flex: 0 0 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 0;
+    background: #f7fbfa;
+    border-right: 1px solid var(--wp-border-soft);
+    overflow: visible;
+  }
+
+  .wp-rail-tab {
+    position: relative;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--wp-muted-fg);
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+
+  .wp-rail-tab:hover,
+  .wp-rail-tab:focus-visible {
+    background: #fff;
+    color: var(--wp-fg);
+    outline: none;
+  }
+
+  .wp-rail-tab.is-active {
+    background: #fff;
+    color: var(--wp-primary);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+
+  .wp-rail-tab.is-active::before {
+    content: '';
+    position: absolute;
+    left: -4px;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--wp-primary);
+  }
+
+  .wp-rail-tab-ico svg {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    fill: none;
+  }
+
+  .wp-rail-tab-dot {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: currentColor;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  /* 悬停气泡：替代被隐藏的文字标签 */
+  .wp-rail-tab-tip {
+    position: absolute;
+    left: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%) translateX(-2px);
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--wp-fg);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 120ms ease, transform 120ms ease;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  }
+
+  .wp-rail-tab:hover .wp-rail-tab-tip,
+  .wp-rail-tab:focus-visible .wp-rail-tab-tip {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(-50%) translateX(0);
+  }
+
+  .wp-rail-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wp-space-3);
+    padding: var(--wp-space-4) 12px var(--wp-space-4) 10px;
+    overflow-y: auto;
+    /* 片段库 / 素材库 / 元素面板高度不同，常驻滚动条槽避免换面板时整栏抖 10px */
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+
+  /* 再次点击当前面板图标：内容区收起，只留图标条；网格列收缩见页面顶部 */
+  .wp-rail-main[hidden] {
+    display: none;
+  }
+
+  .wp-rail-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--wp-fg);
+  }
+
+  .wp-rail-hint {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-search {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: #fff;
+    transition: border-color 150ms ease;
+  }
+
+  .wp-search:focus {
+    border-color: var(--wp-primary);
+    outline: none;
+  }
+
+  .wp-frag-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wp-space-2);
+  }
+
+  .wp-frag {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-3);
+    padding: 10px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius);
+    background: #fff;
+    cursor: grab;
+    text-align: left;
+    transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease;
+  }
+
+  .wp-frag:hover {
+    border-color: var(--wp-primary);
+    background: #f7fffd;
+  }
+
+  .wp-frag:active {
+    cursor: grabbing;
+    transform: scale(0.995);
+  }
+
+  .wp-frag-thumb {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--wp-radius-sm);
+    background: var(--wp-muted);
+    color: var(--wp-primary-strong);
+    flex: none;
+  }
+
+  .wp-frag-body {
+    min-width: 0;
+  }
+
+  .wp-frag-name {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .wp-frag-meta {
+    display: block;
+    font-size: 11px;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-frag {
+    position: relative;
+  }
+
+  .wp-frag-del {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--wp-muted-fg);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 150ms ease, color 150ms ease, border-color 150ms ease;
+  }
+
+  .wp-frag:hover .wp-frag-del,
+  .wp-frag-del:focus-visible {
+    opacity: 1;
+  }
+
+  .wp-frag-del:hover {
+    color: var(--wp-danger);
+    border-color: var(--wp-danger);
+  }
+
+  .wp-rail-sec + .wp-rail-sec {
+    margin-top: var(--wp-space-4);
+    padding-top: var(--wp-space-3);
+    border-top: 1px solid var(--wp-border-soft);
+  }
+
+  .wp-rail-group {
+    display: flex;
+    align-items: center;
+    gap: var(--wp-space-2);
+    margin-bottom: var(--wp-space-2);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wp-fg);
+  }
+
+  /* 分类折叠头（GrapesJS 分类的三角展开） */
+  .wp-rail-toggle {
+    width: 100%;
+    margin-bottom: 0;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .wp-rail-toggle:hover {
+    background: var(--wp-surface-soft, #f8fafc);
+  }
+
+  .wp-rail-toggle .wp-rail-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wp-rail-tri {
+    display: inline-block;
+    width: 10px;
+    color: var(--wp-muted-fg);
+    transition: transform 0.15s ease;
+  }
+
+  .wp-rail-toggle[aria-expanded='false'] .wp-rail-tri {
+    transform: rotate(-90deg);
+  }
+
+  .wp-rail-body {
+    display: block;
+  }
+
+  .wp-rail-body[hidden] {
+    display: none;
+  }
+
+  /* 插件 / 宿主自定义面板（Panels API） */
+  .wp-panel-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: var(--wp-space-2);
+  }
+
+  .wp-panel-btn {
+    justify-content: flex-start;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .wp-panel-btn[aria-pressed='true'] {
+    border-color: var(--wp-accent, #0f766e);
+    background: color-mix(in srgb, var(--wp-accent, #0f766e) 10%, #fff);
+    color: var(--wp-accent, #0f766e);
+  }
+
+  .wp-panel-custom {
+    font-size: 12px;
+    color: var(--wp-fg);
+  }
+
+  .wp-comp-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  /* 素材库：缩略图网格 */
+  .wp-asset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .wp-asset {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 10px;
+    background: #fff;
+    overflow: hidden;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .wp-asset:hover,
+  .wp-asset:focus-visible {
+    border-color: var(--wp-accent);
+    box-shadow: 0 4px 12px rgb(15 23 42 / 0.08);
+    transform: translateY(-1px);
+  }
+
+  .wp-asset-thumb {
+    display: block;
+    aspect-ratio: 4 / 3;
+    background:
+      linear-gradient(45deg, var(--wp-border-soft) 25%, transparent 25%, transparent 75%, var(--wp-border-soft) 75%) 0 0 / 12px 12px,
+      linear-gradient(45deg, var(--wp-border-soft) 25%, transparent 25%, transparent 75%, var(--wp-border-soft) 75%) 6px 6px / 12px 12px,
+      #f8fafc;
+  }
+
+  .wp-asset-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .wp-asset-ph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--wp-muted-fg);
+    font-size: 22px;
+  }
+
+  .wp-asset-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px 7px;
+  }
+
+  .wp-asset-name {
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wp-asset-meta {
+    font-size: 10px;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-asset .wp-frag-del {
+    opacity: 0;
+  }
+
+  .wp-asset:hover .wp-frag-del,
+  .wp-asset .wp-frag-del:focus-visible {
+    opacity: 1;
+  }
+
+  .wp-comp-cat {
+    grid-column: 1 / -1;
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-comp {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 7px 8px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--wp-fg);
+    cursor: grab;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .wp-comp:hover {
+    border-color: var(--wp-primary);
+    background: #f7fffd;
+  }
+
+  .wp-comp:active {
+    cursor: grabbing;
+  }
+
+  .wp-comp:focus-visible {
+    outline: 2px solid var(--wp-ring);
+    outline-offset: 2px;
+  }
+
+  .wp-comp-ico {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    color: var(--wp-primary-strong);
+  }
+
+  .wp-comp-ico .wp-icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* 基础组件块：参考 GrapesJS Basic —— 两列大图标格，英文名居中，悬停高亮 */
+  .wp-comp--block {
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    min-height: 84px;
+    padding: 14px 8px 12px;
+    text-align: center;
+  }
+
+  .wp-comp--block .wp-comp-ico {
+    width: 38px;
+    height: 38px;
+    color: #475569;
+  }
+
+  .wp-comp--block .wp-comp-ico svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .wp-comp--block .wp-comp-name {
+    max-width: 100%;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #334155;
+    white-space: normal;
+    line-height: 1.3;
+    word-break: keep-all;
+  }
+
+  .wp-comp--block:hover {
+    border-color: #94a3b8;
+    background: #f8fafc;
+  }
+
+  .wp-comp--block:hover .wp-comp-ico {
+    color: var(--wp-primary-strong);
+  }
+
+  .wp-comp-name {
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wp-frag-empty {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px dashed var(--wp-border);
+    border-radius: var(--wp-radius);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-rail-add {
+    width: 100%;
+    justify-content: center;
+    margin-bottom: var(--wp-space-2);
+  }
+}

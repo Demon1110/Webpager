@@ -1,0 +1,79 @@
+/* 运行模式：只读 / 预览的光标、禁用态、角标与读屏活区
+   ------------------------------------------------------------------
+   层：wp.mode（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.mode {
+  /* ---------- 运行模式：只读 / 预览 ----------
+     模式由 ModeMachine 管、写入口已在 core 拦；这里补「看得见」的部分：
+     光标、禁用态、可点区域、角标（角标文案来自 data-wp-mode-label）。 */
+
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-canvas [data-wp-id],
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-canvas [data-wp-id]:hover {
+    cursor: default;
+    outline: none;
+  }
+
+  /* 片段库是拖拽源，只读下直接不给指针，别让用户拖到一半才发现落不下去 */
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-frag {
+    cursor: not-allowed;
+    pointer-events: none;
+    /* 别用 opacity 压暗：文字透明度一低，对比度立刻掉到 3:1 以下（axe color-contrast）。
+       用去饱和 + 去阴影的「哑光」处理，既有失效感，又不牺牲可读性。 */
+    filter: grayscale(0.6);
+    background: var(--wp-muted);
+    box-shadow: none;
+  }
+
+  /* 检查器整块置灰：输入框都点不动，比"能输入但保存失败"友好得多。
+     同样不用 opacity：把交互控件降级成「只读文本」的外观即可。 */
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-inspector {
+    cursor: not-allowed;
+  }
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-inspector :is(input, select, textarea) {
+    pointer-events: none;
+    color: var(--wp-muted-fg);
+    background: var(--wp-muted);
+    border-color: var(--wp-border-soft);
+    cursor: not-allowed;
+  }
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-inspector button {
+    pointer-events: none;
+    cursor: not-allowed;
+    /* 图标按钮靠灰度区分，文字按钮保持 --wp-muted-fg（白底 7.4:1） */
+    filter: grayscale(1);
+    opacity: 1;
+    color: var(--wp-muted-fg);
+  }
+
+  /* 读屏专用：模式播报活区，视觉上不占位 */
+  .wp-css-announcer {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* 只读角标：贴在画布区右上角，不占布局 */
+  .wp-app:is([data-wp-mode='readonly'], [data-wp-mode='preview']) .wp-stage::after {
+    content: attr(data-wp-mode-label);
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 25;
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--wp-border);
+    background: var(--wp-card);
+    color: var(--wp-muted-fg);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+  }
+}

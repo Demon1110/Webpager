@@ -1,4 +1,6 @@
 import { mountEditor } from './editor/app';
+// 英文包不在主包里：这个 demo 自己带上，`?lang=en-US` 才看得见英文界面
+import { EN_MESSAGES } from './editor/i18n/locales/en';
 // 编辑器样式只作用于 `.wp-app` / `.wp-portal`，宿主页面的复位单独一份（lib 不包含它）
 import './editor/styles/editor.css';
 import './editor/styles/host.css';
@@ -18,6 +20,7 @@ if (!host) throw new Error('#wp-app 不存在');
 const editor = mountEditor(host, undefined, {
   // `?lang=en-US` 可在浏览器里直接看英文界面（缺的键自动回退中文）
   locale: new URLSearchParams(location.search).get('lang') ?? undefined,
+  messages: { 'en-US': EN_MESSAGES },
   plugins: import.meta.env.DEV ? [() => import('./editor/plugins/notes'), () => import('./editor/plugins/stats')] : [],
   pluginsOpts: {
     stats: { label: '统计' },

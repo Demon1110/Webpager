@@ -11,7 +11,7 @@
  *   types/…                .d.ts
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,17 +32,51 @@ function kb(file) {
   return `${(statSync(file).size / 1024).toFixed(1)} KB`;
 }
 
-console.log('[lib] 1/3 打包 JS');
+console.log('[lib] 1/5 打包内核 JS');
 run([viteBin, 'build', '-c', 'vite.lib.config.ts']);
 
-console.log('[lib] 2/3 生成类型声明');
+console.log('[lib] 2/5 打包框架适配层 + 英文语言包');
+run([viteBin, 'build', '-c', 'vite.adapters.config.ts']);
+
+console.log('[lib] 3/5 打包协作子入口 webpager/collab');
+run([viteBin, 'build', '-c', 'vite.collab.config.ts']);
+
+console.log('[lib] 4/5 生成类型声明');
 run([tscBin, '-p', 'tsconfig.lib.json']);
 
-console.log('[lib] 3/3 汇总 CSS');
-const cssParts = ['editor.css', 'scrollbars.css'].map((name) =>
-  readFileSync(path.join(projectRoot, 'src/editor/styles', name), 'utf8')
-);
-writeFileSync(path.join(outDir, 'webpager.css'), `${cssParts.join('\n')}\n`, 'utf8');
+console.log('[lib] 5/5 汇总 CSS');
+/**
+ * `editor.css` 现在只是 `@import` 索引（2026-12-09 分层重构），所以这里按它的
+ * @import 顺序拼产物——**不再维护第二份文件清单**，加一层只改索引和 check-layers 的 CANON。
+ *
+ * 产出两份东西：
+ * - `webpager.css`：一整份，层顺序语句只留一行，给 `import 'webpager/style.css'` 用；
+ * - `style/<分片>.css`：按需引入用，每个文件自带层顺序语句，引入顺序不影响级联。
+ *   注意分片之间只共享「层」，不共享变量——只想引一块时记得连 `tokens.css` 一起引，
+ *   否则 `var(--wp-*)` 全部落空（浏览器不会报错，界面会变成裸样式）。
+ */
+const readCss = (name) => readFileSync(path.join(projectRoot, 'src/editor/styles', name), 'utf8');
+const indexCss = readCss('editor.css');
+const statements = indexCss.match(/^@layer\s+[\w.,\s-]+;$/m);
+if (!statements) throw new Error('editor.css 缺少 `@layer …;` 层顺序语句');
+const layerStatement = statements[0];
+const parts = [...indexCss.matchAll(/@import\s+'\.\/([\w.-]+\.css)';/g)].map((match) => match[1]);
+if (!parts.length) throw new Error('editor.css 没有 @import 分片');
+
+/** 去掉分片自带的层顺序语句（产物开头统一声明一次），顺带把分片内部的缩进去掉省字节 */
+const stripStatement = (css) => css.replace(/^@layer\s+[\w.,\s-]+;$/m, '').replace(/^ {2}/gm, '').trim();
+
+const styleDir = path.join(outDir, 'style');
+mkdirSync(styleDir, { recursive: true });
+const bundle = [`/* webpager · 全量样式（${parts.length} 个分片按层顺序拼合） */`, layerStatement, ''];
+for (const part of parts) {
+  const css = readCss(part);
+  // 分片单独分发时补上自己的层顺序语句：只引一块也不会把层序搞反
+  writeFileSync(path.join(styleDir, part), `${layerStatement}\n\n${css.trim()}\n`, 'utf8');
+  bundle.push(stripStatement(css), '');
+}
+bundle.push(readCss('scrollbars.css'));
+writeFileSync(path.join(outDir, 'webpager.css'), `${bundle.join('\n')}\n`, 'utf8');
 
 // 给宿主项目一个可直接运行的示例页，便于自查产物是否正常
 const demoSource = path.join(projectRoot, 'scripts/lib-demo.html');
@@ -52,4 +86,10 @@ console.log('[lib] 完成：');
 for (const file of ['webpager.js', 'webpager.umd.cjs', 'webpager.css']) {
   console.log(`  ${file}  ${kb(path.join(outDir, file))}`);
 }
+for (const file of ['react.js', 'vue.js', 'element.js']) {
+  console.log(`  adapters/${file}  ${kb(path.join(outDir, 'adapters', file))}`);
+}
+console.log(`  collab.js      ${kb(path.join(outDir, 'collab.js'))}  （webpager/collab，协作宿主才下载）`);
+console.log(`  locales/en.js  ${kb(path.join(outDir, 'locales', 'en.js'))}`);
+console.log(`  style/*.css    ${parts.length} 个分片（按需引入用）`);
 console.log(`  types/     ${existsSync(path.join(outDir, 'types')) ? '已生成' : '缺失'}`);

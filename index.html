@@ -5,12 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="拖拽 HTML 片段拼出门户页面，原生支持 Tailwind 类名，一键导出静态站点。" />
     <title>Webpager · 门户页面拖拽组装</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- 不引外部字体：编辑器默认字体栈是纯系统的（见 styles/tokens.css 的 --wp-font），
+         内网 / 离线环境下不会再出现「字体请求失败 → 静默退化」 -->
   </head>
   <body>
     <div id="wp-app" class="wp-app"></div>

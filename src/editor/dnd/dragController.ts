@@ -29,6 +29,8 @@ export interface DragPayload {
 
 export interface DragControllerOptions {
   canvas: HTMLElement;
+  /** 拖拽视觉层（ghost / 尾迹 / 插入线）挂哪里；缺省 document.body，编辑器实例传自己的 portal */
+  layer?: HTMLElement;
   /** 节点 id → 组名（片段取 group，其余为 "inline"） */
   groupOf: (nodeId: string) => string;
   pathOf: (nodeId: string) => string[] | null;
@@ -78,6 +80,11 @@ export class DragController {
     window.addEventListener('pointercancel', this.onPointerCancel);
   }
 
+  /** 拖拽视觉层：缺省挂 body（老行为），编辑器实例会传 portal */
+  private layer(): HTMLElement {
+    return this.options.layer ?? document.body;
+  }
+
   /** 本实例画布内的节点元素；限定在 canvas 里找，同页两个编辑器不会互相命中 */
   private nodeEl(id: string): HTMLElement | null {
     const scope = this.options.canvas;
@@ -101,7 +108,7 @@ export class DragController {
     name.className = 'wp-drag-ghost-name';
     name.textContent = this.ghostLabel();
     this.ghost.append(icon, name);
-    document.body.append(this.ghost);
+    this.layer().append(this.ghost);
     this.options.onDragStateChange?.(true);
   }
 
@@ -127,7 +134,7 @@ export class DragController {
     dot.className = 'wp-drag-trail';
     dot.style.left = `${x - 3}px`;
     dot.style.top = `${y - 3}px`;
-    document.body.append(dot);
+    this.layer().append(dot);
     window.setTimeout(() => dot.remove(), 520);
   }
 
@@ -353,7 +360,7 @@ export class DragController {
     const tagName = parentEl === this.options.canvas ? 'page' : parentEl.tagName ? parentEl.tagName.toLowerCase() : 'div';
     tag.textContent = target.slot ? `${tagName} · ${target.slot}` : tagName;
     halo.append(tag);
-    document.body.append(halo);
+    this.layer().append(halo);
     this.highlight = halo;
 
     // 插入位置：容器内有子元素时画在两个兄弟之间，空容器贴顶部
@@ -377,7 +384,7 @@ export class DragController {
     const end = document.createElement('span');
     end.className = 'wp-drop-dot wp-drop-dot--end';
     line.append(start, end);
-    document.body.append(line);
+    this.layer().append(line);
     this.indicator = line;
   }
 

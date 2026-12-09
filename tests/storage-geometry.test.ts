@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { assetMetaFrom } from '../src/editor/assets/importAsset';
+import { statusOf } from '../src/editor/geometry/fingerprint';
 import { createElementNode, createEmptyProject, createTextNode } from '../src/editor/model/project';
 import { importProject, serializeProject } from '../src/editor/storage/projectIO';
-import { statusOf } from '../src/editor/geometry/fingerprint';
-import { assetMetaFrom } from '../src/editor/assets/importAsset';
 
 function projectWithContent() {
   const project = createEmptyProject('测试站');
@@ -37,10 +37,11 @@ describe('工程 JSON 往返', () => {
     expect(result).toMatchObject({ ok: false, code: 'E-DUP-PATH' });
   });
 
-  it('版本不匹配拒绝', () => {
+  it('来自更高版本的存档拒绝（迁移器只往下迁，不往上猜）', () => {
     const project = projectWithContent();
     const raw = serializeProject(project).replace('"schemaVersion": 1', '"schemaVersion": 2');
-    expect(importProject(raw)).toMatchObject({ ok: false, code: 'E-SCHEMA-VERSION' });
+    // P10 起：版本交给 storage/migrations 处理，高版本给的是更具体的 E-SCHEMA-NEWER
+    expect(importProject(raw)).toMatchObject({ ok: false, code: 'E-SCHEMA-NEWER' });
   });
 
   it('节点数超限拒绝', () => {

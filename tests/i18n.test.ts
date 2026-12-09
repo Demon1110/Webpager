@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { EditorApp } from '../src/editor/app';
 import { resolveEditorConfig } from '../src/editor/core/config';
 import { I18n } from '../src/editor/core/i18n';
-import { DEFAULT_MESSAGES } from '../src/editor/i18n/messages';
+import { EN_MESSAGES } from '../src/editor/i18n/locales/en';
+import { BUNDLED_LOCALES, DEFAULT_MESSAGES } from '../src/editor/i18n/messages';
 import { createEmptyProject } from '../src/editor/model/project';
 
 describe('I18n 内核', () => {
@@ -59,15 +60,20 @@ describe('I18n 内核', () => {
         typeof value === 'string' ? [`${prefix}${key}`] : keysOf(value, `${prefix}${key}.`)
       );
     const zh = new Set(keysOf(DEFAULT_MESSAGES['zh-CN']));
-    const en = new Set(keysOf(DEFAULT_MESSAGES['en-US']));
+    const en = new Set(keysOf(EN_MESSAGES));
     const missing = [...zh].filter((key) => !en.has(key));
     expect(missing).toEqual([]);
   });
 
   it('中文原文即键的界面文案能查到英文', () => {
-    const i18n = new I18n({ locale: 'en-US', messages: DEFAULT_MESSAGES });
+    const i18n = new I18n({ locale: 'en-US', messages: { ...DEFAULT_MESSAGES, 'en-US': EN_MESSAGES } });
     expect(i18n.t('删除节点')).toBe('Delete node');
     expect(i18n.t('节点数', { count: 3 })).toBe('3 nodes');
+  });
+
+  it('主包只带中文：英文靠 webpager/locales/en 单独引入', () => {
+    expect(BUNDLED_LOCALES).toEqual(['zh-CN']);
+    expect(DEFAULT_MESSAGES['en-US']).toBeUndefined();
   });
 
 });
@@ -82,7 +88,7 @@ describe('配置与界面', () => {
   it('EditorApp 跟随 locale 渲染，setLocale 后页签与图标按钮提示变英文', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const app = new EditorApp(host, createEmptyProject(), { locale: 'en-US' });
+    const app = new EditorApp(host, createEmptyProject(), { locale: 'en-US', messages: { 'en-US': EN_MESSAGES } });
     const tabText = () =>
       [...host.querySelectorAll<HTMLElement>('[data-insp-tab="element"]')].map((el) => el.textContent?.trim())[0];
     // 顶栏图标按钮只放图标，文案走 title / aria-label（`relabel()` 只刷新 aria-label 与 tip）

@@ -10,6 +10,7 @@
  */
 import type { ThemeScheme } from '../model/theme';
 import { cssEscape } from '../util/escape';
+import { patchCanvas, type CanvasPatchResult } from './canvasPatch';
 
 export interface CanvasStats {
   nodes: number;
@@ -65,8 +66,15 @@ export interface CanvasHost {
 export class CanvasView {
   /** 上一次真正写进画布的 HTML：结构没变就不重写 DOM，只补选中态 */
   private lastHtml: string | null = null;
+  /** 上一次增量更新的统计（调试 / e2e 断言用：能确认没走整块重建） */
+  private lastPatch: CanvasPatchResult | null = null;
 
   constructor(private readonly host: CanvasHost) {}
+
+  /** 最近一次更新的方式与命中数；首屏之前为 `null` */
+  getLastPatch(): CanvasPatchResult | null {
+    return this.lastPatch;
+  }
 
   /** 整块画布重绘：配色 → 档位 → HTML → 样式注入 → 选中态 → 统计 */
   render(): void {
@@ -80,7 +88,13 @@ export class CanvasView {
     // 选中态、统计这类变化不改结构：重写 innerHTML 会把滚动位置、正在编辑的
     // contenteditable 和动画状态一起清掉，闪一下还掉帧。结构相同就只换样式与选中。
     if (html !== this.lastHtml) {
-      canvas.innerHTML = html;
+      if (this.lastHtml === null) {
+        // 首屏：直接写，不用比
+        canvas.innerHTML = html;
+      } else {
+        // 后续更新：按 data-wp-id 对齐做增量，只写真正变了的节点
+        this.lastPatch = patchCanvas(canvas, html);
+      }
       this.lastHtml = html;
     } else {
       for (const el of Array.from(canvas.querySelectorAll('.wp-selected'))) el.classList.remove('wp-selected');

@@ -6,6 +6,7 @@ import { isValidSelector } from '../model/styleSheet';
 import type { Project } from '../model/types';
 import { isKnownCssProp, isValidCssValue } from '../style/cssProps';
 import { NODE_LIMIT, normalizePath, PROJECT_SIZE_BLOCK } from '../validate/validators';
+import { CURRENT_VERSION, migrateProject, SchemaMigrationError } from './migrations';
 
 /** 样式集只接受"安全选择器 + 已知属性 + 合法值"，挡住 CSS 注入 */
 function isValidRuleList(value: unknown): boolean {
@@ -21,7 +22,8 @@ function isValidRuleList(value: unknown): boolean {
   });
 }
 
-export const CURRENT_SCHEMA_VERSION = 1;
+/** 当前工程结构版本；真正的迁移逻辑在 `storage/migrations.ts` */
+export const CURRENT_SCHEMA_VERSION = CURRENT_VERSION;
 
 export type ImportResult =
   | { ok: true; project: Project }
@@ -56,11 +58,18 @@ export function importProject(raw: string): ImportResult {
     return { ok: false, code: 'E-STRUCTURE', message: '工程结构不合法' };
   }
 
-  const project = parsed as Project;
-  if (project.schemaVersion === undefined) project.schemaVersion = CURRENT_SCHEMA_VERSION;
-  if (project.schemaVersion !== CURRENT_SCHEMA_VERSION) {
-    return { ok: false, code: 'E-SCHEMA-VERSION', message: '工程版本不匹配' };
+  // 版本交给迁移器：v1 → v2 → … → 当前版本。比当前版本更高的存档明确拒绝，
+  // 不做「尽力打开」（丢字段比打不开更难排查）
+  let project: Project;
+  try {
+    project = migrateProject(parsed as Project);
+  } catch (error) {
+    if (error instanceof SchemaMigrationError) {
+      return { ok: false, code: error.code, message: error.message };
+    }
+    return { ok: false, code: 'E-SCHEMA-VERSION', message: '工程版本迁移失败' };
   }
+  project.schemaVersion = CURRENT_SCHEMA_VERSION;
 
   if (!Array.isArray(project.pages) || project.pages.length < 1 || project.pages.length > 3) {
     return { ok: false, code: 'E-STRUCTURE', message: '页面数量需在 1–3 之间' };

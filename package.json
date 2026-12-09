@@ -1,8 +1,8 @@
 {
   "name": "webpager",
-  "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
+  "license": "Apache-2.0",
   "description": "可视化页面搭建器内核：可嵌入任意前端的 Web 编辑器 lib",
   "main": "./dist-lib/webpager.umd.cjs",
   "module": "./dist-lib/webpager.js",
@@ -14,38 +14,96 @@
       "require": "./dist-lib/webpager.umd.cjs",
       "default": "./dist-lib/webpager.js"
     },
+    "./collab": {
+      "types": "./dist-lib/types/lib/collab.d.ts",
+      "import": "./dist-lib/collab.js",
+      "default": "./dist-lib/collab.js"
+    },
     "./style.css": "./dist-lib/webpager.css",
+    "./style/*.css": "./dist-lib/style/*.css",
+    "./react": {
+      "types": "./dist-lib/types/lib/adapters/react.d.ts",
+      "import": "./dist-lib/adapters/react.js",
+      "default": "./dist-lib/adapters/react.js"
+    },
+    "./vue": {
+      "types": "./dist-lib/types/lib/adapters/vue.d.ts",
+      "import": "./dist-lib/adapters/vue.js",
+      "default": "./dist-lib/adapters/vue.js"
+    },
+    "./element": {
+      "types": "./dist-lib/types/lib/adapters/customElement.d.ts",
+      "import": "./dist-lib/adapters/element.js",
+      "default": "./dist-lib/adapters/element.js"
+    },
+    "./locales/en": {
+      "types": "./dist-lib/types/lib/locales/en.d.ts",
+      "import": "./dist-lib/locales/en.js",
+      "default": "./dist-lib/locales/en.js"
+    },
     "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "vue": ">=3.2"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
   },
   "files": [
     "dist-lib",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "sideEffects": [
     "**/*.css"
   ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "keywords": [
     "page-builder",
     "web-editor",
     "visual-editor",
     "low-code",
-    "editor"
+    "editor",
+    "wysiwyg",
+    "tailwind"
   ],
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:lib": "node scripts/build-lib.mjs",
+    "build:lib": "node scripts/check-tokens.mjs && node scripts/check-layers.mjs && node scripts/build-lib.mjs",
+    "check:tokens": "node scripts/check-tokens.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "verify": "npm run typecheck && npm run test && npm run build:lib",
+    "verify:all": "npm run verify && npm run test:e2e",
+    "measure:css": "node scripts/measure-css.mjs && node scripts/measure-css-browser.mjs",
     "frag:new": "node scripts/frag-new.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.6.3",
     "vite": "^5.4.10",
-    "vitest": "^2.1.4"
+    "vitest": "^2.1.4",
+    "vue": "^3.5.47"
   }
 }

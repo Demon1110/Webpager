@@ -1,12 +1,14 @@
 /**
- * 编辑器外壳文案（zh-CN / en-US）。
+ * 编辑器外壳文案：**主包只带 `zh-CN`**。
  *
  * 只覆盖"编辑器 UI"：顶栏、页签、各面板标题、常用状态与提示。
  * 页面内容（用户搭的文字）不进 i18n——那是工程数据。
+ *
+ * 英文在 `./locales/en.ts`，以 `webpager/locales/en` 单独分发：
+ * 中文宿主不必为英文付体积，英文宿主显式注入即可（`messages: { 'en-US': EN_MESSAGES }`）。
  * 插件可以 `editor.i18n.addMessages('ja-JP', { … })` 自行扩语言。
  */
 import type { Messages } from '../core/i18n';
-import { EN_UI, EN_UI_MORE } from './en-ui';
 
 const zhCN: Messages = {
   header: {
@@ -100,98 +102,6 @@ const zhCN: Messages = {
   }
 };
 
-const enUS: Messages = {
-  header: {
-    undo: 'Undo',
-    redo: 'Redo',
-    clearPage: 'Clear page content',
-    clearConfirmTitle: 'Clear all content on this page?',
-    clearConfirmHint: 'You can restore it with Undo',
-    clearConfirmAction: 'Clear',
-    cancel: 'Cancel',
-    exportProject: 'Export project',
-    exportSite: 'Export site',
-    importProject: 'Import project',
-    pasteFragment: 'Paste snippet',
-    fingerprint: 'Fingerprint',
-    saved: 'Saved',
-    editing: 'Editing',
-    saving: 'Saving…',
-    memoryOnly: 'Memory only',
-    degraded: 'Saved · fallback copy',
-    saveFailed: 'Save failed · memory only'
-  },
-  rail: {
-    title: 'Snippets',
-    search: 'Search snippets',
-    searchPlaceholder: 'Search snippets…',
-    paste: 'Paste HTML as snippet',
-    panelsAria: 'Left panels'
-  },
-  layout: {
-    resizeRail: 'Resize left panel',
-    resizeRailHint: 'Drag to resize the left panel; arrow keys also work',
-    resizeInspector: 'Resize inspector',
-    resizeInspectorHint: 'Drag to resize the inspector; arrow keys also work'
-  },
-  tabs: {
-    page: 'Page',
-    theme: 'Theme',
-    element: 'Element',
-    props: 'Props',
-    aria: 'Inspector tabs'
-  },
-  tabHints: {
-    page: 'Title, path and site navigation',
-    theme: 'Global colors, body, headings, buttons and links',
-    element: 'Styles, classes and content of the selected node',
-    props: 'HTML attributes of the selected node: href, alt, data-*, aria-*'
-  },
-  section: {
-    nav: 'Site navigation',
-    pageSettings: 'Page settings',
-    styleSet: 'Style sheets',
-    styleSetCount: 'page {page} / global {global}',
-    layers: 'Layers',
-    classes: 'Classes · Tailwind',
-    css: 'Styles · CSS',
-    cssCount: '{count} set',
-    attrs: 'Attributes',
-    text: 'Text content',
-    fragmentParams: 'Fragment params',
-    fragmentEmpty: 'No params',
-    responsiveHidden: 'Responsive hidden',
-    quickStyle: 'Quick styles · spacing / radius / color',
-    image: 'Image',
-    motion: 'Entrance motion',
-    more: 'More',
-    customProps: 'Custom properties',
-    otherProps: 'Other properties',
-    inherited: 'inherited {value}'
-  },
-  theme: {
-    presets: 'Palettes',
-    scheme: 'Color scheme',
-    colors: 'Colors',
-    body: 'Body',
-    dark: 'Dark mode',
-    headings: 'Headings',
-    buttons: 'Buttons',
-    links: 'Links',
-    borders: 'Borders'
-  },
-  page: {
-    title: 'Page title',
-    path: 'Site path',
-    pages: '{count} pages',
-    delete: 'Delete page',
-    untitled: 'Untitled page'
-  },
-  status: {
-    ready: 'Ready'
-  }
-};
-
 /** 内置文案包；宿主可传自己的包覆盖同名键 */
 const zhUI: Messages = {
   片段参数数: '{count} 参数',
@@ -205,9 +115,10 @@ const zhUI: Messages = {
 };
 
 export const DEFAULT_MESSAGES: Record<string, Messages> = {
-  'zh-CN': { ...zhCN, ...zhUI },
-  // 英文 = 命名空间键（header.undo…）+ 原文键（删除节点…）两套
-  'en-US': { ...enUS, ...EN_UI, ...EN_UI_MORE }
+  'zh-CN': { ...zhCN, ...zhUI }
 };
 
 export const SUPPORTED_LOCALES = ['zh-CN', 'en-US'];
+
+/** 主包实际携带的语言包（其余靠 webpager/locales/* 或宿主的 messages 注入） */
+export const BUNDLED_LOCALES = ['zh-CN'];

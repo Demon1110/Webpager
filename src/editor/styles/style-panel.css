@@ -1,0 +1,509 @@
+/* 样式面板：CSS 原生属性、类名 token、站点主题、主题方案与样式集
+   ------------------------------------------------------------------
+   层：wp.style-panel（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.style-panel {
+  /* ---------- 样式面板（CSS 原生属性） ---------- */
+
+  .wp-css-panel {
+    gap: 8px;
+  }
+
+  .wp-css-group {
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: #fff;
+  }
+
+  .wp-css-group > summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--wp-fg);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .wp-css-group > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .wp-css-group > summary::before {
+    content: '▸';
+    color: var(--wp-muted-fg);
+    font-size: 10px;
+    transition: transform 150ms ease;
+  }
+
+  .wp-css-group[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  .wp-css-group[open] > summary {
+    border-bottom: 1px solid var(--wp-border-soft);
+  }
+
+  .wp-css-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--wp-primary);
+  }
+
+  .wp-css-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px 8px;
+  }
+
+  .wp-css-row {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    padding: 2px 4px;
+    border-radius: 6px;
+  }
+
+  .wp-css-row:hover {
+    background: var(--wp-muted);
+  }
+
+  .wp-css-row.is-set .wp-css-label {
+    color: var(--wp-primary);
+    font-weight: 700;
+  }
+
+  .wp-css-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--wp-muted-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wp-css-inherit {
+    color: #94a3b8;
+    font-size: 10px;
+  }
+
+  .wp-css-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .wp-css-input,
+  .wp-css-controls .wp-select {
+    min-height: 28px;
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .wp-css-input.is-invalid {
+    border-color: #dc2626;
+    background: #fef2f2;
+  }
+
+  .wp-css-color {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    flex: 0 0 auto;
+  }
+
+  .wp-css-reset {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wp-muted-fg);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .wp-css-reset:hover {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .wp-attr-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px;
+    font-size: 11.5px;
+    color: var(--wp-fg);
+  }
+
+  .wp-attr-add,
+  .wp-el-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+  }
+
+  /* 类名 token 面板：等宽 chips，未识别的标黄不标红（能生效才提示） */
+  .wp-class-panel {
+    display: grid;
+    gap: 8px;
+  }
+
+  .wp-token-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 168px;
+    overflow: auto;
+  }
+
+  .wp-token {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 3px 2px 7px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 6px;
+    background: #fff;
+    max-width: 100%;
+  }
+
+  .wp-token code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--wp-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wp-token[data-kind='unknown'] {
+    border-color: #f0c98a;
+    background: #fffaf2;
+  }
+
+  .wp-token[data-kind='unknown'] code {
+    color: #8a5a12;
+  }
+
+  .wp-token[data-kind='theme'] {
+    border-color: rgba(13, 148, 136, 0.35);
+    background: #f2fbf9;
+  }
+
+  .wp-token-x {
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--wp-muted);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .wp-token-x:hover {
+    background: #fdecec;
+    color: #b91c1c;
+  }
+
+  .wp-class-panel .wp-attr-add {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .wp-el-add {
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-top: 6px;
+  }
+
+  .wp-el-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .wp-el {
+    padding: 6px 4px;
+    border: 1px dashed var(--wp-border-soft);
+    border-radius: 7px;
+    background: #fff;
+    color: var(--wp-fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .wp-el:hover {
+    border-color: var(--wp-primary);
+    color: var(--wp-primary);
+  }
+
+  /* ---------- 站点主题面板（Global Styles） ---------- */
+  .wp-insp-theme {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wp-space-3);
+    padding: var(--wp-space-3) 0 var(--wp-space-6);
+  }
+
+  .wp-insp-empty {
+    padding: 18px 14px;
+  }
+
+  /* 属性页签：属性段自带内边距，容器只管把超长属性值断行 */
+  .wp-insp-props {
+    overflow-wrap: anywhere;
+  }
+
+  .wp-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--wp-space-2);
+  }
+
+  .wp-theme-swatch {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: var(--wp-radius-sm);
+    background: #fff;
+    transition: border-color 0.15s ease;
+  }
+
+  .wp-theme-swatch:hover {
+    border-color: var(--wp-border);
+  }
+
+  .wp-theme-chip {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+  }
+
+  .wp-theme-swatch-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .wp-theme-swatch-label {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--wp-fg);
+  }
+
+  /* 色卡里的行退化成「输入框 + 取色器」，不再占 label 那一列 */
+  .wp-theme-swatch .wp-css-row {
+    display: block;
+    padding: 0;
+    border-radius: 0;
+  }
+
+  .wp-theme-swatch .wp-css-row:hover {
+    background: transparent;
+  }
+
+  .wp-theme-swatch .wp-css-label,
+  .wp-theme-swatch .wp-css-reset {
+    display: none;
+  }
+
+  .wp-theme-swatch .wp-css-controls {
+    gap: 3px;
+  }
+
+  .wp-theme-swatch .wp-css-input {
+    min-height: 24px;
+    padding: 1px 6px;
+    font-family: var(--wp-mono);
+    font-size: 11px;
+  }
+
+  .wp-theme-swatch .wp-css-color {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+  }
+
+  .wp-theme-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 var(--wp-space-4) var(--wp-space-4);
+  }
+
+  .wp-theme-actions .wp-btn {
+    align-self: flex-start;
+  }
+
+  /* ---------- 主题方案 / 色彩模式 ---------- */
+  .wp-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .wp-preset {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 8px;
+    background: #fff;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .wp-preset:hover {
+    border-color: var(--wp-border);
+  }
+
+  .wp-preset.is-active {
+    border-color: var(--wp-primary);
+    box-shadow: inset 0 0 0 1px var(--wp-primary);
+  }
+
+  .wp-preset-dots {
+    display: flex;
+    gap: 3px;
+  }
+
+  .wp-preset-dots i {
+    display: block;
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+  }
+
+  .wp-preset-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .wp-preset-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wp-fg);
+  }
+
+  .wp-preset-note {
+    overflow: hidden;
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--wp-muted-fg);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wp-scheme-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--wp-muted);
+  }
+
+  .wp-scheme-opt {
+    padding: 6px 4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--wp-muted-fg);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .wp-scheme-opt:hover {
+    color: var(--wp-fg);
+  }
+
+  .wp-scheme-opt.is-active {
+    background: #fff;
+    color: var(--wp-fg);
+    font-weight: 700;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  }
+
+  /* 样式集：规则行 + 新增表单 */
+  .wp-rule-group-title {
+    margin: 10px 0 6px;
+    color: var(--wp-muted-fg);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
+
+  .wp-rule {
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 10px;
+    background: var(--wp-card);
+    padding: 6px 8px;
+    margin-bottom: 6px;
+  }
+
+  .wp-rule-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .wp-rule-selector {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--wp-mono);
+    font-size: 12px;
+  }
+
+  .wp-rule-decls {
+    width: 100%;
+    margin-top: 6px;
+    min-height: 56px;
+    font-family: var(--wp-mono);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .wp-rule-add {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--wp-border-soft);
+  }
+
+  .wp-rule-add .wp-btn {
+    justify-self: start;
+  }
+}

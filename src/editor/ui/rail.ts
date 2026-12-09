@@ -79,6 +79,38 @@ export function iconOf(group: string): string {
 export class RailView {
   constructor(private readonly host: RailHost) {}
 
+  /**
+   * 图标条的方向键导航（WAI-ARIA tablist 模式）。
+   *
+   * `role="tablist"` + `aria-selected` 只解决了「读屏能念出是第几个页签」，
+   * 键盘用户还得能用 ↑↓ / Home / End 在页签之间走。这里按 ARIA「自动激活」变体：
+   * 焦点移过去就切面板，省一次回车。
+   *
+   * 绑定挂在容器上（容器不随重绘更换），所以只绑一次。
+   */
+  bindTabKeys(activate: (panelId: string) => void): void {
+    const tabs = this.must(this.host.root(), '#wp-rail-tabs');
+    if (tabs.dataset.wpKeys === 'on') return;
+    tabs.dataset.wpKeys = 'on';
+    tabs.addEventListener('keydown', (event) => {
+      const buttons = Array.from(tabs.querySelectorAll<HTMLElement>('[data-panel-tab]'));
+      if (!buttons.length) return;
+      const current = buttons.indexOf((event.target as HTMLElement).closest<HTMLElement>('[data-panel-tab]')!);
+      if (current < 0) return;
+      let next: number | null = null;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      const id = buttons[next].dataset.panelTab!;
+      // 重绘后旧按钮会消失，所以先切面板、再按 id 找回新按钮聚焦
+      activate(id);
+      this.host.root().querySelector<HTMLElement>(`[data-panel-tab="${id}"]`)?.focus();
+    });
+  }
+
   /** 整栏重绘：图标条 + 当前面板 + 插槽 */
   render(): void {
     const host = this.host;
@@ -101,7 +133,7 @@ export class RailView {
         const label = host.t(panel.label);
         return `<button class="wp-rail-tab${active ? ' is-active' : ''}" type="button" role="tab" data-panel-tab="${escapeAttr(
           panel.id
-        )}" aria-selected="${active}" aria-controls="wp-frag-list" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">
+        )}" aria-selected="${active}" aria-controls="wp-frag-list" tabindex="${active ? '0' : '-1'}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">
           <span class="wp-rail-tab-ico" aria-hidden="true">${
             panel.icon ? panel.icon : `<span class="wp-rail-tab-dot">${escapeHtml(label.slice(0, 1))}</span>`
           }</span>

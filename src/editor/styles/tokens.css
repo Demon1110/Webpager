@@ -1,0 +1,68 @@
+/* Webpager 设计令牌（Design Tokens）
+   ------------------------------------------------------------------
+   这份文件只放 CSS 自定义属性：颜色、间距、圆角、字体、布局尺寸。
+   所有 `--wp-*` 变量都定义在 `:root` 与 `.wp-app` 两处：
+   - `:root` 让弹窗/抽屉这类挂在 portal 上、脱离 `.wp-app` 子树的浮层也能取到值；
+   - `.wp-app` 让宿主可以在自己的容器上覆盖（`.wp-app` 的作用域比 `:root` 更近）。
+
+   覆盖方式（三选一，优先级递增）：
+   1. 宿主全局 CSS：`:root { --wp-primary: #e11d48; }`
+   2. 宿主容器：`.my-editor-host .wp-app { --wp-primary: #e11d48; }`
+   3. JS：`applyTheme(app.el, { '--wp-primary': '#e11d48' })`
+
+   【为什么不分文件按需加载】各特性模块的选择器是交错的、共用同一组基础规则，
+   物理拆分后 `@import` 顺序一变就可能翻车（详见 docs/arch/2026-12-08-lib-and-patterns.md ADR-006）。
+   按需的粒度做成「令牌层可单独覆盖」+「宿主只引 tokens.css 也能拿到完整变量表」。 */
+
+@layer wp.tokens {
+  :root,
+  .wp-app {
+    /* 品牌色 */
+    --wp-primary: #0f766e;
+    --wp-primary-strong: #115e59;
+    --wp-on-primary: #ffffff;
+    --wp-secondary: #14b8a6;
+    --wp-accent: #ea580c;
+
+    /* 中性色 */
+    --wp-bg: #f0fdfa;
+    --wp-fg: #134e4a;
+    --wp-card: #ffffff;
+    --wp-muted: #e8f1f4;
+    --wp-muted-fg: #475569;
+    --wp-border: #99f6e4;
+    --wp-border-soft: #e2e8f0;
+
+    /* 语义色 */
+    --wp-danger: #dc2626;
+    --wp-warn: #b45309;
+    --wp-ring: #0f766e;
+
+    /* 间距刻度（4 的倍数） */
+    --wp-space-1: 4px;
+    --wp-space-2: 8px;
+    --wp-space-3: 12px;
+    --wp-space-4: 16px;
+    --wp-space-5: 24px;
+    --wp-space-6: 32px;
+
+    /* 圆角 */
+    --wp-radius-no: 0px;
+    --wp-radius-sm: 6px;
+    --wp-radius: 10px;
+    --wp-radius-lg: 14px;
+
+    /* 字体：纯系统栈，不依赖任何网络字体（内网 / 离线环境不会静默退化）。
+       想用品牌字体就在宿主侧覆盖 --wp-font，别改这份默认值。 */
+    --wp-font: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    --wp-mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas, monospace;
+
+    /* 布局尺寸 */
+    --wp-header-h: 56px;
+    --wp-rail-w: 264px;
+    --wp-inspector-w: 320px;
+
+    /* 宿主可覆盖：嵌进固定高度容器时设 `--wp-app-height: 640px` */
+    --wp-app-height: 100dvh;
+  }
+}

@@ -15,6 +15,7 @@
 export { EditorApp, mountEditor, type CommitOptions, type EditorEventMap } from '../editor/app';
 export { createEditor, type CreateEditorOptions, type EditorInstance } from './createEditor';
 export { editorStyleText, injectEditorStyles, removeEditorStyles } from './styles';
+export { assertSupported, getSupportReport, isSupported, type SupportReport } from './support';
 
 // ---------- 2. 扩展点 ----------
 export { type CommandDefinition } from '../editor/core/commands';
@@ -63,7 +64,24 @@ export {
 } from '../editor/core/decorators';
 export { guardEditor, readonlyView } from '../editor/core/editorProxy';
 
+// ---------- 6. 框架适配 ----------
+/** 框架无关的控制器：React/Vue 之外（Svelte、Solid、原生）用它接线，省得自己管 attach/detach */
+export { createEditorController, type EditorController, type EditorControllerOptions } from './adapters/controller';
+
+// ---------- 7. 主题 / 设计令牌 ----------
+export {
+    applyTheme, listTokens, normalizeOverrides, readTheme, resetTheme, TOKENS, tokensToCss,
+    type ThemeOverrides, type TokenMeta
+} from './theme';
+
 /** 运行时版本号（构建时由 vite 注入，见 vite.lib.config.ts 的 define） */
 export const VERSION = __WP_VERSION__;
+
+// ---------- 8. 协作（CRDT） ----------
+/**
+ * CRDT 内核**不**从主入口导出：它约 17KB，不用协作的宿主不该付这份下载成本。
+ * 需要两端同时编辑时用子入口 `webpager/collab`（见 `src/lib/collab.ts`）；
+ * 编辑器侧只需要 `editor.attachCrdt(sync)` 与 `editor.applyRemoteProject(project)` 两个方法。
+ */
 
 declare const __WP_VERSION__: string;

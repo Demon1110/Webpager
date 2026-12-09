@@ -149,9 +149,13 @@ describe('文件体积预算', () => {
     // P7 lib 化：+9（`mode` 状态机字段 / 初始化 / commit·undo·redo 三处写守卫，
 // 以及给宿主容器补 `.wp-app` 类——样式全挂在它上面，不能让宿主去猜）。
     // 这一笔是「对外发 lib」的必要成本：只读与预览模式必须在内核一层拦住写，不能靠宿主盖 CSS。
-    'editor/app.ts': 5159,
-    // 页面与图层左栏 + 页面设置抽屉样式
-    'editor/styles/editor.css': 3300,
+    // P12 CSS 分层：+2（injectBaseCss 把注入的 preflight 包进 `wp.preflight` 层，
+    // 否则无层 preflight 会反压所有分层规则）
+    // P13 协作：+37（attachCrdt / applyRemoteProject / crdt 字段与注释）
+    'editor/app.ts': 5198,
+    // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
+    // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
+    'editor/styles/editor.css': 40,
     // P5 批 3 之后：取值刻度 / 整类规则 / 变体表搬进同目录，runtime.ts 只留解析与生成
     'editor/tailwind/runtime.ts': 548,
     'editor/tailwind/exact.ts': 382,

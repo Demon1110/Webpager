@@ -1,0 +1,269 @@
+/* 横切反馈：受限模式提示条、拖拽幽灵与插入线、图片更换弹窗、空列落点
+   ------------------------------------------------------------------
+   层：wp.feedback（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.feedback {
+  /* ---------- 受限模式（§6.3） ---------- */
+  .wp-runtime-banner {
+    position: fixed;
+    top: var(--wp-header-h);
+    left: 0;
+    right: 0;
+    z-index: 60;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 7px var(--wp-space-4);
+    font-size: 12px;
+    line-height: 1.5;
+    color: #5b3a05;
+    background: #fdf3d7;
+    border-bottom: 1px solid #e8d089;
+  }
+
+  .wp-runtime-banner strong {
+    flex: none;
+    font-weight: 700;
+    color: #8a5a00;
+  }
+
+  .wp-runtime-banner span {
+    min-width: 0;
+  }
+
+  .wp-notice {
+    margin: 0 0 var(--wp-space-3);
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid #e8d089;
+    background: #fdf3d7;
+    color: #5b3a05;
+    font-size: 12px;
+    line-height: 1.6;
+    display: grid;
+    gap: 8px;
+  }
+
+  .wp-notice strong {
+    color: #8a5a00;
+    font-size: 12.5px;
+  }
+
+  .wp-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .wp-notice-actions .wp-btn--sm {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  /* ------------------------------------------------------------ 拖拽视觉反馈 */
+  body.wp-is-dragging,
+  body.wp-is-dragging * {
+    cursor: grabbing !important;
+  }
+
+  .wp-drag-ghost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 200px;
+    padding: 7px 11px 7px 8px;
+    border: 1px solid rgba(13, 148, 136, 0.35);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+    color: var(--wp-fg);
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .wp-drag-ghost-ico {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    color: var(--wp-primary);
+  }
+
+  .wp-drag-ghost-ico svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .wp-drag-ghost-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wp-drag-trail {
+    position: fixed;
+    z-index: 9996;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--wp-primary);
+    pointer-events: none;
+    animation: wp-trail-fade 500ms ease-out forwards;
+  }
+
+  @keyframes wp-trail-fade {
+    from {
+      opacity: 0.4;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.3);
+    }
+  }
+
+  .wp-drop-highlight {
+    position: fixed;
+    z-index: 9997;
+    border: 1.5px solid var(--wp-primary);
+    border-radius: 3px;
+    background: rgba(13, 148, 136, 0.06);
+    box-shadow: inset 0 0 0 1px rgba(13, 148, 136, 0.12);
+    pointer-events: none;
+  }
+
+  .wp-drop-tag {
+    position: absolute;
+    left: -1.5px;
+    top: -12px;
+    padding: 1px 6px;
+    border-radius: 3px 3px 3px 0;
+    background: var(--wp-primary);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .wp-drop-line {
+    position: fixed;
+    z-index: 9999;
+    height: 3px;
+    margin-top: -1.5px;
+    border-radius: 2px;
+    background: var(--wp-primary);
+    box-shadow: 0 0 0 1px rgba(13, 148, 136, 0.18), 0 1px 4px rgba(13, 148, 136, 0.28);
+    pointer-events: none;
+  }
+
+  .wp-drop-dot {
+    position: absolute;
+    left: -3px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    margin-top: -3.5px;
+    border-radius: 50%;
+    background: var(--wp-primary);
+    box-shadow: 0 0 0 2px #fff;
+  }
+
+  .wp-drop-dot--end {
+    left: auto;
+    right: -3px;
+  }
+
+  /* 图片更换弹窗：上传 + 素材网格 */
+  .wp-img-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 320px;
+  }
+
+  .wp-img-picker-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .wp-img-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .wp-img-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid var(--wp-border-soft);
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+    text-align: left;
+  }
+
+  .wp-img-pick:hover,
+  .wp-img-pick:focus-visible {
+    border-color: var(--wp-primary);
+    box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.12);
+    outline: none;
+  }
+
+  .wp-img-pick-thumb {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 4 / 3;
+    border-radius: 6px;
+    background: #f1f5f4;
+    overflow: hidden;
+    color: var(--wp-muted-fg);
+  }
+
+  .wp-img-pick-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .wp-img-pick-name {
+    font-size: 11px;
+    color: var(--wp-muted-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* 空列在画布里给一个可见的落点，避免 Columns 插进来后整块 0 高 */
+  .wp-canvas .wp-col:empty {
+    min-height: 96px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 8px;
+    background: rgba(148, 163, 184, 0.08);
+  }
+
+  .wp-canvas .wp-col:empty::after {
+    content: "拖入组件";
+    display: grid;
+    place-items: center;
+    min-height: 96px;
+    font-size: 11px;
+    color: #94a3b8;
+    letter-spacing: 0.04em;
+  }
+}

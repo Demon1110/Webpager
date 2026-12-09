@@ -1,0 +1,196 @@
+/**
+ * `Patch` / `Command` → CRDT 操作。
+ *
+ * 这是「单机 patch 栈」和「可合并内核」之间的翻译层：patch 里的 `path` / `index` 是**本机位置**，
+ * 换成本机此刻能算出的顺序键 + 稳定 id。翻译完这条命令就与「谁先到」无关了。
+ *
+ * 三条实现细节值得记住：
+ * - `insert` 用 `ordAt` 在相邻两个兄弟之间取键，所以并发插到同一位置也不会错位（同 ord 由 id 决胜）；
+ * - `replace` 走「结构对齐」而不是「整块重写」，否则会被判成一次大范围 LWW；
+ * - `remove` 只写墓碑，子树靠「墓碑父节点不可达」自然消失（不做级联墓碑，省 op 数量）。
+ */
+import type { Command, Patch } from '../commands/patch';
+import { resolvePath } from '../model/project';
+import type { Node, Project } from '../model/types';
+import type { CollabDoc, CrdtOp } from './doc';
+import { ordAt, ordBetween } from './order';
+import { fieldsOfNode, projectFromDoc } from './projectSync';
+
+const slotKeyOf = (slot?: string): string => (slot ? `slot:${slot}` : 'children');
+
+function resolveContainer(project: Project, pageId: string, path: string[]): Node | null {
+  const page = project.pages.find((entry) => entry.id === pageId);
+  if (!page) return null;
+  return resolvePath(page.root, path);
+}
+
+/** 取某个容器列表里第 index 个节点（move 的 before 快照只有位置，没有 id） */
+function childAt(
+  project: Project,
+  pageId: string,
+  parentId: string,
+  slot: string | undefined,
+  index: number
+): Node | null {
+  const page = project.pages.find((entry) => entry.id === pageId);
+  if (!page) return null;
+  const container = findNodeById(page.root, parentId);
+  if (!container || container.kind === 'text') return null;
+  const list = slot ? container.slots?.[slot] : container.children;
+  return list?.[index] ?? null;
+}
+
+function findNodeById(node: Node, id: string): Node | null {
+  if (node.id === id) return node;
+  if (node.kind === 'text') return null;
+  for (const child of node.children ?? []) {
+    const hit = findNodeById(child, id);
+    if (hit) return hit;
+  }
+  for (const list of Object.values(node.slots ?? {})) {
+    for (const child of list) {
+      const hit = findNodeById(child, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** 目标列表里「第 index 位」该用的顺序键（`excludeId` 用于 move：自己不算自己的邻居） */
+function ordForIndex(doc: CollabDoc, parent: string, slot: string, index: number, excludeId?: string): string {
+  const ords = doc
+    .childrenOf(parent, slot)
+    .filter((view) => view.id !== excludeId)
+    .map((view) => view.place!.ord);
+  return ordAt(ords, index);
+}
+
+/** 新子树整块写入（insert 用；子节点顺序是新分配的，不需要对齐旧状态） */
+function writeSubtree(doc: CollabDoc, node: Node, parent: string, slot: string, ord: string): CrdtOp[] {
+  const ops: CrdtOp[] = [doc.putNode(node.id, { place: { parent, slot, ord }, fields: fieldsOfNode(node) })];
+  if (node.kind === 'text') return ops;
+  let previous: string | null = null;
+  for (const child of node.children ?? []) {
+    previous = ordBetween(previous, null);
+    ops.push(...writeSubtree(doc, child, node.id, 'children', previous));
+  }
+  for (const [name, list] of Object.entries(node.slots ?? {})) {
+    previous = null;
+    for (const child of list) {
+      previous = ordBetween(previous, null);
+      ops.push(...writeSubtree(doc, child, node.id, `slot:${name}`, previous));
+    }
+  }
+  return ops;
+}
+
+/** 让内核里某个列表与给定的节点数组对齐：多的删、少的补、顺序按数组来 */
+function reconcileList(doc: CollabDoc, parent: string, slot: string, list: Node[] | null): CrdtOp[] {
+  const ops: CrdtOp[] = [];
+  const existing = doc.childrenOf(parent, slot);
+  const wanted = new Set((list ?? []).map((node) => node.id));
+  for (const view of existing) {
+    if (!wanted.has(view.id)) ops.push(doc.deleteNode(view.id));
+  }
+
+  let previous: string | null = null;
+  for (const child of list ?? []) {
+    const known = existing.find((view) => view.id === child.id)?.place;
+    let ord: string = known ? known.ord : ordBetween(previous, null);
+    if (previous !== null && ord <= previous) ord = ordBetween(previous, null);
+    ops.push(...reconcileSubtree(doc, child, parent, slot, ord));
+    previous = ord;
+  }
+  return ops;
+}
+
+/** 已存在的节点被替换时用：字段按字段更新 + 子结构对齐 */
+function reconcileSubtree(doc: CollabDoc, node: Node, parent: string, slot: string, ord: string): CrdtOp[] {
+  const ops: CrdtOp[] = [doc.putNode(node.id, { place: { parent, slot, ord }, fields: fieldsOfNode(node) })];
+  if (node.kind === 'text') return ops;
+  ops.push(...reconcileList(doc, node.id, 'children', node.children));
+  for (const [name, list] of Object.entries(node.slots ?? {})) {
+    ops.push(...reconcileList(doc, node.id, `slot:${name}`, list));
+  }
+  return ops;
+}
+
+/** 单条 patch → 操作。无法定位（例如容器已被删）时返回空数组，调用方按「这条 patch 不参与合并」处理 */
+export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, patch: Patch): CrdtOp[] {
+  if (patch.op === 'styles') {
+    const after = patch.stylesAfter;
+    if (!after) return [];
+    const ops: CrdtOp[] = [];
+    if (after.page) ops.push(doc.putNode(pageId, { fields: { 'page.styles': after.page } }));
+    if (after.global) ops.push(doc.putMeta('project.globalStyles', after.global));
+    return ops;
+  }
+
+  if (patch.op === 'insert') {
+    const container = resolveContainer(project, pageId, patch.path);
+    const after = patch.after;
+    if (!container || !after || 'parentId' in after) return [];
+    const slot = slotKeyOf(patch.slot);
+    const ops: CrdtOp[] = [];
+    if (patch.slot) {
+      // 容器第一次被写进这个插槽：把插槽名补进字段，否则还原时不知道该读哪个列表
+      const names = new Set<string>(
+        Array.isArray((doc.fieldsOf(container.id) as Record<string, unknown>).slots)
+          ? ((doc.fieldsOf(container.id) as Record<string, unknown>).slots as string[])
+          : []
+      );
+      if (!names.has(patch.slot)) {
+        names.add(patch.slot);
+        ops.push(doc.putNode(container.id, { fields: { slots: [...names] } }));
+      }
+    }
+    const index = patch.index === undefined ? doc.childrenOf(container.id, slot).length : patch.index;
+    ops.push(...writeSubtree(doc, after, container.id, slot, ordForIndex(doc, container.id, slot, index)));
+    return ops;
+  }
+
+  if (patch.op === 'move') {
+    const container = resolveContainer(project, pageId, patch.path);
+    if (!container) return [];
+    // 被移动的节点是谁？`path` 指的是**目标容器**，所以要从 before 的位置快照里读。
+    // 拿不到就退回 `path` 末段（patch.ts 也这么做，保持两边口径一致）。
+    const before = patch.before;
+    let nodeId: string | undefined;
+    if (before && 'parentId' in before) {
+      nodeId = childAt(project, pageId, before.parentId, patch.fromSlot, before.index)?.id;
+    }
+    nodeId ??= patch.path.at(-1);
+    if (!nodeId) return [];
+    const slot = slotKeyOf(patch.slot);
+    const target = patch.after && 'index' in patch.after ? patch.after.index : (patch.index ?? 0);
+    return [doc.putNode(nodeId, { place: { parent: container.id, slot, ord: ordForIndex(doc, container.id, slot, target, nodeId) } })];
+  }
+
+  const nodeId = patch.path.at(-1);
+  if (!nodeId) return [];
+
+  if (patch.op === 'remove') return [doc.deleteNode(nodeId)];
+
+  const after = patch.after;
+  if (!after || 'parentId' in after) return [];
+  const place = doc.placeOf(nodeId);
+  if (place) return reconcileSubtree(doc, after, place.parent, place.slot, place.ord);
+  // 内核里没有这个节点（例如一端从旧快照接入）：退回「插到页根末尾」
+  const page = project.pages.find((entry) => entry.id === pageId);
+  const parent = page?.root.id;
+  if (!parent) return [];
+  return reconcileSubtree(doc, after, parent, 'children', ordForIndex(doc, parent, 'children', Number.MAX_SAFE_INTEGER));
+}
+
+/** 一整条命令 → 操作列表（按 patch 顺序，保证同一命令内部的因果顺序） */
+export function opsFromCommand(doc: CollabDoc, project: Project, pageId: string, command: Command): CrdtOp[] {
+  const ops: CrdtOp[] = [];
+  let cursor = project;
+  for (const patch of command.patches) {
+    ops.push(...opsFromPatch(doc, cursor, pageId, patch));
+    // 同一命令的多条 patch 是**先后**语义：后一条的路径依赖前一条的结果，
+    // 所以每条之后都用内核视图重建一次 project 作为下一条的定位依据。
+    cursor = projectFromDoc(doc);
+  }
+  return ops;
+}

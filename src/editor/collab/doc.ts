@@ -1,0 +1,352 @@
+/**
+ * 协作内核：一棵可合并的节点树（CRDT）。
+ *
+ * ## 为什么是这套形状
+ *
+ * 现有的 `Patch` 带的是「本机路径 + 快照」，两端同时改同一棵子树必然覆盖（见 `core/sync.ts` 的说明）。
+ * 这里换成三件东西，每一件都只依赖「操作本身」，不依赖到达顺序：
+ *
+ * 1. **位置换成顺序键**（`order.ts`）：兄弟按 `(ord, id)` 排，插入只是「在两个键之间取一个键」，
+ *    与先后无关，所以两端同时插到同一缝隙也不会错位（同 ord 时由 id 决定谁前谁后）。
+ * 2. **字段各自 LWW**：每个字段（含 `attrs.x` / `props.x` / `inlineStyle.x`）是一个带 `(clock, replica)`
+ *    戳的寄存器。A 改文字、B 改类名不会互相吃掉 —— 这是「按字段合并」而不是「按节点合并」。
+ * 3. **删除是墓碑**：`alive = false` 也是一个 LWW 值，所以「删了又插回来」按时间戳决胜负，
+ *    不会出现「先删后插的设备把节点弄丢」。
+ *
+ * ## 收敛性
+ *
+ * 所有合并都是「取 `(clock, replica)` 更大的那个」，这是个全序，且与调用顺序无关；
+ * 顺序键的生成是纯函数。于是：**同一组操作，任意投递顺序、任意重复投递，`view()` 结果逐字节相同。**
+ * 这条性质有单测直接验（`tests/collab-crdt.test.ts` 的收敛矩阵）。
+ *
+ * ## 不做什么
+ *
+ * 不做富文本的字符级合并（`text` 整体是一个 LWW 寄存器，两人同时改同一段文字是后到者胜），
+ * 不做撤销语义（撤销在本地命令栈，不进 CRDT），不做垃圾回收（墓碑永远留着，体积随编辑量增长）。
+ */
+
+export interface Stamp {
+  /** Lamport 计数：本地每写一次 +1，收到更大的就对齐上去 */
+  clock: number;
+  /** 端 id，clock 相同时用它决胜负，保证全序 */
+  replica: string;
+}
+
+export interface Place {
+  /** 父节点 id；`ROOT` 表示文档根（页面列表） */
+  parent: string;
+  /** 父节点里的哪个列表：`children` 或某个插槽名；页面用 `pages` */
+  slot: string;
+  /** 顺序键，见 `order.ts` */
+  ord: string;
+}
+
+export type CrdtOp =
+  | {
+      kind: 'node';
+      id: string;
+      stamp: Stamp;
+      place?: Place;
+      /** 字段增量：只带改到的键，值可以是任意可 JSON 化数据 */
+      fields?: Record<string, unknown>;
+      /** false = 墓碑；true = 复活 */
+      alive?: boolean;
+    }
+  | { kind: 'meta'; key: string; stamp: Stamp; value: unknown };
+
+interface Lww<T> {
+  value: T;
+  stamp: Stamp;
+}
+
+interface NodeRecord {
+  id: string;
+  place: Lww<Place> | null;
+  fields: Map<string, Lww<unknown>>;
+  alive: Lww<boolean>;
+}
+
+export interface NodeView {
+  id: string;
+  place: Place | null;
+  fields: Record<string, unknown>;
+  alive: boolean;
+}
+
+export interface DocView {
+  nodes: NodeView[];
+  meta: Record<string, unknown>;
+}
+
+/** 一次 `apply` 造成的变更（增量投影靠它判断哪些子树脏了） */
+export interface DocChange {
+  /** 字段/位置/存活状态发生变化的节点 id */
+  ids: string[];
+  /** 位置变化时**旧父节点**的 id：移动/删除后旧父的 children 数组也要重建 */
+  formerParents: string[];
+  /** 文档级字段是否有变化 */
+  meta: boolean;
+}
+
+export const ROOT = 'ROOT';
+
+/** 全序比较：clock 大者新；同 clock 时 replica 字典序大者新 */
+export function stampNewer(left: Stamp, right: Stamp | undefined | null): boolean {
+  if (!right) return true;
+  if (left.clock !== right.clock) return left.clock > right.clock;
+  return left.replica > right.replica;
+}
+
+function ensureRecord(nodes: Map<string, NodeRecord>, id: string): NodeRecord {
+  let record = nodes.get(id);
+  if (!record) {
+    record = { id, place: null, fields: new Map(), alive: { value: true, stamp: { clock: 0, replica: '' } } };
+    nodes.set(id, record);
+  }
+  return record;
+}
+
+export class CollabDoc {
+  private clock = 0;
+  private readonly nodes = new Map<string, NodeRecord>();
+  private readonly meta = new Map<string, Lww<unknown>>();
+  /** 已应用操作的指纹，用于「重复投递直接丢弃」的快速判断（正确性不依赖它） */
+  private readonly seen = new Set<string>();
+  /**
+   * 父 → 槽位 → 子 id 的反向索引。
+   *
+   * 没有它时 `childrenOf` 每次都要遍历全表：重建一棵 N 节点的工程就是 O(N²)，
+   * 几十万节点的工程光「按父找子」就能卡住主线程。索引只在 `place` 真的变化时维护，
+   * 且**不参与正确性判断**——`childrenOf` 仍会按 `place` 复核一次，索引坏了只会变慢不会出错。
+   */
+  private readonly childIndex = new Map<string, Map<string, Set<string>>>();
+  private readonly listeners = new Set<(change: DocChange) => void>();
+
+  constructor(readonly replica: string) {
+    if (!replica) throw new Error('CollabDoc: replica 不能为空（它参与 LWW 决胜）');
+  }
+
+  /** 订阅变更（增量投影用）。返回取消订阅函数 */
+  subscribe(listener: (change: DocChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** 本地写操作要用的戳：本地时钟 +1 */
+  stamp(): Stamp {
+    this.clock += 1;
+    return { clock: this.clock, replica: this.replica };
+  }
+
+  /** 收到远端戳后把本地时钟抬到不低于它 */
+  observe(stamp: Stamp): void {
+    if (stamp.clock > this.clock) this.clock = stamp.clock;
+  }
+
+  get lamport(): number {
+    return this.clock;
+  }
+
+  // ---------- 本地写入（返回 op，调用方拿去广播） ----------
+
+  putNode(
+    id: string,
+    input: { place?: Place; fields?: Record<string, unknown>; alive?: boolean }
+  ): CrdtOp {
+    const op: CrdtOp = { kind: 'node', id, stamp: this.stamp() };
+    if (input.place) op.place = input.place;
+    if (input.fields && Object.keys(input.fields).length > 0) op.fields = input.fields;
+    // true 也要带上：复活是显式写 alive=true，不能靠「没写」隐式表达
+    if (typeof input.alive === 'boolean') op.alive = input.alive;
+    this.apply(op);
+    return op;
+  }
+
+  deleteNode(id: string): CrdtOp {
+    const op: CrdtOp = { kind: 'node', id, stamp: this.stamp(), alive: false };
+    this.apply(op);
+    return op;
+  }
+
+  putMeta(key: string, value: unknown): CrdtOp {
+    const op: CrdtOp = { kind: 'meta', key, stamp: this.stamp(), value };
+    this.apply(op);
+    return op;
+  }
+
+  // ---------- 合并远端 ----------
+
+  /** 返回是否真的改变了状态（幂等：重复投递第二次返回 false） */
+  apply(op: CrdtOp): boolean {
+    if (!op || typeof op !== 'object') return false;
+    this.observe(op.stamp);
+    const fingerprint = opFingerprint(op);
+    if (this.seen.has(fingerprint)) return false;
+    this.seen.add(fingerprint);
+
+    if (op.kind === 'meta') {
+      const current = this.meta.get(op.key);
+      if (!stampNewer(op.stamp, current?.stamp)) return false;
+      this.meta.set(op.key, { value: op.value, stamp: op.stamp });
+      this.emit({ ids: [], formerParents: [], meta: true });
+      return true;
+    }
+
+    const record = ensureRecord(this.nodes, op.id);
+    let changed = false;
+    const formerParents: string[] = [];
+    if (op.place && stampNewer(op.stamp, record.place?.stamp)) {
+      const old = record.place?.value;
+      if (old) {
+        this.unindex(op.id, old);
+        if (old.parent !== op.place.parent || old.slot !== op.place.slot) formerParents.push(old.parent);
+      }
+      record.place = { value: op.place, stamp: op.stamp };
+      this.index(op.id, op.place);
+      changed = true;
+    }
+    if (op.fields) {
+      for (const [key, value] of Object.entries(op.fields)) {
+        const current = record.fields.get(key);
+        if (!stampNewer(op.stamp, current?.stamp)) continue;
+        record.fields.set(key, { value, stamp: op.stamp });
+        changed = true;
+      }
+    }
+    if (typeof op.alive === 'boolean' && stampNewer(op.stamp, record.alive.stamp)) {
+      record.alive = { value: op.alive, stamp: op.stamp };
+      changed = true;
+    }
+    if (changed) this.emit({ ids: [op.id], formerParents, meta: false });
+    return changed;
+  }
+
+  private emit(change: DocChange): void {
+    for (const listener of this.listeners) listener(change);
+  }
+
+  private index(id: string, place: Place): void {
+    let slots = this.childIndex.get(place.parent);
+    if (!slots) {
+      slots = new Map();
+      this.childIndex.set(place.parent, slots);
+    }
+    let bucket = slots.get(place.slot);
+    if (!bucket) {
+      bucket = new Set();
+      slots.set(place.slot, bucket);
+    }
+    bucket.add(id);
+  }
+
+  private unindex(id: string, place: Place): void {
+    const bucket = this.childIndex.get(place.parent)?.get(place.slot);
+    bucket?.delete(id);
+  }
+
+  /** 应用一批，返回真正生效的条数 */
+  applyAll(ops: CrdtOp[]): number {
+    let applied = 0;
+    for (const op of ops) if (this.apply(op)) applied += 1;
+    return applied;
+  }
+
+  // ---------- 读 ----------
+
+  has(id: string): boolean {
+    return this.nodes.has(id);
+  }
+
+  isAlive(id: string): boolean {
+    const record = this.nodes.get(id);
+    if (!record) return false;
+    // 没写过的节点按「活着」处理；真正删除一定会写 alive=false 且盖过旧戳
+    return record.alive.value !== false;
+  }
+
+  placeOf(id: string): Place | null {
+    return this.nodes.get(id)?.place?.value ?? null;
+  }
+
+  fieldsOf(id: string): Record<string, unknown> {
+    const record = this.nodes.get(id);
+    if (!record) return {};
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of record.fields) out[key] = entry.value;
+    return out;
+  }
+
+  /** 某个列表下的直接子节点，按 `(ord, id)` 排好；墓碑被过滤 */
+  childrenOf(parent: string, slot: string): NodeView[] {
+    const out: NodeView[] = [];
+    const bucket = this.childIndex.get(parent)?.get(slot);
+    if (bucket) {
+      for (const id of bucket) {
+        const record = this.nodes.get(id);
+        if (!record || record.alive.value === false) continue;
+        const place = record.place?.value;
+        // 拿 place 复核一次：索引只做加速，判断仍以 place 为准
+        if (!place || place.parent !== parent || place.slot !== slot) continue;
+        out.push({ id, place, fields: this.fieldsOf(id), alive: true });
+      }
+    }
+    out.sort((left, right) => {
+      const lo = left.place?.ord ?? '';
+      const ro = right.place?.ord ?? '';
+      if (lo !== ro) return lo < ro ? -1 : 1;
+      return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+    });
+    return out;
+  }
+
+  /** 当前全量视图。节点按 id 排序，保证「同一组操作 → 同一个视图」可逐字节比较 */
+  view(): DocView {
+    const nodes: NodeView[] = [...this.nodes.keys()]
+      .sort()
+      .map((id) => ({
+        id,
+        place: this.placeOf(id),
+        fields: this.fieldsOf(id),
+        alive: this.isAlive(id)
+      }));
+    const meta: Record<string, unknown> = {};
+    for (const key of [...this.meta.keys()].sort()) meta[key] = this.meta.get(key)!.value;
+    return { nodes, meta };
+  }
+
+  /** 文档级字段（键排序，便于逐字节比较） */
+  metaAll(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of [...this.meta.keys()].sort()) out[key] = this.meta.get(key)!.value;
+    return out;
+  }
+
+  /** 全量状态导出（新端接入时用它建初始状态；比逐条 op 简单，代价是体积） */
+  exportState(): DocView {
+    return this.view();
+  }
+
+  /** 用别人的全量视图初始化自己（只在两端「同一基线」时调用） */
+  importState(view: DocView, stamp: Stamp = this.stamp()): void {
+    for (const node of view.nodes) {
+      const place = node.place ?? undefined;
+      this.apply({
+        kind: 'node',
+        id: node.id,
+        stamp,
+        ...(place ? { place } : {}),
+        fields: node.fields,
+        alive: node.alive
+      });
+    }
+    for (const [key, value] of Object.entries(view.meta)) {
+      this.apply({ kind: 'meta', key, stamp, value });
+    }
+  }
+}
+
+/** op 指纹：同一操作重复投递时能立刻丢掉（内容相同即同一条） */
+function opFingerprint(op: CrdtOp): string {
+  if (op.kind === 'meta') return `m|${op.key}|${op.stamp.clock}|${op.stamp.replica}`;
+  return `n|${op.id}|${op.stamp.clock}|${op.stamp.replica}|${op.alive ?? ''}`;
+}

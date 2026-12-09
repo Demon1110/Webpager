@@ -1,0 +1,75 @@
+/* 报告抽屉：导出前的校验结果与非模态抽屉外壳
+   ------------------------------------------------------------------
+   层：wp.drawer（顺序由 editor.css 统一声明，check-layers 校验层名与文件名一致）
+   源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
+
+@layer wp.drawer {
+  /* ---------- 报告抽屉 ---------- */
+
+  .wp-drawer {
+    position: fixed;
+    right: var(--wp-space-4);
+    bottom: var(--wp-space-4);
+    width: 380px;
+    max-height: 60vh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--wp-border);
+    border-radius: var(--wp-radius);
+    background: var(--wp-card);
+    overflow: hidden;
+    z-index: 40;
+  }
+
+  .wp-drawer header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px var(--wp-space-4);
+    border-bottom: 1px solid var(--wp-border-soft);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .wp-drawer ul {
+    margin: 0;
+    padding: var(--wp-space-2) var(--wp-space-4);
+    list-style: none;
+    overflow-y: auto;
+    font-size: 12px;
+  }
+
+  .wp-drawer li {
+    display: flex;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--wp-border-soft);
+  }
+
+  .wp-drawer li code {
+    font-family: var(--wp-mono);
+    font-size: 11px;
+    color: var(--wp-primary-strong);
+  }
+
+  .wp-drawer li .wp-drawer-tone-warn {
+    color: var(--wp-warn);
+  }
+
+  .wp-drawer li .wp-drawer-tone-error {
+    color: var(--wp-danger);
+  }
+
+  .wp-toast {
+    position: fixed;
+    left: 50%;
+    bottom: var(--wp-space-5);
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--wp-fg);
+    color: #fff;
+    font-size: 12px;
+    z-index: 60;
+  }
+}

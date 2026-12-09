@@ -29,3 +29,17 @@ ${THEME_TOGGLE_CSS}
 ${themeToCss(theme)}
 ${MOTION_CSS}`;
 }
+
+/**
+ * 把 preflight 包进 `wp.preflight` 层再注入宿主文档。
+ *
+ * preflight 全是 `button { background: transparent }` 这类元素选择器；不分层它作为「无层规则」
+ * 会压过编辑器所有 `@layer` 规则（按钮底色、输入框边框全丢）。层名排在最前，
+ * 所以无论宿主先注入编辑器样式还是先注入它，层序都是「preflight → tokens → …」。
+ *
+ * 只给编辑器注入路径用：`buildBaseCss()` 的返回值还要写进导出产物的 `css/base.css`，
+ * 那里加了层会被用户自己的无层样式反压，所以不能塞进 `buildBaseCss()`。
+ */
+export function preflightLayer(css: string): string {
+  return `@layer wp.preflight {\n${css}\n}`;
+}

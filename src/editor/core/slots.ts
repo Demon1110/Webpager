@@ -127,13 +127,16 @@ export class SlotRegistry<E> {
           const label = item.button.label?.trim() ?? '';
           const icon = item.button.icon?.trim() ?? '';
           if (!label && !icon) return '';
-          const aria = label || item.button.title || '按钮';
+          // 只有「纯图标」按钮才需要 aria-label：有可见文字时让内容自己当名称，
+          // 这样插件改写 textContent（如统计按钮的「统计 3·2改」）才不会和 aria-label 打架
+          const iconOnly = !label && !!icon;
+          const aria = iconOnly ? ` aria-label="${escapeAttr(item.button.title || '按钮')}"` : '';
           const dangerClass = item.button.danger ? ' wp-btn--danger' : '';
           inner = `<button type="button"${item.button.buttonClass ? ` class="${escapeAttr(
             item.button.buttonClass
-          )}"` : ''}${dangerClass}${item.button.danger ? ' data-slot-danger="1"' : ''} aria-label="${escapeAttr(
-            aria
-          )}" title="${escapeAttr(item.button.title ?? label)}">${icon || escapeHtml(label)}</button>`;
+          )}"` : ''}${dangerClass}${item.button.danger ? ' data-slot-danger="1"' : ''}${aria} title="${escapeAttr(
+            item.button.title ?? label
+          )}">${icon || escapeHtml(label)}</button>`;
         } else {
           inner = item.render?.(ctx) ?? '';
         }

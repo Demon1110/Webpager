@@ -1,0 +1,88 @@
+# 变更日志
+
+版本语义：破坏性改动能 / 不能用（`0.x` 阶段 `minor` 即破坏点）；新增能力 `minor`；修 bug `patch`。
+稳定面只有 `webpager`、`webpager/collab`、`webpager/react`、`webpager/vue`、`webpager/element`、
+`webpager/locales/*`、`webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
+
+## [未发布]
+
+### 新增
+
+- **`webpager/collab` 子入口**：CRDT 内核从主入口移出（`src/lib/collab.ts` + `vite.collab.config.ts`，ES-only 自包含）。
+  主包 566.9 → 550.6 KB（gzip -6.2 KB），`collab.js` 16.7 KB / gzip 6.2 KB 只在引它时下载。
+  **破坏性**：`CrdtSync` / `CollabDoc` / `ordBetween` / `projectFromDoc` 等不再从 `webpager` 导出。
+- **增量投影 `ProjectProjector`**：订阅 `CollabDoc` 变更，只重建脏路径，其余子树复用对象；
+  800+ 节点改一个深层文本只重建 ≤6 个对象。`CollabDoc` 另新增 `subscribe()` 与 `childrenOf` 的子节点索引。
+- **CSS 实测口径**：`npm run measure:css` = 静态体积（raw/gzip/brotli）+ 浏览器命中率（按 `@layer` 逐规则判命中），
+  结果落 `docs/metrics/first-screen-css.json`。结论：零命中片 `pages`/`feedback`/`modal`/`drawer` 合计 gzip 约 6.9 KB，
+  只读场景 `tokens+base+canvas+mode` 8.0 KB（-48.6%）。
+- **协作 CRDT 内核**：`src/editor/collab/`（顺序键 + 字段级 LWW + 墓碑），零依赖、`Project` 形状不变。
+  新导出 `CrdtSync` / `CollabDoc` / `ordBetween` / `projectFromDoc` 等；编辑器侧新增
+  `attachCrdt()` 与 `applyRemoteProject()`。两端同时编辑不再「后到者覆盖」。
+  顺序键随机插入 300 次仍严格递增；3 副本 × 60 次随机写 × 四种投递顺序收敛一致；两个真实编辑器并发实测一致。
+- **CSS 分层 + 按需样式**：`editor.css`（3320 行）按功能区切成 12 个 `@layer` 分片，`editor.css` 退化为索引
+  （一条层顺序语句 + 12 条 `@import`）。层顺序 = 拆分前的文档顺序，视觉零改动。
+  新入口 `webpager/style/*.css`：`tokens` / `base` / `rail` / `modal` / `canvas` / `inspector` / `drawer` /
+  `floatbar` / `style-panel` / `feedback` / `pages` / `mode`，只依赖 `tokens`，引入顺序无所谓。
+- **分层守卫**：`scripts/check-layers.mjs`（已挂进 `build:lib`）校验层名 = 文件名、不许有层外游离规则、
+  不许嵌套 layer、索引里不许有规则、`@import` 列表与 CANON 一一对应；`tests/css-layers.test.ts` 5 例锁住同样的事。
+
+### 修复
+
+- 分层后编辑器自己注入的 preflight（无层规则）会反压所有分层规则，导致主按钮变透明、
+  axe 报 `color-contrast 1.01`。改为只在注入路径包进 `wp.preflight` 层（`buildBaseCss()` 的输出不加层，
+  免得导出产物被宿主的无层样式反压）。
+- `CollabDoc.putNode` 的 `alive: true` 之前被丢掉，导致「删了又插回来」无法复活（单测抓到）。
+
+### 注意
+
+- **宿主有未分层的 CSS reset 时，现在会压过编辑器样式**（`@layer` 规范行为）。解法二选一：
+  把 reset 放进 `@layer reset`，或用 `@layer wp.mode` 反压。详见 README「按需引入样式」。
+- 协作的边界：`text` 是整体寄存器（不是字符级合并）、墓碑不回收、撤销只在本机、丢消息要靠
+  `sync.requestState()` 全量对账。详见 `docs/arch/2026-12-08-collaboration.md`。
+
+## [0.2.0] - 2026-12-08
+
+带「可被别人集成」这件事收完的一版，也是第一次明确对外口径（Apache-2.0）。
+
+### 新增
+
+- **框架适配层**：`webpager/react`（`WebpagerEditor` + `useWebpager`）、`webpager/vue`（同构组件 + composable）、
+  `webpager/element`（`<wp-editor>` Custom Element，`defineWebpagerElement()` 幂等注册）。`react` / `vue` 走可选 peerDependencies。
+- **主题令牌层**：`--wp-*` 31 项令牌抽到 `styles/tokens.css`，配 `applyTheme / resetTheme / readTheme / tokensToCss / listTokens`。
+- **schema 迁移器**：`migrateProject()` + 迁移链，高版本给 `E-SCHEMA-NEWER`、跳号给 `E-SCHEMA-GAP`（迁移表当前为空）。
+- **协作同步接缝**：`SyncBridge` / `SyncTransport`（seq + vector + 回声丢弃 + 跳号检测），**不是 CRDT**。
+- **画布增量更新**：`patchCanvas()` 按 `data-wp-id` 对账，只改一个属性不再整块重绘。
+- **`isSupported()`**：无 DOM 环境下给出明确结论，`createEditor()` 检测失败时抛可读错误。
+- **英文文案分包**：`webpager/locales/en`，主包只带 `zh-CN`。
+- **无障碍**：图标条补 tablist 键盘导航（↑↓ ←→ Home End）；弹窗焦点陷阱 + 焦点归还；toast / drawer 语义。
+- **axe 无障碍扫描**：`tests/e2e/a11y.spec.ts` 三态（编辑 / 只读 / 弹窗）跑 `wcag2a/2aa/21a/21aa`，三条误报进放行清单并写明理由。
+- **测试**：Playwright 真浏览器 e2e 10 例；单测 59 文件 / 577 例；新增 public API 快照测试。
+
+### 变更
+
+- 运行模式：`readonly` / `preview` 现在有真实 UI 反馈（`data-wp-mode`、只读光标、角标、工具条收起）。
+- 样式作用域：`editor.css` 只作用于 `.wp-app` / `.wp-portal`，宿主页面的复位移出 lib。
+- 字体：默认字体栈改纯系统字体，构建不再依赖 Google Fonts。
+- `Project.schemaVersion` 从字面量 `1` 放宽成 `number`（迁移器需要推进版本）。
+- **主色 `--wp-primary` 由 `#0D9488` 调深到 `#0F766E`**（`--wp-primary-strong` → `#115E59`，`--wp-ring` 同步）：
+  原色配白字只有 3.74:1，过不了 AA。宿主若已按旧色截图做视觉基线，需要重新对齐。
+- 只读态不再用 `opacity` 压暗检查器控件（会连带压暗文字），改「去饱和 + 灰底」的哑光处理。
+- 插槽按钮只有在「纯图标」时才写 `aria-label`；有可见文字时由内容充当可访问名。
+
+### 修复
+
+- 同页两个编辑器同时开弹窗时，Esc 会一起响应（改为只关栈顶）。
+- 拖拽 ghost / 插入线挂 `document.body`，会漏到宿主层（改为实例自己的 `.wp-portal`）。
+- `destroy()` 后宿主容器残留 `.wp-app` 与 `data-wp-mode` / `aria-readonly`。
+- 两个实例同页时 `ModalManager` 会互删对方弹窗。
+- **`aria-readonly` 挂在 `div.wp-app` 上是非法 ARIA（axe `aria-allowed-attr`）**：改为 `role=status` 活区播报模式切换，
+  读屏仍能听到「已切换到只读模式：只能查看，不能修改」。
+- **统计按钮 `aria-label="统计"` 与可见文字「统计 3·2改」不一致**（`label-content-name-mismatch`）：见上「插槽按钮」变更。
+- **样式面板 `<select>` 无可访问名**（`select-name`）：补 `aria-label`（取字段 label）。
+- **适配层共享 chunk 落在 `dist-lib/` 根目录**：改为 `dist-lib/adapters/shared-*.js`，与三个入口同目录。
+
+## [0.1.0] - 2026-12-08
+
+- 首个可集成版本：`createEditor()` 工厂 + 门面、`build:lib` 产出 ES / UMD / `.d.ts` / 独立 CSS、
+  五种设计模式模块（工厂 / 装饰器 / 代理 / 迭代器 / 状态机）。

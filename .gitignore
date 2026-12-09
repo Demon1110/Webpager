@@ -32,3 +32,6 @@ replay_pid*
 *.local
 .DS_Store
 
+
+test-results/
+playwright-report/

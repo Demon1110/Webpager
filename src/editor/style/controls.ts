@@ -113,7 +113,9 @@ export const SELECT_CONTROL: StyleControl<unknown> = {
   id: 'select',
   label: '下拉',
   render: (ctx) =>
-    `<select class="wp-select wp-css-input" data-css="${escapeAttr(ctx.field.prop)}">
+    `<select class="wp-select wp-css-input" aria-label="${escapeAttr(ctx.field.label ?? ctx.field.prop)}" data-css="${escapeAttr(
+      ctx.field.prop
+    )}">
        <option value="">${ctx.field.inherited ? '继承' : '默认'}</option>
        ${(ctx.field.options ?? [])
          .map((option) => `<option value="${escapeAttr(option)}" ${ctx.value === option ? 'selected' : ''}>${escapeHtml(option)}</option>`)

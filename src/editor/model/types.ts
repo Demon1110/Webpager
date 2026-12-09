@@ -173,7 +173,11 @@ export interface AssetMeta {
 }
 
 export interface Project {
-  schemaVersion: 1;
+  /**
+   * 工程结构版本。写成 `number` 而不是字面量 `1`：迁移器要能把它推到 2、3……
+   * 具体当前版本见 `storage/migrations.ts` 的 `CURRENT_VERSION`。
+   */
+  schemaVersion: number;
   id: string;
   name: string;
   /** 站点描述与默认语言；老工程缺省时按空描述 / zh-CN 导出 */

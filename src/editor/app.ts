@@ -17,6 +17,7 @@ import { UndoManager } from './api/undo';
 import { importBitmapFile, importSvgFile } from './assets/importAsset';
 import { collectExternalImages, fetchExternalImage, MAX_LOCALIZE_IMAGES } from './assets/localizeImages';
 import { CanvasSpotRegistry, clampInto, type SpotReason } from './canvas/spots';
+import type { CrdtSync } from './collab/bridge';
 import { applyCommand, type Command, type Patch } from './commands/patch';
 import { ChangeCoalescer, type CoalescedChange } from './core/changes';
 import { CommandRegistry } from './core/commands';
@@ -27,9 +28,10 @@ import { applyHistoryEntry, HistoryStack, type HistoryEntry } from './core/histo
 import { I18n } from './core/i18n';
 import { KeymapRegistry } from './core/keymaps';
 import { Lifecycle, type LifecycleStage } from './core/lifecycle';
-import { ModeMachine } from './core/mode';
+import { ModeMachine, type EditorMode } from './core/mode';
 import { PluginManager, type PluginHistory, type PluginRecord } from './core/plugins';
 import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
+import type { SyncBridge } from './core/sync';
 import { DragController, type DragPayload } from './dnd/dragController';
 import { exportProject, zipExport } from './export/exportProject';
 import { CodeGeneratorRegistry } from './export/generators';
@@ -97,7 +99,7 @@ import { ProjectStore } from './storage/projectStore';
 import { BOOLEAN_ATTRS, isValidAttrName, registerTraits, type AttrField } from './style/attrsSchema';
 import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from './style/controls';
 import { registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
-import { baseCss, buildBaseCss } from './styles/base';
+import { baseCss, buildBaseCss, preflightLayer } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
 import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header';
@@ -115,11 +117,14 @@ import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-secti
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
 import { bindText, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
+import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
+import { showDrawer, showToast } from './ui/overlays';
 import { PagesView } from './ui/pages';
 import { PanelManager, type PanelButton, type PanelRenderContext, type RailPanel, type RailPanelInput } from './ui/panels';
 import { RailView } from './ui/rail';
 import { sitePanelHtml } from './ui/sitePanel';
 import { createSiteThemeDrawer, siteThemeSummaryHtml, type SiteThemeDrawer } from './ui/siteTheme';
+import { HEADING_LABELS, resolveColorPreview, SCHEME_LABEL, SCHEME_OPTIONS, WEIGHT_OPTIONS } from './ui/themeTokens';
 import { cssEscape, escapeAttr, escapeHtml, hexColorOf } from './util/escape';
 import { normalizePath, validate } from './validate/validators';
 
@@ -173,6 +178,10 @@ export interface CommitOptions {
   mergeWindowMs?: number;
   /** 只落盘与重绘，不进撤销栈（迁移、批量导入、插件程序化改动） */
   silent?: boolean;
+  /** 目标页面，缺省为当前页；远端命令回放时要显式指定（可能不是当前页） */
+  pageId?: string;
+  /** 远端命令：不发回同步通道（防回环），且一律不进撤销栈 */
+  remote?: boolean;
 }
 
 /** 编辑器对外事件表：插件与宿主都靠它挂钩，不依赖内部私有方法 */
@@ -186,6 +195,8 @@ export interface EditorEventMap extends Record<string, unknown[]> {
   'editor:render': [{ pageId: string; selectedId: string | null }];
   'editor:select': [{ id: string | null; previous: string | null; tag: string | null }];
   'editor:change': [CoalescedChange];
+  /** 运行模式切换（edit / readonly / preview）：宿主据此换自己的按钮态 */
+  'editor:mode': [{ mode: EditorMode; writable: boolean }];
   'editor:destroy': [EditorApp];
   'editor:error': [{ context: string; error: Error }];
   'editor:plugin-error': [{ context: string; error: Error }];
@@ -326,6 +337,12 @@ export class EditorApp {
   /** 本实例的浮层容器：弹窗 / 抽屉 / 悬浮条 / 拖拽残影都挂这里，不直接 `document.body`。
    * 原来全挂 body 且用 `document.querySelector` 找，同页第二个编辑器会删掉第一个的弹窗。 */
   private readonly portal: HTMLElement;
+  /** 抽屉（报告/设置右侧滑出层）的 teardown，换内容或销毁时调用 */
+  private drawerCleanup: (() => void) | null = null;
+  /** 协作接缝：为空表示单机模式（默认） */
+  private syncBridge: SyncBridge | null = null;
+  /** CRDT 协作通道（可合并的那条；与 syncBridge 互不影响，宿主二选一） */
+  private crdt: CrdtSync | null = null;
   /** 顶栏视图：工程名 / 撤销重做 / 导入导出 / 状态文本 */
   private readonly header: HeaderView;
   /** 页面视图：页面页签 + 导航编辑器 */
@@ -646,6 +663,7 @@ export class EditorApp {
     this.runtime = mountTailwindRuntime(document);
     this.drag = new DragController({
       canvas: this.canvas,
+      layer: this.portal,
       groupOf: (nodeId) => {
         const node = this.nodeOf(nodeId);
         return node?.kind === 'element' && node.fragment ? getFragment(node.fragment.id)?.group ?? 'inline' : 'inline';
@@ -682,6 +700,9 @@ export class EditorApp {
       if (this.panelTable.getPanels().some((panel) => panel.buttons.some((button) => button.command))) this.renderRail();
     });
     this.applyFeatureFlags();
+    this.syncModeChrome();
+    // 模式变化要落到 DOM：只读/预览下光拦 API 不够，用户还得看得出「现在不能改」
+    this.mode.onChange(() => this.syncModeChrome());
     this.lifecycle.advance('init');
     this.events.emit('editor:init', this);
     this.renderRail();
@@ -1210,12 +1231,17 @@ export class EditorApp {
     this.floatBar?.remove();
     this.floatBar = null;
     this.Modal.destroy();
+    this.drawerCleanup?.();
     this.portal.remove();
     this.events.clear();
     this.commands.clear();
     this.keymaps.clear();
     this.plugins.clear();
     this.root.innerHTML = '';
+    // 宿主容器要恢复原样：留下来的 `.wp-app` 会让宿主页面继续吃到编辑器样式，
+    // `data-wp-mode` / `aria-readonly` 则会让读屏以为这块还是只读编辑器
+    this.root.classList.remove('wp-app');
+    clearModeChrome(this.root);
   }
 
   /**
@@ -1357,6 +1383,71 @@ export class EditorApp {
     toggle('#wp-save-json', features.exportProject);
     toggle('#wp-fingerprint', features.fingerprint);
     toggle('#wp-export', features.exportSite);
+  }
+
+  /**
+   * 把运行模式同步到 DOM。API 层已经用 `mode.assertWritable()` 拦写，
+   * 但用户看得见的界面也得跟着变：光标、禁用态、只读角标、悬浮工具条。
+   * 具体的视觉规则在 editor.css 的 `[data-wp-mode]` 段，这里只负责挂状态。
+   */
+  private syncModeChrome(): void {
+    const mode = this.mode.mode;
+    const writable = this.mode.canWrite();
+    applyModeChrome({ root: this.root, canvas: this.canvas }, mode);
+    // 浮动工具条是「改这个节点」的入口，只读下直接收掉，别让用户点了没反应
+    if (!writable) {
+      this.floatBar?.remove();
+      this.floatBar = null;
+      this.hideFloatMenu();
+    }
+    this.events.emit('editor:mode', { mode, writable });
+  }
+
+  /**
+   * 挂上协作接缝（`core/sync.ts`）；传 `null` 退回单机模式。
+   * 只做出口/入口接线，**不做并发合并**，见 docs/arch/2026-12-08-collaboration.md。
+   */
+  attachSync(bridge: SyncBridge | null): void {
+    this.syncBridge = bridge;
+  }
+
+  /**
+   * 挂上 CRDT 协作通道（`collab/bridge.ts`）。与 `attachSync` 的区别见该文件的表：
+   * 这条路上「两端同时改」能合并，不再是后到者覆盖。
+   * 宿主只需把 `CrdtSync` 的 `apply` 指向 `applyRemoteProject`。
+   */
+  attachCrdt(sync: CrdtSync | null): void {
+    this.crdt = sync;
+  }
+
+  /**
+   * 用合并后的工程整体替换（CRDT 通道的落地口）。
+   *
+   * 与导入用的 `applyProject` 有两处刻意不同：**不清撤销栈**（本地历史还成立），
+   * 也**不动组件表之外的全局状态**——远端只改了内容，不该顺手重置主题或设备表。
+   */
+  applyRemoteProject(next: Project): void {
+    const keepPageId = this.selectedPageId;
+    const keepSelection = this.selectedId;
+    this.project = next;
+    if (!next.pages.some((page) => page.id === keepPageId)) {
+      this.selectedPageId = next.pages[0]?.id ?? '';
+    }
+    const stillThere =
+      keepSelection !== null && this.project.pages.some((page) => findNode(page.root, keepSelection) !== null);
+    this.selectedId = stillThere ? keepSelection : null;
+    this.renderRail();
+    this.render();
+    this.persist();
+    this.Undo.notify();
+  }
+
+  /** 应用远端命令：不进撤销栈、不再往外发；供 `SyncBridge.apply` 调用 */
+  applyRemoteCommand(command: Command, pageId?: string): void {
+    this.commit(command.label ?? '远端改动', command.patches, false, {
+      remote: true,
+      pageId: pageId ?? this.page().id
+    });
   }
 
   private reportError(error: Error, context: string): void {
@@ -1621,7 +1712,7 @@ export class EditorApp {
       }
       this.setActivePanel(id);
     });
-
+    this.rail.bindTabKeys((id) => this.setActivePanel(id));
     this.must<HTMLInputElement>('#wp-search').addEventListener('input', (event) => {
       this.applyFragFilter((event.target as HTMLInputElement).value);
     });
@@ -1944,7 +2035,7 @@ export class EditorApp {
   private commit(label: string, patches: Patch[], keepInspector = false, options: CommitOptions = {}): void {
     // 只读 / 预览模式：写入口在这里一刀切，界面与撤销栈都不动
     if (!this.mode.canWrite()) return;
-    const pageId = this.page().id;
+    const pageId = options.pageId ?? this.page().id;
     // replace 的逆 patch 要靠 before 才能还原；调用方通常只给 after，这里统一补上当前快照
     const beforePage = this.project.pages.find((candidate) => candidate.id === pageId);
     const filled = patches.map((patch) => {
@@ -1958,7 +2049,7 @@ export class EditorApp {
     // 组件类型生命周期：插入 / 删除的子树逐节点广播（撤销重做同样走这里）
     this.notifyNodeLifecycle(pageId, filled);
 
-    const silent = options.silent === true || this.silentDepth > 0;
+    const silent = options.remote === true || options.silent === true || this.silentDepth > 0;
     if (!silent) {
       this.history.recordNodeCommand({
         pageId,
@@ -1967,6 +2058,12 @@ export class EditorApp {
         mergeKey: options.mergeKey,
         withinMs: options.mergeWindowMs
       });
+    }
+
+    // 同步出口：远端回放的提交不再往外发（SyncBridge 也会拦，这里双保险）
+    if (!options.remote) {
+      this.syncBridge?.push(command, pageId);
+      this.crdt?.pushCommand(command, pageId);
     }
 
     // 落盘 / 重绘 / 广播 / 撤销按钮：交给副作用管线，`keepInspector` 只表达「重绘到哪一层」
@@ -5040,82 +5137,22 @@ export class EditorApp {
   }
 
   private toast(text: string): void {
-    const el = document.createElement('div');
-    el.className = 'wp-toast';
-    el.textContent = this.t(text);
-    this.portal.append(el);
-    window.setTimeout(() => el.remove(), 2400);
+    showToast(this.portal, this.t(text));
   }
 
   private drawer(title: string, items: { title: string; body: string; tone?: 'warn' | 'error' }[]): void {
-    this.portal.querySelector('.wp-drawer')?.remove();
-    const el = document.createElement('section');
-    el.className = 'wp-drawer';
-    el.innerHTML = `<header><span>${escapeHtml(this.t(title))}</span><button class="wp-icon-btn" type="button" aria-label="${escapeAttr(this.t('关闭'))}">×</button></header>
-      <ul>${items
-        .map(
-          (item) =>
-            `<li><code>${escapeHtml(this.t(item.title))}</code><span style="${item.tone === 'error' ? 'color:#b91c1c' : item.tone === 'warn' ? 'color:#92400e' : ''}">${escapeHtml(this.t(item.body))}</span></li>`
-        )
-        .join('')}</ul>`;
-    el.querySelector('button')?.addEventListener('click', () => el.remove());
-    this.portal.append(el);
+    // 同一时刻只留一个抽屉；换内容前先把上一个的 Esc 监听与焦点归还撤掉
+    this.drawerCleanup?.();
+    this.drawerCleanup = showDrawer(
+      this.portal,
+      this.t(title),
+      items.map((item) => ({ ...item, title: this.t(item.title), body: this.t(item.body) })),
+      { closeLabel: this.t('关闭') }
+    );
   }
 }
 
 // ---------- 工具 ----------
-
-/* ------------------------------------------------------------ 站点主题面板 */
-
-const HEADING_LABELS: Array<[string, string]> = [
-  ['h1', 'H1'],
-  ['h2', 'H2'],
-  ['h3', 'H3'],
-  ['h4', 'H4'],
-  ['h5', 'H5'],
-  ['h6', 'H6']
-];
-
-const WEIGHT_OPTIONS: Array<[string, string]> = [
-  ['400', '400 常规'],
-  ['500', '500 中等'],
-  ['600', '600 半粗'],
-  ['700', '700 加粗'],
-  ['800', '800 特粗']
-];
-
-const SCHEME_OPTIONS: Array<[string, string, string]> = [
-  ['light', '浅色', '站点固定浅色'],
-  ['dark', '深色', '站点固定深色'],
-  ['auto', '跟随系统', '按浏览器 prefers-color-scheme 切换'],
-  ['switch', '页内切换', '页面上放按钮，访问者自己点']
-];
-
-const SCHEME_LABEL: Record<string, string> = { light: '浅色', dark: '深色', auto: '跟随系统', switch: '页内切换' };
-
-/** 变量 → 主题里的实际色值：取色器只认 #rrggbb，遇到 `var(--wp-…)` 要先解开 */
-const THEME_COLOR_VARS: Record<string, (theme: SiteTheme) => string> = {
-  '--wp-color-primary': (theme) => theme.colors.primary,
-  '--wp-color-secondary': (theme) => theme.colors.secondary,
-  '--wp-color-accent': (theme) => theme.colors.accent,
-  '--wp-color-success': (theme) => theme.colors.success,
-  '--wp-color-warning': (theme) => theme.colors.warning,
-  '--wp-color-error': (theme) => theme.colors.error,
-  '--wp-color-bg': (theme) => theme.body.background,
-  '--wp-color-text': (theme) => theme.body.color,
-  '--wp-btn-bg': (theme) => theme.button.background,
-  '--wp-btn-color': (theme) => theme.button.color,
-  '--wp-link-color': (theme) => theme.link.color
-};
-
-function resolveColorPreview(theme: SiteTheme, value: string, depth = 0): string {
-  const text = value.trim();
-  const match = /^var\((--[\w-]+)\)$/.exec(text);
-  if (!match || depth > 2) return text;
-  const lookup = THEME_COLOR_VARS[match[1]];
-  if (!lookup) return text;
-  return resolveColorPreview(theme, lookup(theme), depth + 1);
-}
 
 function injectBaseCss(doc: Document, css: string = baseCss): HTMLStyleElement {
   let style = doc.head.querySelector<HTMLStyleElement>('style[data-wp-base]');
@@ -5125,7 +5162,9 @@ function injectBaseCss(doc: Document, css: string = baseCss): HTMLStyleElement {
     // 必须在所有编辑器样式之前：preflight + 主题是基线，editor.css 负责把编辑器自身的外观接过去
     doc.head.prepend(style);
   }
-  if (style.textContent !== css) style.textContent = css;
+  // 包进 `wp.preflight` 层，否则无层 preflight 会压过所有分层规则（见 base.ts 的 preflightLayer）
+  const wrapped = preflightLayer(css);
+  if (style.textContent !== wrapped) style.textContent = wrapped;
   return style;
 }
 
