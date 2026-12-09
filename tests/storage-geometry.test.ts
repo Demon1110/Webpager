@@ -78,6 +78,23 @@ describe('几何指纹分档', () => {
     });
     expect(driftRows(Array.from({ length: 9 }, () => entry))).toHaveLength(6);
   });
+
+  it('漂移行带上测量时的档位——档位没切是「差一整列」的第一现场', () => {
+    const base = {
+      nodeId: 'n_a',
+      viewport: 768 as const,
+      canvasRect: { x: 0, y: 0, w: 768, h: 240 },
+      exportRect: { x: 0, y: 0, w: 384, h: 240 },
+      deltaPx: 384,
+      status: 'drift' as const
+    };
+    expect(driftRows([{ ...base, breakpoint: 'md' }])[0].body).toBe(
+      '偏差 384.0px · 画布 768×240 / 导出 384×240 · 档 md'
+    );
+    expect(driftRows([{ ...base, breakpoint: null }])[0].body).toContain('档 未切');
+    // 没带这个字段的旧数据保持原样，不多出尾巴
+    expect(driftRows([base])[0].body).toBe('偏差 384.0px · 画布 768×240 / 导出 384×240');
+  });
 });
 
 describe('素材元信息', () => {

@@ -15,6 +15,8 @@ export interface FingerprintEntry {
   exportRect: { x: number; y: number; w: number; h: number };
   deltaPx: number;
   status: GeometryStatus;
+  /** 量这一档时画布用的断点档 id；null = 没切档（剩下的偏差基本都是假的） */
+  breakpoint?: string | null;
 }
 
 export const VIEWPORTS = [375, 768, 1024, 1280] as const;
@@ -25,13 +27,15 @@ export function statusOf(deltaPx: number): GeometryStatus {
   return 'drift';
 }
 
-/** 漂移项 → 抽屉行：带上「画布 w×h / 导出 w×h」，一眼分得清换列还是折行 */
+/** 漂移项 → 抽屉行：带上「画布 w×h / 导出 w×h」与实际切到的档位 */
 export function driftRows(entries: FingerprintEntry[], limit = 6): { title: string; body: string; tone: 'error' }[] {
   return entries.slice(0, limit).map((entry) => ({
     title: `${entry.nodeId} @${entry.viewport}`,
     body:
       `偏差 ${entry.deltaPx.toFixed(1)}px · 画布 ${Math.round(entry.canvasRect.w)}×${Math.round(entry.canvasRect.h)}` +
-      ` / 导出 ${Math.round(entry.exportRect.w)}×${Math.round(entry.exportRect.h)}`,
+      ` / 导出 ${Math.round(entry.exportRect.w)}×${Math.round(entry.exportRect.h)}` +
+      // 档位是排查第一现场：`md:grid-cols-*` 这类规则只在该档生效，档位没切就必然「差一整列」
+      (entry.breakpoint === undefined ? '' : ` · 档 ${entry.breakpoint ?? '未切'}`),
     tone: 'error' as const
   }));
 }
@@ -121,6 +125,7 @@ export interface FingerprintResult {
 export async function collectFingerprint(options: FingerprintOptions): Promise<FingerprintResult> {
   const { project, canvas, baseCss, utilitiesCss, fragmentsCss, timeoutMs = 4000 } = options;
   const entries: FingerprintEntry[] = [];
+  const noBreakpoint: number[] = [];
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     return { entries, skipped: '环境不支持 DOM 测量' };
   }
@@ -142,8 +147,13 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
       // 宽度和断点档必须一起切：只切宽度等于「用桌面排版量移动端」，
       // 量出来的偏差全是假的（见 FingerprintOptions.breakpointOf 的说明）
       const breakpoint = options.breakpointOf?.(viewport) ?? null;
-      if (breakpoint) canvas.dataset.wpBp = breakpoint;
-      else delete canvas.dataset.wpBp;
+      if (!breakpoint) {
+        // 没档位就不量：宽度切了档位没切，量到的是「桌面排版 vs 移动端媒体查询」，
+        // 偏差必然等于列宽（768 下 384px 这种），报出来只会误导人
+        noBreakpoint.push(viewport);
+        continue;
+      }
+      canvas.dataset.wpBp = breakpoint;
       // 切档后图片可能因为容器变窄重新布局，等它稳定再读矩形
       await settleMedia(canvas, timeoutMs);
       const canvasOrigin = canvas.getBoundingClientRect();
@@ -204,7 +214,8 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
             canvasRect: { x: canvasRect.x, y: canvasRect.y, w: canvasRect.width, h: canvasRect.height },
             exportRect: { x: exportRect.x, y: exportRect.y, w: exportRect.width, h: exportRect.height },
             deltaPx,
-            status: statusOf(deltaPx)
+            status: statusOf(deltaPx),
+            breakpoint
           });
         }
       } finally {
@@ -218,5 +229,12 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
     else canvas.dataset.wpBp = previousBreakpoint;
   }
 
-  return { entries, skipped: entries.length ? null : '未采集到测量点（画布为空或元素未渲染）' };
+  return {
+    entries,
+    skipped: entries.length
+      ? null
+      : noBreakpoint.length
+        ? `这些视口没有对应断点档，量了也是假的：${noBreakpoint.join(' / ')}`
+        : '未采集到测量点（画布为空或元素未渲染）'
+  };
 }
