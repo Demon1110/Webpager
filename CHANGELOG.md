@@ -20,6 +20,21 @@
   （只解开自己设过的那几个，外层弹窗与宿主动过的不动）；画布选中变化统一由 `src/editor/ui/announcer.ts` 的唯一活区播报
   「已选中 h2 · 第 2 层 · 「…」」，原先多个 polite 区域同时更新会念出交错的两句。
 - **发版走 npm Trusted Publisher**：release 工作流用 OIDC 换取短期凭证，不再依赖长期 token 与 OTP。
+- **冲突 UI（协作）**：两人在同一锚点同时插入节点时，画布给两端加橙色虚线框，右上角面板列出
+  「{对方} 也在同一位置插入了内容」，三个按钮——保留我的 / 保留对方的 / 都留着。判定用插入瞬间的
+  锚点四元组 `(parent, slot, lo, hi)` 而不是最终顺序键（顺序键两端常算出同一个，会漏判），默认 8 秒窗口。
+  新增 `CollabConflict` / `ConflictTracker`（`@demon1110/webpager/collab`）。
+- **在线状态与协同光标（presence）**：新增 `PresenceChannel`（心跳 3s / 超时 9s / 节流 120ms），
+  编辑器新增 `attachPresence(channel)`，把选中节点当作光标位置上报，画布上用对方颜色的虚线框标出
+  「谁在编辑哪一段」，面板里列出在线成员。presence 走独立旁路、不进 CRDT——每帧都变的信号塞进 lamport
+  时钟会推高时钟并让撤销的冲突基线失效。
+- **墓碑与字符回收（compact）**：`CollabDoc.compact(upto)` 回收「墓碑节点 + 其整棵子树」，
+  `TextRegister.compact(upto)` 回收「已墓碑 + clock ≤ 水位线 + 不被活字 origin 链引用」的字符；
+  `CrdtSync.compact()` 透传。长会话不再无限涨。
+- **离线编辑 + 重连补发（outbox）**：新增 `collab/journal.ts`——`OutboxJournal` 把断线期间的 op 落
+  localStorage（不可用则退化成内存），重连 `flush()` 按序补发；op 幂等所以「至少一次」安全。
+  `CrdtSync` 新增 `setOnline()` / `pending` / `flush()`。
+- **`attachCrdt` 现在自动画协作 UI**：冲突与在线状态会在 `renderCanvas()` 之后重挂类名，不再需要宿主自己画。
 
 ### 修复
 
