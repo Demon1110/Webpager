@@ -4,6 +4,21 @@
 稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
 `@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
+## [未发布]
+
+### 新增
+
+- **无障碍第二轮**：弹窗打开时把宿主祖先链上的兄弟节点逐个标 `inert`，读屏虚拟光标不再越到背景整页
+  （只解开自己设过的那几个，外层弹窗与宿主动过的不动）；画布选中变化统一由 `src/editor/ui/announcer.ts` 的唯一活区播报
+  「已选中 h2 · 第 2 层 · 「…」」，原先多个 polite 区域同时更新会念出交错的两句。
+- **发版走 npm Trusted Publisher**：release 工作流用 OIDC 换取短期凭证，不再依赖长期 token 与 OTP。
+
+### 修复
+
+- **React 适配器在 CI 偶发失败**：`tests/adapters.test.ts` 原来用固定 `tick(20)` 等编辑器挂上，CI 容器里 React 的 `useEffect`
+  常慢于这个时长，div 已经渲染但没有 `.wp-app`，断言偶发为 false；改成 `until()` 轮询到条件成立（上限 3s），
+  Vue 与 Custom Element 的同类固定等待一并替换。
+
 ## [0.3.0] - 2026-12-09
 
 0.3.0 是小版本号，但按本项目口径（`0.x` 下 `minor` 即破坏点）含一处破坏：协作 API 搬到子入口。
