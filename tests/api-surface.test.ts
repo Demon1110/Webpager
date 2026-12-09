@@ -119,3 +119,32 @@ describe('ai 子入口', () => {
     expect(Object.keys(ai).sort()).toMatchSnapshot();
   });
 });
+
+/**
+ * 子入口 `@demon1110/webpager/plugins`：插件集合（含 Iconify 客户端与面板）
+ * 只服务要装插件的宿主，同样不该压在主包上。
+ */
+describe('plugins 子入口', () => {
+  const PLUGIN_SURFACE = ['plugins', 'iconsPlugin', 'notesPlugin', 'statsPlugin'];
+
+  it('插件只在子入口，不在主包', async () => {
+    const plugins = await import('../src/lib/plugins');
+    for (const name of PLUGIN_SURFACE) {
+      expect(plugins, name).toHaveProperty(name);
+      expect(lib, name).not.toHaveProperty(name);
+    }
+  });
+
+  it('集合的键就是插件 id，且与具名导出指向同一个对象', async () => {
+    const entry = await import('../src/lib/plugins');
+    expect(Object.keys(entry.plugins).sort()).toEqual(['icons', 'notes', 'stats']);
+    expect(entry.plugins.icons).toBe(entry.iconsPlugin);
+    expect(entry.plugins.notes).toBe(entry.notesPlugin);
+    expect(entry.plugins.stats).toBe(entry.statsPlugin);
+  });
+
+  it('子入口导出与快照一致', async () => {
+    const plugins = await import('../src/lib/plugins');
+    expect(Object.keys(plugins).sort()).toMatchSnapshot();
+  });
+});

@@ -263,6 +263,17 @@ localStorage['webpager.plugins.history'] = {
 
 `main.ts` 只在 `import.meta.env.DEV` 下用懒加载装配这两个插件，生产构建不带。
 
+**统一出口**：所有插件在 `src/editor/plugins/index.ts` 登记一次（具名导出 + `plugins` 表，键即插件 id），
+再由 `src/lib/plugins.ts` 转发成子入口 `@demon1110/webpager/plugins`（`vite.plugins.config.ts`，产物
+`dist-lib/plugins.js`，不进主包）。宿主不必记内部路径：
+
+```ts
+import { plugins } from '@demon1110/webpager/plugins';
+mountEditor(host, project, { plugins: [flags.icons && plugins.icons].filter(Boolean) });
+```
+
+`tsconfig.lib.json` 因此不再排除 `src/editor/plugins`，插件类型声明随产物一起生成。
+
 ## 8. 错误策略
 
 统一口径：**配置与插件错误不炸编辑器，用户操作错误要有反馈**。

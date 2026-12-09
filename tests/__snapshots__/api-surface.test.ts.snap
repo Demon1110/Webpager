@@ -50,6 +50,15 @@ exports[`collab 子入口 > 子入口导出与快照一致 1`] = `
 ]
 `;
 
+exports[`plugins 子入口 > 子入口导出与快照一致 1`] = `
+[
+  "iconsPlugin",
+  "notesPlugin",
+  "plugins",
+  "statsPlugin",
+]
+`;
+
 exports[`public API > 值导出与快照一致（新增或删除都要显式确认） 1`] = `
 [
   "AssetRepository",

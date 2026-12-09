@@ -111,6 +111,7 @@ const ossStorage = {
 | `@demon1110/webpager/locales/en` | 英文语言包（约 45KB 独立 chunk，不引就一个字节都不下） |
 | `@demon1110/webpager/collab` | 协作 CRDT 内核（50.6 KB / gzip 17.6 KB），只有多人同时编辑的宿主才引 |
 | `@demon1110/webpager/ai` | 提示词 → 页面/组件的生成管线（59.8 KB / gzip 19.6 KB），接 AI 的宿主才引 |
+| `@demon1110/webpager/plugins` | 插件集合（`notes` / `stats` / `icons`，44.6 KB / gzip 15.5 KB），初始化时挑要装的 |
 | `@demon1110/webpager/style/*.css` | 12 个 `@layer` 分片，按需引入（用法见下） |
 | `types/` | `.d.ts`，`exports` 已声明，TS 开箱可用 |
 
@@ -281,6 +282,27 @@ const fragment = fragmentFromAiHtml({ name: '定价表', html: result.html! });
 - 校验失败会把问题清单回灌模型重试一次（`limits.maxRepair`，默认 1），仍失败就返回 `ok: false` 并带上原文，不做无上限重试。
 - 想给模型看主题令牌与已有片段：传 `brief: { themeTokens, breakpoints, fragments }`；「改写选中区块」传 `selectionHtml`。
 - 规划、取舍与分期见 `docs/arch/2026-12-09-ai-generation.md`；接线细节见 `docs/impl/ai-generation.md`。
+
+### 插件集合（`@demon1110/webpager/plugins`）
+
+插件都在一个子入口里，`plugins` 的键就是插件 id，**想装哪个装哪个**——`config.plugins` 本来就接受对象，所以「初始化时动态选择」就是拼数组：
+
+```ts
+import { mountEditor } from '@demon1110/webpager';
+import { plugins } from '@demon1110/webpager/plugins';
+
+const flags = await loadFlags();               // 你自己的开关：租户配置 / 白名单 / 环境变量
+mountEditor(host, project, {
+  plugins: [flags.icons && plugins.icons, flags.stats && plugins.stats].filter(Boolean),
+  pluginsOpts: { icons: { defaultPrefix: 'lucide', defaultColorClass: 'text-indigo-500' } }
+});
+```
+
+- 只要图标、不要示例插件：`plugins: [plugins.icons]`；要懒加载到「用户点开才下载」，传 loader 而不是对象：
+  `plugins: [() => import('@demon1110/webpager/plugins').then((m) => m.plugins.icons)]`。
+- 具名导出同样可用（`iconsPlugin` / `statsPlugin` / `notesPlugin`），集合只是给人少记几个名字。
+- **不能运行时热插拔**：`PluginManager` 只 `activate()` 一次，没有单条 `deactivate`；中途开关插件得 `editor.destroy()` 后重建。
+- 新增插件时在 `src/editor/plugins/index.ts` 登记两行（具名导出 + `plugins` 表），对外入口自动带上，不用改 `src/lib/plugins.ts`。
 
 ### 框架适配（`@demon1110/webpager/react` / `/vue` / `/element`）
 

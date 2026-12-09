@@ -37,13 +37,20 @@
 ## 装配
 
 ```ts
+// 仓库内（demo / 单测）
 import { iconsPlugin } from './editor/plugins/icons';
+// 包用户（发布产物）
+import { plugins } from '@demon1110/webpager/plugins';
+const iconPlugin = plugins.icons;
 
 mountEditor(host, project, {
-  plugins: [iconsPlugin],
+  plugins: [iconPlugin],
   pluginsOpts: { icons: { defaultColorClass: 'text-indigo-500', defaultPrefix: 'lucide' } }
 });
 ```
+
+插件集合的子入口是 `src/lib/plugins.ts`（构建见 `vite.plugins.config.ts`，产物 `dist-lib/plugins.js`），
+所有插件在 `src/editor/plugins/index.ts` 登记一次，对外只暴露这一份集合。
 
 demo（`src/main.ts`）只在 `import.meta.env.DEV` 下懒加载，生产构建不带，保持「纯原生编辑器」。
 

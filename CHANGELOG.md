@@ -1,12 +1,19 @@
 # 变更日志
 
 版本语义：破坏性改动能 / 不能用（`0.x` 阶段 `minor` 即破坏点）；新增能力 `minor`；修 bug `patch`。
-稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/ai`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
+稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/ai`、`@demon1110/webpager/plugins`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
 `@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 八个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
 ## [Unreleased]
 
 ### 新增
+
+- **插件集合子入口 `@demon1110/webpager/plugins`**（44.6 KB / gzip 15.5 KB，不进主包）：此前插件只存在于
+  仓库内部路径，宿主引发布出去的包时拿不到 `iconsPlugin` 之类，也就没法在初始化时动态挑选插件。现在
+  一个入口给出全部插件——具名导出 `iconsPlugin` / `notesPlugin` / `statsPlugin` 加一张 `plugins` 表
+  （键即插件 id，与 `pluginsOpts` 的 key 一致），宿主 `plugins: [plugins.icons]` 即可按需装配。
+  新增插件统一在 `src/editor/plugins/index.ts` 登记，对外入口自动带上。`tsconfig.lib.json` 不再排除
+  `src/editor/plugins`，插件类型声明随产物一起生成。
 
 - **图标插件改插原生 `<svg>`**：不再走「`svg` 字节 → 素材库 → `<img assetId>`」这条格式转换，
   插入产物是**一个 `<svg>` 节点**，图形主体放进它的 `rawHtml`、`children` 保持 `null`。

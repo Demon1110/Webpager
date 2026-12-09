@@ -11,5 +11,5 @@
     "types": ["vite/client"]
   },
   "include": ["src/lib", "src/editor"],
-  "exclude": ["tests", "dist", "dist-lib", "src/editor/plugins"]
+  "exclude": ["tests", "dist", "dist-lib"]
 }

@@ -32,6 +32,11 @@
       "import": "./dist-lib/ai.js",
       "default": "./dist-lib/ai.js"
     },
+    "./plugins": {
+      "types": "./dist-lib/types/lib/plugins.d.ts",
+      "import": "./dist-lib/plugins.js",
+      "default": "./dist-lib/plugins.js"
+    },
     "./style.css": "./dist-lib/webpager.css",
     "./style/*.css": "./dist-lib/style/*.css",
     "./react": {
