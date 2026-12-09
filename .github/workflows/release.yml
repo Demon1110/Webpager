@@ -1,0 +1,290 @@
+name: Release
+
+# 发布流水线（手动触发）。阶段照 `D:\java\git\WinWidget\.github\workflows\release.yml` 的顺序：
+#
+#   1. prepare  只算版本号并改工作区（不做任何提交）：
+#               `scripts/bump-version.mjs` 同时改 package.json / package-lock.json（两处）/
+#               CHANGELOG 的 `[未发布]` 标题；tag 已存在就拒绝，避免撞号。
+#   2. checks   在**新版本号**上跑全量门禁：`npm run verify`（类型 + 单测 + build:lib +
+#               check:pack）再跑一遍真浏览器 e2e（Chromium）。
+#   3. publish  `npm pack` 出 tarball，`npm publish`（可关）。带 `--provenance` 时由
+#               GitHub OIDC 签发供应链证明，消费端 `npm audit signatures` 可验来源。
+#   4. release  ★ 前面全绿之后才动仓库：提交版本变更、打 tag、创建 GitHub Release，
+#               并把**同一个** tarball 作为附件发出去。
+#
+# 失败语义：任何一步失败，分支上都不会留下「只改了版本号」的提交，也不会有 tag / Release；
+# 重跑从当前 package.json 的版本继续递增，不会重号。
+#
+# 前置：仓库 Settings → Secrets 里配 `NPM_TOKEN`（npm granular token，对
+# `@demon1110/webpager` 有 publish 权限）。没有它就别开 `publish_to_npm`。
+#
+# 发版前人工要做的一件事：在 CHANGELOG.md 顶部留一节 `## [未发布]`（脚本拒绝无变更说明的发布）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 版本递增方式
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+      publish_to_npm:
+        description: 是否 npm publish
+        type: boolean
+        default: true
+      provenance:
+        description: 是否带 provenance 签名（仓库需公开）
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write # npm provenance 靠 GitHub OIDC，缺这条会 403
+
+# 同一时间只允许一条发布流水线
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # ---------------- 1. 算版本号（只改工作区，不落库） ----------------
+  prepare:
+    name: Bump version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bump version
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          node scripts/bump-version.mjs --bump "$BUMP"
+          git diff --stat
+
+          {
+            echo "### 待发布版本：$(node -p "require('./package.json').version")"
+            echo ""
+            echo "- 递增方式：\`$BUMP\`"
+            echo "- 该版本尚未提交、未打 tag；全部发布成功后才落库"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 后续 job 用同一份清单，保证全流水线版本一致
+      - name: Upload bumped manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: |
+            package.json
+            package-lock.json
+            CHANGELOG.md
+          if-no-files-found: error
+
+  # ---------------- 2. 质量门禁（都在新版本号上跑） ----------------
+  checks:
+    name: Checks（verify + e2e）
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use bumped manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # 类型检查 + 单测 + build:lib（含 tokens/layers 守卫）+ check:pack
+      - run: npm run verify
+
+      - name: 安装浏览器
+        run: npx playwright install --with-deps chromium
+
+      - name: e2e
+        env:
+          WP_E2E_CHANNEL: chromium
+        run: npm run test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: test-results
+          retention-days: 7
+
+      # 构建产物就是「要发的那个东西」，直接传下去，避免 publish 阶段再构建一次导致字节不同
+      - name: Upload dist-lib
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-lib
+          path: dist-lib
+          if-no-files-found: error
+
+  # ---------------- 3. 打包 + npm publish ----------------
+  publish:
+    name: npm publish
+    needs: [prepare, checks]
+    if: inputs.publish_to_npm
+    runs-on: ubuntu-latest
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use bumped manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-lib
+          path: dist-lib
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - run: npm ci
+
+      # 用 checks 阶段那份 dist-lib 重新打 tarball：`files` 白名单只取 dist-lib，
+      # 所以 tarball 内容 = 刚验过的那份构建，不会再构建一次
+      - name: Pack
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir -p dist # npm pack --pack-destination 要求目录已存在
+          npm pack --pack-destination dist
+          TARBALL="$(ls dist/*.tgz)"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          tar -tzf "$TARBALL" | head -20
+          echo "文件数：$(tar -tzf "$TARBALL" | wc -l)"
+
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::缺少 NPM_TOKEN secret：仓库 Settings → Secrets and variables → Actions 里加一个带 publish 权限的 npm token，或把 publish_to_npm 关掉只发 GitHub Release"
+            exit 1
+          fi
+          if [ "${{ inputs.provenance }}" = "true" ]; then
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public --provenance
+          else
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  # ---------------- 4. 全部成功后再提交、打 tag、发 Release ----------------
+  release:
+    name: Commit, tag, GitHub Release
+    needs: [prepare, checks, publish]
+    # publish 被跳过时也算成功（GitHub 会把这些 job 记成 skipped，需要 always() 才不会连坐）
+    if: always() && needs.prepare.result == 'success' && needs.checks.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Use bumped manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+
+      - name: Download tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+          path: dist
+        continue-on-error: true # 没发 npm 时没有这个产物，不阻断 GitHub Release
+
+      - name: Commit version bump
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$GITHUB_REF_NAME"
+
+          git diff --stat
+          git add package.json package-lock.json CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "分支上已经是 v$VERSION，跳过提交"
+          else
+            git commit -m "chore(release): v$VERSION [skip ci]"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+
+      - name: Create tag
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag $TAG 已存在，拒绝覆盖"
+            exit 1
+          fi
+          git tag "$TAG"
+          git push origin "$TAG"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -lh dist || true
+
+          # 有 tarball 就作为附件发出去（和 npm 上那份字节相同），没有就只发说明
+          if ls dist/*.tgz >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "@demon1110/webpager v$VERSION" \
+              --generate-notes \
+              dist/*.tgz
+          else
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "@demon1110/webpager v$VERSION" \
+              --generate-notes
+          fi
+
+      - name: Summary
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          echo "已发布 https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "npm: https://www.npmjs.com/package/@demon1110/webpager/v/${{ needs.prepare.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"

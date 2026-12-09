@@ -30,6 +30,21 @@ npm run measure:css # 首屏 CSS 实测：分片体积 + 浏览器命中率（�
 npm run frag:new -- <id>   # 生成片段目录骨架
 ```
 
+## 发版
+
+发布由 `.github/workflows/release.yml` 手动触发（Actions → Release → Run workflow，选 patch/minor/major），流程是**先升版本、再全量测试、全部通过才落库**：
+
+1. `prepare` 跑 `scripts/bump-version.mjs`：同步 `package.json`、`package-lock.json`（两处）和 CHANGELOG 的 `[未发布]` 标题，tag 已存在直接拒绝；
+2. `checks` 在新版本号上跑 `npm run verify` + Chromium e2e；
+3. `publish` 用刚验过的 `dist-lib` 打 tarball 并 `npm publish`（带 `--provenance` 时由 GitHub OIDC 签供应链证明）；
+4. `release` 最后才提交版本变更、打 tag、创建 GitHub Release 并附上同一个 tarball。
+
+任何一步失败都不会在分支上留下「只改了版本号」的提交，也不会产生 tag。发版前唯一需要人做的事：在 `CHANGELOG.md` 顶部写一节 `## [未发布]`（脚本刻意不允许「没有变更说明」的发布）。
+
+本地等价操作：`node scripts/bump-version.mjs --bump patch --dry-run` 先看会变成什么版本；真发版需要仓库 secret `NPM_TOKEN`（对 `@demon1110/webpager` 有 publish 权限），不配就把 `publish_to_npm` 关掉，只发 GitHub Release。
+
+e2e 单独在 `.github/workflows/e2e.yml` 里手动触发（真浏览器慢，不挂在每次 push 上；发版流水线里仍会自动跑一遍）。
+
 ## 作为库集成（lib）
 
 编辑器内核可以嵌进任意前端项目，运行时零依赖。架构与取舍见
