@@ -35,3 +35,6 @@ replay_pid*
 
 test-results/
 playwright-report/
+
+# 本地发布时可能写入的认证配置，绝不入库
+.npmrc
