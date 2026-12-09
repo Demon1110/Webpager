@@ -1,11 +1,11 @@
 /**
- * React 适配器（外部入口 `webpager/react`）。
+ * React 适配器（外部入口 `@demon1110/webpager/react`）。
  *
  * 只依赖 `react` 的 hooks 和 `createElement`，不用 JSX —— 这样本仓库的
  * `tsconfig` 不需要打开 `jsx`，也不会给宿主塞一个 `.tsx` 的构建要求。
  *
  * ```tsx
- * import { WebpagerEditor } from 'webpager/react';
+ * import { WebpagerEditor } from '@demon1110/webpager/react';
  * <WebpagerEditor height={640} mode={readonly ? 'readonly' : 'edit'} project={saved} />
  * ```
  */

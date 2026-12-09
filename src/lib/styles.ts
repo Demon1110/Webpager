@@ -4,7 +4,7 @@
  * 三种接入方式，宿主挑一种：
  *
  * 1. `injectEditorStyles()` —— 一行搞定，`<style data-wp-style>` 插进 head，幂等；
- * 2. `import 'webpager/style.css'` —— 走打包器 / `<link>`，由宿主决定加载时机；
+ * 2. `import '@demon1110/webpager/style.css'` —— 走打包器 / `<link>`，由宿主决定加载时机；
  * 3. `createEditor(..., { injectStyles: true })` —— 组合前两者，最省心。
  *
  * 为什么用 `?inline`：UMD 直出（`<script src>` 引一个文件）时没有打包器去处理

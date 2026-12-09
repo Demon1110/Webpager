@@ -4,7 +4,7 @@
  * 只覆盖"编辑器 UI"：顶栏、页签、各面板标题、常用状态与提示。
  * 页面内容（用户搭的文字）不进 i18n——那是工程数据。
  *
- * 英文在 `./locales/en.ts`，以 `webpager/locales/en` 单独分发：
+ * 英文在 `./locales/en.ts`，以 `@demon1110/webpager/locales/en` 单独分发：
  * 中文宿主不必为英文付体积，英文宿主显式注入即可（`messages: { 'en-US': EN_MESSAGES }`）。
  * 插件可以 `editor.i18n.addMessages('ja-JP', { … })` 自行扩语言。
  */

@@ -1,5 +1,5 @@
 /**
- * Custom Element 适配器（外部入口 `webpager/element`）。
+ * Custom Element 适配器（外部入口 `@demon1110/webpager/element`）。
  *
  * 给「不是 React/Vue，也不想写任何 JS 框架代码」的宿主用：注册一次标签，
  * 之后在 HTML 里写 `<wp-editor mode="readonly" height="640">` 就行。

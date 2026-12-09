@@ -1,8 +1,8 @@
 # 变更日志
 
 版本语义：破坏性改动能 / 不能用（`0.x` 阶段 `minor` 即破坏点）；新增能力 `minor`；修 bug `patch`。
-稳定面只有 `webpager`、`webpager/collab`、`webpager/react`、`webpager/vue`、`webpager/element`、
-`webpager/locales/*`、`webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
+稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
+`@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
 ## [0.3.0] - 2026-12-09
 
@@ -11,15 +11,15 @@
 
 ### 破坏
 
-- **协作 API 从主包移到 `webpager/collab`**：`CrdtSync` / `CollabDoc` / `ROOT` / `ordBetween` / `ordAt` /
+- **协作 API 从主包移到 `@demon1110/webpager/collab`**：`CrdtSync` / `CollabDoc` / `ROOT` / `ordBetween` / `ordAt` /
   `compareSiblings` / `projectFromDoc` / `seedDocFromProject` / `fieldsOfNode` / `opsFromPatch` / `opsFromCommand`
-  不再由 `webpager` 导出，改为 `import { … } from 'webpager/collab'`。编辑器侧方法（`attachCrdt` / `applyRemoteProject`）不变。
+  不再由 `@demon1110/webpager` 导出，改为 `import { … } from '@demon1110/webpager/collab'`。编辑器侧方法（`attachCrdt` / `applyRemoteProject`）不变。
 
 ### 新增
 
-- **`webpager/collab` 子入口**：CRDT 内核从主入口移出（`src/lib/collab.ts` + `vite.collab.config.ts`，ES-only 自包含）。
+- **`@demon1110/webpager/collab` 子入口**：CRDT 内核从主入口移出（`src/lib/collab.ts` + `vite.collab.config.ts`，ES-only 自包含）。
   主包 566.9 → 550.6 KB（gzip -6.2 KB），`collab.js` 16.7 KB / gzip 6.2 KB 只在引它时下载。
-  **破坏性**：`CrdtSync` / `CollabDoc` / `ordBetween` / `projectFromDoc` 等不再从 `webpager` 导出。
+  **破坏性**：`CrdtSync` / `CollabDoc` / `ordBetween` / `projectFromDoc` 等不再从 `@demon1110/webpager` 导出。
 - **增量投影 `ProjectProjector`**：订阅 `CollabDoc` 变更，只重建脏路径，其余子树复用对象；
   800+ 节点改一个深层文本只重建 ≤6 个对象。`CollabDoc` 另新增 `subscribe()` 与 `childrenOf` 的子节点索引。
 - **CSS 实测口径**：`npm run measure:css` = 静态体积（raw/gzip/brotli）+ 浏览器命中率（按 `@layer` 逐规则判命中），
@@ -31,7 +31,7 @@
   顺序键随机插入 300 次仍严格递增；3 副本 × 60 次随机写 × 四种投递顺序收敛一致；两个真实编辑器并发实测一致。
 - **CSS 分层 + 按需样式**：`editor.css`（3320 行）按功能区切成 12 个 `@layer` 分片，`editor.css` 退化为索引
   （一条层顺序语句 + 12 条 `@import`）。层顺序 = 拆分前的文档顺序，视觉零改动。
-  新入口 `webpager/style/*.css`：`tokens` / `base` / `rail` / `modal` / `canvas` / `inspector` / `drawer` /
+  新入口 `@demon1110/webpager/style/*.css`：`tokens` / `base` / `rail` / `modal` / `canvas` / `inspector` / `drawer` /
   `floatbar` / `style-panel` / `feedback` / `pages` / `mode`，只依赖 `tokens`，引入顺序无所谓。
 - **分层守卫**：`scripts/check-layers.mjs`（已挂进 `build:lib`）校验层名 = 文件名、不许有层外游离规则、
   不许嵌套 layer、索引里不许有规则、`@import` 列表与 CANON 一一对应；`tests/css-layers.test.ts` 5 例锁住同样的事。
@@ -61,14 +61,14 @@
 
 ### 新增
 
-- **框架适配层**：`webpager/react`（`WebpagerEditor` + `useWebpager`）、`webpager/vue`（同构组件 + composable）、
-  `webpager/element`（`<wp-editor>` Custom Element，`defineWebpagerElement()` 幂等注册）。`react` / `vue` 走可选 peerDependencies。
+- **框架适配层**：`@demon1110/webpager/react`（`WebpagerEditor` + `useWebpager`）、`@demon1110/webpager/vue`（同构组件 + composable）、
+  `@demon1110/webpager/element`（`<wp-editor>` Custom Element，`defineWebpagerElement()` 幂等注册）。`react` / `vue` 走可选 peerDependencies。
 - **主题令牌层**：`--wp-*` 31 项令牌抽到 `styles/tokens.css`，配 `applyTheme / resetTheme / readTheme / tokensToCss / listTokens`。
 - **schema 迁移器**：`migrateProject()` + 迁移链，高版本给 `E-SCHEMA-NEWER`、跳号给 `E-SCHEMA-GAP`（迁移表当前为空）。
 - **协作同步接缝**：`SyncBridge` / `SyncTransport`（seq + vector + 回声丢弃 + 跳号检测），**不是 CRDT**。
 - **画布增量更新**：`patchCanvas()` 按 `data-wp-id` 对账，只改一个属性不再整块重绘。
 - **`isSupported()`**：无 DOM 环境下给出明确结论，`createEditor()` 检测失败时抛可读错误。
-- **英文文案分包**：`webpager/locales/en`，主包只带 `zh-CN`。
+- **英文文案分包**：`@demon1110/webpager/locales/en`，主包只带 `zh-CN`。
 - **无障碍**：图标条补 tablist 键盘导航（↑↓ ←→ Home End）；弹窗焦点陷阱 + 焦点归还；toast / drawer 语义。
 - **axe 无障碍扫描**：`tests/e2e/a11y.spec.ts` 三态（编辑 / 只读 / 弹窗）跑 `wcag2a/2aa/21a/21aa`，三条误报进放行清单并写明理由。
 - **测试**：Playwright 真浏览器 e2e 10 例；单测 59 文件 / 577 例；新增 public API 快照测试。

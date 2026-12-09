@@ -1,5 +1,5 @@
 /**
- * Vue 3 适配器（外部入口 `webpager/vue`）。
+ * Vue 3 适配器（外部入口 `@demon1110/webpager/vue`）。
  *
  * 用 `defineComponent` + `h` 写，不依赖 SFC 编译：宿主的构建链是什么样都能用，
  * 本仓库也不需要引入 `@vitejs/plugin-vue`。

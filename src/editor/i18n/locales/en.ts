@@ -1,5 +1,5 @@
 /**
- * 英文文案包（**不打包进主包**，`webpager/locales/en` 单独入口）。
+ * 英文文案包（**不打包进主包**，`@demon1110/webpager/locales/en` 单独入口）。
  *
  * 两套键并存：
  * - 命名空间键（`header.undo`）—— 结构化文案；

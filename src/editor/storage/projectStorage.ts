@@ -16,6 +16,7 @@ export interface IdbAdapterOptions {
 
 /** IndexedDB 不可用（隐私模式、老浏览器、非浏览器环境）时退回内存后端 */
 export function idbAdapter<T>(options: IdbAdapterOptions = {}): StorageAdapter<T> {
+  // 库名是**存档契约**，跟着包名一起改会丢掉已有用户的工程，所以固定用 `webpager`
   const dbName = options.dbName ?? 'webpager';
   const storeName = options.storeName ?? 'projects';
   const key = options.key ?? 'current';

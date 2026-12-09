@@ -1,9 +1,17 @@
 {
-  "name": "webpager",
+  "name": "@demon1110/webpager",
   "version": "0.3.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "可视化页面搭建器内核：可嵌入任意前端的 Web 编辑器 lib",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Demon1110/Webpager.git"
+  },
+  "homepage": "https://github.com/Demon1110/Webpager#readme",
+  "bugs": {
+    "url": "https://github.com/Demon1110/Webpager/issues"
+  },
   "main": "./dist-lib/webpager.umd.cjs",
   "module": "./dist-lib/webpager.js",
   "types": "./dist-lib/types/lib/index.d.ts",

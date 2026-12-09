@@ -3,7 +3,7 @@
  *
  * 为什么需要它：`npm publish` 只看 `files` 白名单，**不看** `exports` 指向的文件是否存在。
  * 少打一个 `dist-lib/collab.js`、少一个 `types/lib/collab.d.ts`，本地全部测试都是绿的，
- * 装到别人项目里才发现 `import 'webpager/collab'` 直接崩。所以这里反过来做：
+ * 装到别人项目里才发现 `import '@demon1110/webpager/collab'` 直接崩。所以这里反过来做：
  * 先解析 `exports` / `main` / `module` / `types` 里的每个路径，再逐条核对它是否在 `npm pack` 的文件清单里。
  *
  * 用法：`npm run check:pack`（需要先 `npm run build:lib`；`npm run verify` 已包含）。

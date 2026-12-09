@@ -44,12 +44,13 @@ jobs:
           mkdir -p /tmp/consumer && cd /tmp/consumer
           npm init -y >/dev/null
           # react / vue 是 peerDependency，空项目按需装（这里只验 react 那条链路）
-          npm i /tmp/webpager-*.tgz react react-dom >/dev/null
+          # 带 scope 的包打出来是 demon1110-webpager-x.y.z.tgz，通配要按这个来
+          npm i /tmp/*webpager-*.tgz react react-dom >/dev/null
           node --input-type=module -e "
-            const main = await import('webpager');
-            const collab = await import('webpager/collab');
-            const react = await import('webpager/react');
-            const en = await import('webpager/locales/en');
+            const main = await import('@demon1110/webpager');
+            const collab = await import('@demon1110/webpager/collab');
+            const react = await import('@demon1110/webpager/react');
+            const en = await import('@demon1110/webpager/locales/en');
             console.log('main.VERSION =', main.VERSION);
             console.log('createEditor =', typeof main.createEditor, '| CrdtSync in main =', 'CrdtSync' in main);
             console.log('collab.CrdtSync =', typeof collab.CrdtSync, '| ProjectProjector =', typeof collab.ProjectProjector);

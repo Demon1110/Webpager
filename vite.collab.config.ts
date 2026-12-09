@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 /**
- * `webpager/collab` 的构建（ESM only，自包含）。
+ * `@demon1110/webpager/collab` 的构建（ESM only，自包含）。
  *
  * 为什么单独一份配置而不是并进 `vite.lib.config.ts`：那里是 `es + umd` 双格式，
  * UMD 要求单一入口，塞进第二个入口会直接报错。协作只服务打包器用户，

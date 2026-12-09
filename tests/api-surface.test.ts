@@ -53,7 +53,7 @@ describe('public API', () => {
 });
 
 /**
- * 子入口 `webpager/collab`：CRDT 内核约 17KB，只有真用协作的宿主才该下载。
+ * 子入口 `@demon1110/webpager/collab`：CRDT 内核约 17KB，只有真用协作的宿主才该下载。
  * 这两条一起锁住「在哪边」，任何一侧挪动都会红。
  */
 describe('collab 子入口', () => {

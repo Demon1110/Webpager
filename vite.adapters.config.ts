@@ -26,7 +26,7 @@ function rewriteCoreImport(): Plugin {
 /**
  * 框架适配层 + 英文语言包的构建（ESM only）。
  *
- * 入口分别对应 `webpager/react`、`webpager/vue`、`webpager/element`、`webpager/locales/en`：
+ * 入口分别对应 `@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、`@demon1110/webpager/locales/en`：
  * - `react` / `vue` 是 peerDependency，**必须** external —— 打进来会造出两份 React；
  * - 编辑器内核本身也 external，改写成 `../webpager.js`，这样适配层只有几 KB，
  *   宿主只装一份内核；内核与适配层必须同版本（否则会出现两份模式状态机）。
@@ -62,7 +62,7 @@ export default defineConfig({
       output: {
         entryFileNames: '[name].js',
         // 三个适配层共用同一个 attach 助手，Rollup 会把它拆成共享 chunk；
-        // 放进 adapters/ 与入口同目录，宿主只需 import 'webpager/react'，不用关心这个文件
+        // 放进 adapters/ 与入口同目录，宿主只需 import '@demon1110/webpager/react'，不用关心这个文件
         chunkFileNames: 'adapters/shared-[hash].js'
       }
     }

@@ -90,21 +90,21 @@ dist-lib/
 运行时**零依赖**（没有 `dependencies`，也没进 `peerDependencies`），所以 UMD 可以单文件直出。
 
 > 体积说明：JS 里含 CSS 字符串（`?inline`），因此比应用构建的 387 KB 大；换来的是「引一个 JS 就有样式」。
-> 想省体积的宿主用 `import 'webpager/style.css'` + 不注入（`injectStyles: false`），再配按需拆包（见第七节）。
+> 想省体积的宿主用 `import '@demon1110/webpager/style.css'` + 不注入（`injectStyles: false`），再配按需拆包（见第七节）。
 
 ### 三个入口的分工
 
 ```ts
 // 1. 分发层（推荐）
-import { createEditor } from 'webpager';
+import { createEditor } from '@demon1110/webpager';
 const instance = createEditor('#editor', { project, injectStyles: true });
 
 // 2. 裸构造（等价于原来 main.ts 的用法，保留兼容）
-import { mountEditor } from 'webpager';
+import { mountEditor } from '@demon1110/webpager';
 const app = mountEditor(host, createEmptyProject());
 
 // 3. 只要能力，不要外壳（宿主自己搭 UI）
-import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
+import { walkElements, sanitizeElementInPlace, renderNode } from '@demon1110/webpager';
 ```
 
 `createEditor` 返回 `EditorInstance`：`{ app, editor, mode, ready, setMode, on, dispose }`。
@@ -115,7 +115,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 | 方式 | 写法 | 适用 |
 | --- | --- | --- |
 | 注入 | `createEditor(el, { injectStyles: true })` | UMD / 微前端 / 不想碰构建配置 |
-| 显式引入 | `import 'webpager/style.css'` | Vite / webpack / 需要控制加载时机 |
+| 显式引入 | `import '@demon1110/webpager/style.css'` | Vite / webpack / 需要控制加载时机 |
 | 自取文本 | `editorStyleText()` → 自己写 `<style>` | SSR 首屏内联、Shadow DOM |
 
 引用计数：多个实例共享一份 `<style id="webpager-styles">`，最后一个 `dispose()` 才移除。
@@ -244,7 +244,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 （否则要为一个薄适配层给构建链加两份编译配置）。三个入口 ES only，`external: ['react','vue']`。
 **坑（已踩过）**：Rollup 的 `output.paths` 对相对 id 不生效 —— 适配层里 `import '../createEditor'` 必须用
 `renderChunk` 字符串改写成 `'../webpager.js'`，否则产物里会留一条指向不存在文件的 import。
-**代价**：`peerDependenciesMeta` 都标 optional，宿主没装 react 时 `webpager` 主入口不受影响。
+**代价**：`peerDependenciesMeta` 都标 optional，宿主没装 react 时 `@demon1110/webpager` 主入口不受影响。
 
 ### ADR-011：Esc 与拖拽浮层归实例，不归 `document`
 
@@ -309,7 +309,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 - 撤销仍在本机（A 撤销不会撤 B 的改动）；
 - 丢消息无法自愈，只能靠 `requestState()` 全量对账；
 - **主包曾 +17.5KB**（549.4 → 566.9 KB / gzip +6KB）：CRDT 内核从主入口导出，不用也照样下载。
-  已拆成 `webpager/collab` 子入口（ADR-015），主包回到 550.6 KB。
+  已拆成 `@demon1110/webpager/collab` 子入口（ADR-015），主包回到 550.6 KB。
 
 **验证**：
 - `tests/collab-crdt.test.ts`：顺序键随机插入 300 次仍严格递增；3 副本 × 60 次随机写 × 四种投递顺序
@@ -368,14 +368,14 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
   （浏览器，按 `@layer` 逐规则 `querySelector` 判命中），后者不加断言（样式改了数字会变，那不是回归）；
 - 想让"零命中片"再省，正确做法是**宿主侧**按需引（README 已写），内核不做运行时魔法。
 
-### ADR-015：`webpager/collab` 独立入口
+### ADR-015：`@demon1110/webpager/collab` 独立入口
 
 **Status**：Accepted（2026-12-09）
 
 **Context**：ADR-013 把 CRDT 内核放进了主入口，所有宿主无条件多付 17.5 KB。协作是低频需求，
 不该和「打开编辑器」这一基本动作绑在一起。
 
-**Decision**：新增 ES-only 子入口 `webpager/collab`（`src/lib/collab.ts` + `vite.collab.config.ts`），
+**Decision**：新增 ES-only 子入口 `@demon1110/webpager/collab`（`src/lib/collab.ts` + `vite.collab.config.ts`），
 主入口只保留 `attachCrdt()` / `applyRemoteProject()` 两个方法（类型通过 `import type` 引用，运行时零成本）。
 
 **Alternatives Considered**：
@@ -386,7 +386,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 
 **Consequences**：
 - 主包 566.9 → **550.6 KB**（gzip -6.2 KB）；`collab.js` 16.7 KB / gzip 6.2 KB，自包含；
-- 破坏性变更：`CrdtSync` / `CollabDoc` / `projectFromDoc` 等不再从 `webpager` 导出，改从 `webpager/collab`；
+- 破坏性变更：`CrdtSync` / `CollabDoc` / `projectFromDoc` 等不再从 `@demon1110/webpager` 导出，改从 `@demon1110/webpager/collab`；
 - `tests/api-surface.test.ts` 加了两条锁：协作符号**必须**在子入口、**必须不在**主包；
 - `build:lib` 从四步变五步（新增 `3/5 打包协作子入口`），产物日志多一行。
 
@@ -422,7 +422,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
   真正的瓶颈在"每次合并都要重建一份完整 Project 对象"，与渲染无关，所以修投影比修渲染收益大。
 
 **Consequences**：
-- `doc.subscribe()` 是新的公开面（在 `webpager/collab`），订阅者必须自己 `dispose()`；
+- `doc.subscribe()` 是新的公开面（在 `@demon1110/webpager/collab`），订阅者必须自己 `dispose()`；
   临时投影器（`opsFromCommand`、`patchOps.ts` 里每条 patch 后的游标重建）用完必须 `dispose()`，
   `CollabDoc.subscriberCount` 就是给测试断「没泄漏」用的；
 - 投影器的等价性有单测硬锁：40 步随机 op（插入/改字段/移动/删除）后，增量结果与全量重建 `toEqual`；
@@ -440,7 +440,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 | 1 | `LICENSE` | ✅ Apache-2.0 全文（版权行仍是 `[yyyy] [name of copyright owner]` 占位，发布前填主体） |
 | 2 | 公开 API 快照 | ✅ `tests/api-surface.test.ts`：导出键快照 + 15 个关键导出存在性 + 不泄露内部管理器 + `VERSION` 非空 |
 | 3 | 版本与 CHANGELOG | ✅ `0.3.0`、去掉 `private`、`CHANGELOG.md` 写明「0.x 下 minor 即破坏点」与 7 个稳定入口 |
-| 4 | i18n 分包 | ✅ `webpager/locales/en` 独立 chunk（`dist-lib/locales/en.js` 44.7 KB），主包英文串已清零（`webpager.js` 591.5 → 549.0 KB） |
+| 4 | i18n 分包 | ✅ `@demon1110/webpager/locales/en` 独立 chunk（`dist-lib/locales/en.js` 44.7 KB），主包英文串已清零（`webpager.js` 591.5 → 549.0 KB） |
 | 5 | 字体 | ✅ 纯系统栈（`--wp-font` 一处令牌），`index.html` 的 Google Fonts 三行 `<link>` 已删 |
 | 6 | 能力探测 | ✅ `isSupported()` / `getSupportReport()` / `assertSupported()`，`createEditor()` 首行断言；探测项 `document` / `PointerEvent` / `CSS.escape` / `structuredClone` |
 
@@ -456,7 +456,7 @@ P11 顺带补的一项（原本列在 B 里没做的）：**axe 无障碍扫描*
 
 | 项 | 状态 |
 | --- | --- |
-| 框架适配层（React / Vue / Custom Element） | ✅ `webpager/react`、`/vue`、`/element`，见 ADR-010 |
+| 框架适配层（React / Vue / Custom Element） | ✅ `@demon1110/webpager/react`、`/vue`、`/element`，见 ADR-010 |
 | Esc 监听收口 + 浮层归实例 | ✅ `modalStack` + `DragController.layer`，见 ADR-011 |
 | 按需样式 + `--wp-*` 令牌文档 | ✅ 令牌层（ADR-006）+ `@layer` 分片按需引入（ADR-012）：`dist-lib/style/*.css` 12 份 |
 | 只读模式 UI 反馈 | ✅ `data-wp-mode` + `cursor` + 角标 + 片段卡 `pointer-events:none` + 活区播报 |
@@ -490,8 +490,8 @@ P11 顺带补的一项（原本列在 B 里没做的）：**axe 无障碍扫描*
 ### 打包器（Vite / webpack / Rspack）
 
 ```ts
-import { createEditor, applyTheme } from 'webpager';
-import 'webpager/style.css';
+import { createEditor, applyTheme } from '@demon1110/webpager';
+import '@demon1110/webpager/style.css';
 
 const editor = createEditor('#editor', {
   project: await fetch('/api/page.json').then((r) => r.text()),
@@ -518,11 +518,11 @@ window.addEventListener('beforeunload', () => editor.dispose());
 </script>
 ```
 
-### React（`webpager/react`）
+### React（`@demon1110/webpager/react`）
 
 ```tsx
-import { WebpagerEditor, useWebpager } from 'webpager/react';
-import 'webpager/style.css';
+import { WebpagerEditor, useWebpager } from '@demon1110/webpager/react';
+import '@demon1110/webpager/style.css';
 
 // 受控模式：mode 由外部状态决定，组件只负责同步，不自己改
 <WebpagerEditor
@@ -536,11 +536,11 @@ import 'webpager/style.css';
 
 需要拿到实例时用 hook：`const { ref, instance, ready } = useWebpager({ project })`，`instance` 在 `attach` 之后才非空。
 
-### Vue（`webpager/vue`）
+### Vue（`@demon1110/webpager/vue`）
 
 ```vue
 <script setup lang="ts">
-import { WebpagerEditor, useWebpager } from 'webpager/vue';
+import { WebpagerEditor, useWebpager } from '@demon1110/webpager/vue';
 const readonly = ref(false);
 </script>
 
@@ -550,11 +550,11 @@ const readonly = ref(false);
 </template>
 ```
 
-### Custom Element（`webpager/element`）
+### Custom Element（`@demon1110/webpager/element`）
 
 ```html
 <script type="module">
-  import { defineWebpagerElement } from 'webpager/element';
+  import { defineWebpagerElement } from '@demon1110/webpager/element';
   defineWebpagerElement();   // 幂等，注册 <wp-editor>
 </script>
 
@@ -579,5 +579,5 @@ const readonly = ref(false);
 | P11（未开） | LICENSE / API 快照 / CHANGELOG / i18n 分包 / 字体本地化 / `isSupported()` / axe 扫描 | `npm pack` 后空项目 `import` 可用 |
 | P12（已做） | CSS 分层按需加载（ADR-012） | ✅ 12 分片 + 按需引入 |  | 
 | P13（已做） | 真协作：CRDT 内核（ADR-013） | ✅ 两端并发编辑收敛一致（3 副本矩阵 + 双编辑器实测） |  | 
-| P14（已做） | 首屏 CSS 实测（ADR-014）+ 拆 `webpager/collab`（ADR-015）+ 增量投影与子节点索引（ADR-016） | ✅ 主包 566.9 → 550.6 KB；改一个深层字段只重建 ≤6 个节点 |  | 
+| P14（已做） | 首屏 CSS 实测（ADR-014）+ 拆 `@demon1110/webpager/collab`（ADR-015）+ 增量投影与子节点索引（ADR-016） | ✅ 主包 566.9 → 550.6 KB；改一个深层字段只重建 ≤6 个节点 |  | 
 | P15（已做） | 发版收口：`0.3.0` + `check:pack` + CI + 空项目安装冒烟 | ✅ `npm run verify` 含包内容校验；CI 双 Node 版本 + tarball 真装真 import |  | 

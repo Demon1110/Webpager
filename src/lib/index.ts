@@ -80,7 +80,7 @@ export const VERSION = __WP_VERSION__;
 // ---------- 8. 协作（CRDT） ----------
 /**
  * CRDT 内核**不**从主入口导出：它约 17KB，不用协作的宿主不该付这份下载成本。
- * 需要两端同时编辑时用子入口 `webpager/collab`（见 `src/lib/collab.ts`）；
+ * 需要两端同时编辑时用子入口 `@demon1110/webpager/collab`（见 `src/lib/collab.ts`）；
  * 编辑器侧只需要 `editor.attachCrdt(sync)` 与 `editor.applyRemoteProject(project)` 两个方法。
  */
 

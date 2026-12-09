@@ -1,11 +1,11 @@
 /**
- * 英文文案包入口（`webpager/locales/en`）。
+ * 英文文案包入口（`@demon1110/webpager/locales/en`）。
  *
  * 主包只带 `zh-CN`，英文按需引入 —— 中文宿主不必为它付约 30 KB：
  *
  * ```ts
- * import { createEditor } from 'webpager';
- * import en from 'webpager/locales/en';
+ * import { createEditor } from '@demon1110/webpager';
+ * import en from '@demon1110/webpager/locales/en';
  *
  * createEditor('#editor', { locale: 'en-US', messages: { 'en-US': en } });
  * ```

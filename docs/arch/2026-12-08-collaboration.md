@@ -78,8 +78,8 @@ EditorApp.applyRemoteCommand(command, pageId)
 ### 宿主接线示例
 
 ```ts
-import { createEditor } from 'webpager';
-import { SyncBridge } from 'webpager';   // 见 index.ts 的导出
+import { createEditor } from '@demon1110/webpager';
+import { SyncBridge } from '@demon1110/webpager';   // 见 index.ts 的导出
 
 const instance = createEditor('#app', { project, mode: 'edit' });
 
@@ -136,8 +136,8 @@ instance.dispose();  // bridge.stop() 由宿主自己调用
 宿主接线（两条命令，编辑器侧不用改）：
 
 ```ts
-import { createEditor } from 'webpager';
-import { CrdtSync } from 'webpager/collab';   // CRDT 在子入口，主包不含
+import { createEditor } from '@demon1110/webpager';
+import { CrdtSync } from '@demon1110/webpager/collab';   // CRDT 在子入口，主包不含
 
 const editor = createEditor('#app', { project });
 const sync = new CrdtSync({

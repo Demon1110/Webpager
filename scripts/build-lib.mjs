@@ -50,7 +50,7 @@ console.log('[lib] 5/5 汇总 CSS');
  * @import 顺序拼产物——**不再维护第二份文件清单**，加一层只改索引和 check-layers 的 CANON。
  *
  * 产出两份东西：
- * - `webpager.css`：一整份，层顺序语句只留一行，给 `import 'webpager/style.css'` 用；
+ * - `webpager.css`：一整份，层顺序语句只留一行，给 `import '@demon1110/webpager/style.css'` 用；
  * - `style/<分片>.css`：按需引入用，每个文件自带层顺序语句，引入顺序不影响级联。
  *   注意分片之间只共享「层」，不共享变量——只想引一块时记得连 `tokens.css` 一起引，
  *   否则 `var(--wp-*)` 全部落空（浏览器不会报错，界面会变成裸样式）。
