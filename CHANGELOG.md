@@ -4,7 +4,16 @@
 稳定面只有 `webpager`、`webpager/collab`、`webpager/react`、`webpager/vue`、`webpager/element`、
 `webpager/locales/*`、`webpager/style.css` 七个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
-## [未发布]
+## [0.3.0] - 2026-12-09
+
+0.3.0 是小版本号，但按本项目口径（`0.x` 下 `minor` 即破坏点）含一处破坏：协作 API 搬到子入口。
+同时补上发版前最后一环——`check:pack` 与 CI，让「装到别人项目里能用」这件事有自动证据。
+
+### 破坏
+
+- **协作 API 从主包移到 `webpager/collab`**：`CrdtSync` / `CollabDoc` / `ROOT` / `ordBetween` / `ordAt` /
+  `compareSiblings` / `projectFromDoc` / `seedDocFromProject` / `fieldsOfNode` / `opsFromPatch` / `opsFromCommand`
+  不再由 `webpager` 导出，改为 `import { … } from 'webpager/collab'`。编辑器侧方法（`attachCrdt` / `applyRemoteProject`）不变。
 
 ### 新增
 
@@ -26,6 +35,11 @@
   `floatbar` / `style-panel` / `feedback` / `pages` / `mode`，只依赖 `tokens`，引入顺序无所谓。
 - **分层守卫**：`scripts/check-layers.mjs`（已挂进 `build:lib`）校验层名 = 文件名、不许有层外游离规则、
   不许嵌套 layer、索引里不许有规则、`@import` 列表与 CANON 一一对应；`tests/css-layers.test.ts` 5 例锁住同样的事。
+- **发版前最后一道闸 `check:pack`**：`scripts/check-pack.mjs` 解析 `exports` / `main` / `module` / `types` 的每个路径，
+  逐条核对它是否真在 `npm pack --dry-run` 的文件清单里（`npm publish` 只看 `files`，不看 `exports` 指向是否存在）。
+  已写进 `npm run verify`，另加 `.github/workflows/ci.yml`（Node 20 / 22 × `verify` + e2e）。
+- **`opsFromCommand` 改用增量投影**：一条多 patch 命令以前每条 patch 后都整档重建，现在只在脏路径上重建，
+  且投影器用完 `dispose()`（`CollabDoc.subscriberCount` 可断言不泄漏）。
 
 ### 修复
 

@@ -23,7 +23,8 @@ npm run build:lib  # 构建可被外部集成的 lib（dist-lib/）
 npm run typecheck  # 类型检查
 npm test           # 单测（jsdom）
 npm run test:e2e   # 真浏览器 e2e（Playwright，系统 Edge/Chrome，无需下载浏览器）
-npm run verify     # 类型 + 单测 + lib 构建，一条命令过闸
+npm run verify     # 类型 + 单测 + lib 构建 + 包内容校验，一条命令过闸
+npm run check:pack # 只跑包内容校验：exports 的每个路径是否真在 npm pack 的清单里
 npm run verify:all # 再加 e2e
 npm run measure:css # 首屏 CSS 实测：分片体积 + 浏览器命中率（写 docs/metrics/first-screen-css.json）
 npm run frag:new -- <id>   # 生成片段目录骨架
@@ -234,8 +235,8 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **对外 lib**：`createEditor()` 工厂 + 门面、`webpager/react|vue|element` 三种适配、`applyTheme` 令牌层、`dispose()` 收口样式与浮层（详见上文与 `docs/arch/2026-12-08-tokens.md`）
 - **运行模式**：`edit / readonly / preview / destroyed` 状态机，写入口在内核层拦、UI 侧同步 `data-wp-mode` / 只读角标 / 光标 / 交互控件降级；模式切换用 `role=status` 活区播报（`aria-readonly` 挂在 `div` 上是非法属性，会被 axe 判 `aria-allowed-attr`）
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
-- **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈
-- **测试分层**：59 文件 / 577 例 jsdom 单测 + 10 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点、只读拦截、增量更新、dispose 无残留、**axe 无障碍三态扫描**）；无障碍现状见 `docs/arch/2026-12-08-a11y.md`
+- **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.0`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 20/22 × `verify` + tarball 装进空项目冒烟 + Chromium e2e）
+- **测试分层**：64 文件 / 605 例 jsdom 单测 + 11 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点、只读拦截、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）；无障碍现状见 `docs/arch/2026-12-08-a11y.md`
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配

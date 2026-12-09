@@ -411,6 +411,9 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 需要"十万级工程频繁合并"的宿主（存盘、比对、只读渲染、diff 同步）用投影器，它是**只读视图**，
 要可变副本就 `{ share: false }`（退回全量重建）。
 
+一个例外已经切过去了：`patchOps.opsFromCommand` 里「每条 patch 之后重建一份 project 当下一条的定位依据」
+是**纯读**，现在用临时投影器（用完 `dispose()`），一条 20 patch 的拖动不再做 20 次整档重建。
+
 **Alternatives Considered**：
 - **投影器默认深拷贝复用部分**：等于回到 O(N)，省不到。
 - **整档改用不可变数据结构（immutable.js / immer）**：能安全共享，但要把 `Project` 的读法全改一遍，
@@ -420,6 +423,8 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 
 **Consequences**：
 - `doc.subscribe()` 是新的公开面（在 `webpager/collab`），订阅者必须自己 `dispose()`；
+  临时投影器（`opsFromCommand`、`patchOps.ts` 里每条 patch 后的游标重建）用完必须 `dispose()`，
+  `CollabDoc.subscriberCount` 就是给测试断「没泄漏」用的；
 - 投影器的等价性有单测硬锁：40 步随机 op（插入/改字段/移动/删除）后，增量结果与全量重建 `toEqual`；
 - 「真的省」也有计数断言：800+ 节点的工程改一个深层文本，`stats.rebuilt ≤ 6`、`stats.reused > 390`，
   且未动的兄弟子树与上一版是**同一个对象引用**（不是"看起来相等"）；
@@ -434,7 +439,7 @@ import { walkElements, sanitizeElementInPlace, renderNode } from 'webpager';
 | --- | --- | --- |
 | 1 | `LICENSE` | ✅ Apache-2.0 全文（版权行仍是 `[yyyy] [name of copyright owner]` 占位，发布前填主体） |
 | 2 | 公开 API 快照 | ✅ `tests/api-surface.test.ts`：导出键快照 + 15 个关键导出存在性 + 不泄露内部管理器 + `VERSION` 非空 |
-| 3 | 版本与 CHANGELOG | ✅ `0.2.0`、去掉 `private`、`CHANGELOG.md` 写明「0.x 下 minor 即破坏点」与 6 个稳定入口 |
+| 3 | 版本与 CHANGELOG | ✅ `0.3.0`、去掉 `private`、`CHANGELOG.md` 写明「0.x 下 minor 即破坏点」与 7 个稳定入口 |
 | 4 | i18n 分包 | ✅ `webpager/locales/en` 独立 chunk（`dist-lib/locales/en.js` 44.7 KB），主包英文串已清零（`webpager.js` 591.5 → 549.0 KB） |
 | 5 | 字体 | ✅ 纯系统栈（`--wp-font` 一处令牌），`index.html` 的 Google Fonts 三行 `<link>` 已删 |
 | 6 | 能力探测 | ✅ `isSupported()` / `getSupportReport()` / `assertSupported()`，`createEditor()` 首行断言；探测项 `document` / `PointerEvent` / `CSS.escape` / `structuredClone` |
@@ -463,7 +468,11 @@ P11 顺带补的一项（原本列在 B 里没做的）：**axe 无障碍扫描*
 8. ~~**CSS 分层**~~：已做（ADR-012），12 分片 + 层顺序守卫 + 按需引入文档。首屏「还能砍多少」也已实测
    （ADR-014）：零命中的 `pages`/`feedback`/`modal`/`drawer` 合计 gzip 约 6.9 KB，但运行时懒加载会带来可见闪动，
    结论是交给宿主按场景引片，内核不做运行时魔法。
-9. **发布流水线**：`private` 已删但仍未真正 `npm publish`；缺 CI（现在是本地 `npm run verify:all`）与 `provenance` 签名。
+9. ~~**发布流水线**~~：已做。`npm run check:pack`（`scripts/check-pack.mjs`）把 `exports` 的每个路径对一遍
+   `npm pack --dry-run` 的文件清单——`npm publish` 只看 `files`、不看 `exports` 指向是否存在，这一环漏了就是
+   「本地全绿、装进去 404」。已进 `verify`，另有 `.github/workflows/ci.yml`：Node 20/22 跑 `verify`，
+   外加一个 job 把 tarball 装进空项目逐个 `import` 冒烟，以及 Chromium 上的 e2e。
+   仍未做：`provenance` 签名（需要发布身份）与真正的 `npm publish`。
 
 ### C. 长期（结构性，P10 只推进了一部分）
 
@@ -571,3 +580,4 @@ const readonly = ref(false);
 | P12（已做） | CSS 分层按需加载（ADR-012） | ✅ 12 分片 + 按需引入 |  | 
 | P13（已做） | 真协作：CRDT 内核（ADR-013） | ✅ 两端并发编辑收敛一致（3 副本矩阵 + 双编辑器实测） |  | 
 | P14（已做） | 首屏 CSS 实测（ADR-014）+ 拆 `webpager/collab`（ADR-015）+ 增量投影与子节点索引（ADR-016） | ✅ 主包 566.9 → 550.6 KB；改一个深层字段只重建 ≤6 个节点 |  | 
+| P15（已做） | 发版收口：`0.3.0` + `check:pack` + CI + 空项目安装冒烟 | ✅ `npm run verify` 含包内容校验；CI 双 Node 版本 + tarball 真装真 import |  | 
