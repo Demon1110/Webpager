@@ -104,10 +104,40 @@ function reconcileList(doc: CollabDoc, parent: string, slot: string, list: Node[
   return ops;
 }
 
-/** 已存在的节点被替换时用：字段按字段更新 + 子结构对齐 */
-function reconcileSubtree(doc: CollabDoc, node: Node, parent: string, slot: string, ord: string): CrdtOp[] {
+/**
+ * 已存在的节点被替换时用：字段按字段更新 + 子结构对齐。
+ *
+ * `content` 只在「这条 patch 的目标就是这个节点」时为 true：结构对齐时走到的文本子节点
+ * 不该被祖先 patch 里那份**旧快照**覆盖回去（否则改父节点类名会把别人刚改的正文改回去）。
+ */
+function reconcileSubtree(
+  doc: CollabDoc,
+  node: Node,
+  parent: string,
+  slot: string,
+  ord: string,
+  content = false
+): CrdtOp[] {
+  if (node.kind === 'text') {
+    // 文本节点不能整段 LWW：两人同段落各改一处，整段覆盖等于把对方的字删掉。
+    // 这里只更新位置与非文本字段，正文改走字符级 delta（`doc.setText` 内部做前缀/后缀 diff）。
+    const ops: CrdtOp[] = [];
+    // 先记下「进来时有没有」：下面 putNode 会把新节点登记进去，之后 `has` 就分不出新旧了
+    const existed = doc.has(node.id);
+    const current = doc.placeOf(node.id);
+    const moved = !current || current.parent !== parent || current.slot !== slot || current.ord !== ord;
+    const { text: _text, ...rest } = fieldsOfNode(node) as Record<string, unknown>;
+    if (moved || Object.keys(rest).length > 0) {
+      ops.push(doc.putNode(node.id, { ...(moved ? { place: { parent, slot, ord } } : {}), fields: rest }));
+    }
+    if (content || !existed) {
+      // 目标节点自己没有内核记录时，正文必须写进去；否则新建的文本节点会是空的
+      const textOp = doc.setText(node.id, String(node.text ?? ''));
+      if (textOp) ops.push(textOp);
+    }
+    return ops;
+  }
   const ops: CrdtOp[] = [doc.putNode(node.id, { place: { parent, slot, ord }, fields: fieldsOfNode(node) })];
-  if (node.kind === 'text') return ops;
   ops.push(...reconcileList(doc, node.id, 'children', node.children));
   for (const [name, list] of Object.entries(node.slots ?? {})) {
     ops.push(...reconcileList(doc, node.id, `slot:${name}`, list));
@@ -174,7 +204,7 @@ export function opsFromPatch(doc: CollabDoc, project: Project, pageId: string, p
   const after = patch.after;
   if (!after || 'parentId' in after) return [];
   const place = doc.placeOf(nodeId);
-  if (place) return reconcileSubtree(doc, after, place.parent, place.slot, place.ord);
+  if (place) return reconcileSubtree(doc, after, place.parent, place.slot, place.ord, true);
   // 内核里没有这个节点（例如一端从旧快照接入）：退回「插到页根末尾」
   const page = project.pages.find((entry) => entry.id === pageId);
   const parent = page?.root.id;

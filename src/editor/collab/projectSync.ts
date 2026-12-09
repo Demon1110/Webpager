@@ -138,7 +138,8 @@ function buildNode(doc: CollabDoc, id: string, ctx?: ProjectionContext): Node | 
 function buildNodeFresh(doc: CollabDoc, id: string, ctx?: ProjectionContext): Node | null {
   const fields = doc.fieldsOf(id);
   if (fields.kind === 'text') {
-    return { kind: 'text', id, text: String(fields.text ?? '') };
+    // 有字符寄存器就以它为准（字符级合并后的真实内容），否则回落到字段里那一次写入
+    return { kind: 'text', id, text: doc.textOf(id) ?? String(fields.text ?? '') };
   }
   if (!doc.has(id)) return null;
 

@@ -21,9 +21,13 @@
  *
  * ## 不做什么
  *
- * 不做富文本的字符级合并（`text` 整体是一个 LWW 寄存器，两人同时改同一段文字是后到者胜），
- * 不做撤销语义（撤销在本地命令栈，不进 CRDT），不做垃圾回收（墓碑永远留着，体积随编辑量增长）。
+ * ~~不做富文本的字符级合并~~ → **字符级合并已做**（`text.ts`）：文本节点的 `text` 字段仍是
+ * 兜底（新建 / 导入时写一次），一旦有真实输入就改走「每个字符一个带 id 的节点」，
+ * 两人在同一段落各敲各的会互相保留。仍不做：富文本标记（加粗等走元素语义）、
+ * 撤销语义进 CRDT（撤销仍在命令栈，见 `bridge.ts` 的 `broadcastHistoryEntry`）、
+ * 墓碑回收（删除只标墓碑，体积随编辑量增长）。
  */
+import { TextRegister, type TextChar, type TextSnapshot } from './text';
 
 export interface Stamp {
   /** Lamport 计数：本地每写一次 +1，收到更大的就对齐上去 */
@@ -52,7 +56,9 @@ export type CrdtOp =
       /** false = 墓碑；true = 复活 */
       alive?: boolean;
     }
-  | { kind: 'meta'; key: string; stamp: Stamp; value: unknown };
+  | { kind: 'meta'; key: string; stamp: Stamp; value: unknown }
+  /** 字符级文本改动：只对文本节点有意义，走 `text.ts` 的 RGA，不碰字段寄存器 */
+  | { kind: 'text'; nodeId: string; stamp: Stamp; inserts?: TextChar[]; deletes?: string[] };
 
 interface Lww<T> {
   value: T;
@@ -64,6 +70,8 @@ interface NodeRecord {
   place: Lww<Place> | null;
   fields: Map<string, Lww<unknown>>;
   alive: Lww<boolean>;
+  /** 文本节点的字符寄存器；没有它时投影回落到 `fields.text`（新建 / 导入时那一次写入） */
+  text?: TextRegister;
 }
 
 export interface NodeView {
@@ -71,6 +79,8 @@ export interface NodeView {
   place: Place | null;
   fields: Record<string, unknown>;
   alive: boolean;
+  /** 文本节点的完整字符状态（全量对账用，不然新端接入会丢字符 id） */
+  text?: TextSnapshot;
 }
 
 export interface DocView {
@@ -179,6 +189,36 @@ export class CollabDoc {
     return op;
   }
 
+  /**
+   * 本地设置某个文本节点的整段文字，返回最小字符 delta。
+   *
+   * 第一次编辑时按「节点 id + 下标」把现有文字种成种子：两端对同一段旧文字会得到同一批 id，
+   * 合并时不会重复。文字没变则返回 null（调用方不必广播）。
+   */
+  setText(id: string, text: string): CrdtOp | null {
+    const record = ensureRecord(this.nodes, id);
+    if (!record.text) {
+      record.text = TextRegister.seeded(id, String(record.fields.get('text')?.value ?? ''));
+    }
+    const delta = record.text.diff(text, () => this.stamp());
+    if (delta.inserts.length === 0 && delta.deletes.length === 0) return null;
+    const op: CrdtOp = { kind: 'text', nodeId: id, stamp: { clock: this.clock, replica: this.replica } };
+    if (delta.inserts.length > 0) op.inserts = delta.inserts;
+    if (delta.deletes.length > 0) op.deletes = delta.deletes;
+    this.apply(op);
+    return op;
+  }
+
+  /** 文本节点当前的物化文字；没有字符寄存器时返回 null（调用方回落到字段） */
+  textOf(id: string): string | null {
+    return this.nodes.get(id)?.text?.text() ?? null;
+  }
+
+  /** 别人在这个文本节点上活动到的最大时钟；0 表示只有我自己动过 */
+  foreignTextClock(id: string, selfId: string): number {
+    return this.nodes.get(id)?.text?.foreignClock(selfId) ?? 0;
+  }
+
   // ---------- 合并远端 ----------
 
   /** 返回是否真的改变了状态（幂等：重复投递第二次返回 false） */
@@ -195,6 +235,18 @@ export class CollabDoc {
       this.meta.set(op.key, { value: op.value, stamp: op.stamp });
       this.emit({ ids: [], formerParents: [], meta: true });
       return true;
+    }
+
+    if (op.kind === 'text') {
+      const record = ensureRecord(this.nodes, op.nodeId);
+      // 远端先到：没有字符寄存器时按节点 id + 下标把字段里的既有文字种成种子，
+      // 与本地 `setText` 用的是同一套 id，所以两端的「旧字」是同一批字符
+      if (!record.text) {
+        record.text = TextRegister.seeded(op.nodeId, String(record.fields.get('text')?.value ?? ''));
+      }
+      const changed = record.text.apply({ inserts: op.inserts, deletes: op.deletes });
+      if (changed) this.emit({ ids: [op.nodeId], formerParents: [], meta: false });
+      return changed;
     }
 
     const record = ensureRecord(this.nodes, op.id);
@@ -281,6 +333,20 @@ export class CollabDoc {
     return out;
   }
 
+  /**
+   * 每个字段最后一次是谁写的、什么时候写的。
+   *
+   * 协作撤销用它判断「我这一步之后，有没有别人改过同一个节点」——有就跳过这一条，
+   * 而不是把别人的改动覆盖回我的旧值（那等于撤销把别人的活干掉）。
+   */
+  fieldStampsOf(id: string): Record<string, Stamp> {
+    const record = this.nodes.get(id);
+    if (!record) return {};
+    const out: Record<string, Stamp> = {};
+    for (const [key, entry] of record.fields) out[key] = entry.stamp;
+    return out;
+  }
+
   /** 某个列表下的直接子节点，按 `(ord, id)` 排好；墓碑被过滤 */
   childrenOf(parent: string, slot: string): NodeView[] {
     const out: NodeView[] = [];
@@ -308,12 +374,18 @@ export class CollabDoc {
   view(): DocView {
     const nodes: NodeView[] = [...this.nodes.keys()]
       .sort()
-      .map((id) => ({
-        id,
-        place: this.placeOf(id),
-        fields: this.fieldsOf(id),
-        alive: this.isAlive(id)
-      }));
+      .map((id) => {
+        const record = this.nodes.get(id);
+        const view: NodeView = {
+          id,
+          place: this.placeOf(id),
+          fields: this.fieldsOf(id),
+          alive: this.isAlive(id)
+        };
+        // 文本节点带上字符状态：全量对账时新端要拿到字符 id，否则它会按「旧文字」重新种一遍
+        if (record?.text) view.text = record.text.snapshot();
+        return view;
+      });
     const meta: Record<string, unknown> = {};
     for (const key of [...this.meta.keys()].sort()) meta[key] = this.meta.get(key)!.value;
     return { nodes, meta };
@@ -343,6 +415,12 @@ export class CollabDoc {
         fields: node.fields,
         alive: node.alive
       });
+      // 字符状态单独合并：它是 op 流而不是字段寄存器，用 node op 带不过来
+      if (node.text) {
+        const record = ensureRecord(this.nodes, node.id);
+        if (!record.text) record.text = new TextRegister();
+        record.text.import(node.text);
+      }
     }
     for (const [key, value] of Object.entries(view.meta)) {
       this.apply({ kind: 'meta', key, stamp, value });
@@ -353,5 +431,10 @@ export class CollabDoc {
 /** op 指纹：同一操作重复投递时能立刻丢掉（内容相同即同一条） */
 function opFingerprint(op: CrdtOp): string {
   if (op.kind === 'meta') return `m|${op.key}|${op.stamp.clock}|${op.stamp.replica}`;
+  if (op.kind === 'text') {
+    const ins = (op.inserts ?? []).map((char) => char.id).join(',');
+    const del = (op.deletes ?? []).join(',');
+    return `t|${op.nodeId}|${op.stamp.clock}|${op.stamp.replica}|${ins}|${del}`;
+  }
   return `n|${op.id}|${op.stamp.clock}|${op.stamp.replica}|${op.alive ?? ''}`;
 }
