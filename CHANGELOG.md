@@ -8,6 +8,24 @@
 
 ### 新增
 
+- **画布拖拽重做**：`dnd/` 拆成四块——纯几何 `dropGeometry.ts`、状态机 `dragController.ts`、
+  浮层 `dropOverlay.ts`、拖动起点 `dragSource.ts`。横排 `grid` / `flex` 现在能精确插到任意两列之间
+  （旧实现按 `clientY` 比中线，横向布局下标恒为 0）；边缘带**由外向内**判断，「插到整段后面」
+  不再被内容包裹层截住；浮层一次创建只改样式（旧版每次 `pointermove` 重建，闪烁且挂不住过渡）；
+  `Esc` / 失焦 / `pointercancel` / 拖出画布都能中途退出，不再留幽灵；指针停在画布上下沿自动滚动。
+  画布上**直接按即拖**（不再需要 Alt），拖的是按下点所在的整段，更细的节点走工具条把手。
+  说明见 `docs/impl/drag-feedback.md`，决策见 `docs/arch/2026-12-09-drag-drop.md`。
+- `locateNode(root, id)`（`model/project.ts`）：节点在父级里的「父 id + slot + 下标」，与 `pathOf` 互补。
+
+### 修复
+
+- **同父下移少减 1**：`[A,B,C]` 把 A 拖到 B、C 之间会落成 `[B,C,A]`。`move` 补丁的
+  `before.index` / `after.index` 口径固定为「就位后的真实下标」，换算放到 `app.drop()`，
+  撤销因此对称；落回原位（`index` 或 `index + 1`）不再产生空提交。
+- 拖拽源不再只有「Alt + 拖动」：Windows 上 Alt 会被系统菜单抢走，且没人会猜到这个组合。
+
+### 新增（协作）
+
 - **字符级文本合并（协作）**：文本节点不再整体 LWW，改成每个字符一个带 id 的节点（RGA，新文件
   `src/editor/collab/text.ts`）。两人在同一段落各敲各的字，两边的字都保留，不再整段互相覆盖。
   公开 JSON 模型不变（`{ kind: 'text', id, text }`），`schemaVersion` 仍是 1；本地仍只说「这段文字最终是什么」，

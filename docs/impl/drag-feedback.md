@@ -1,47 +1,55 @@
-# 拖拽视觉反馈（Drag Feedback）
+# 拖拽：落点、视觉与退出（Drag & Drop v2）
 
-片段库 / 画布节点拖动时，光标、跟随卡片、落点容器高亮、插入线和轨迹点同步出现，对应 GrapesJS 拖动时的 ghost + drop indicator 体验。
+画布拖拽在 2026-12-09 做过一次整体重做。旧版能不崩，但**落点算不准、视觉会闪、没法中途退出**——
+这一版把「算落点」拆成纯函数、把「画」拆成独立浮层、把「退出」变成一定会发生的事。
 
-## 交互
+## 交互规则（只有四条）
 
-- **4px 阈值**：指针按下后移动不足 4px 视为点击，不进入拖拽态，避免点击片段时闪一下 ghost；超过后开始拖动。
-- **光标**：拖动期间给 `body` 加 `wp-is-dragging`，全局光标变为 `grabbing`，松手恢复。
-- **跟随卡片**：`wp-drag-ghost` 固定浮层跟着指针（右下偏移 14/12px），显示片段缩略图与名称；节点拖动回退到标签名。
-- **轨迹点**：每 45ms 在指针位置落一个 `wp-drag-trail` 圆点，500ms 内淡出缩小，快速移动时形成尾迹。
-- **落点容器高亮**：`wp-drop-highlight` 按目标容器矩形描边（主色 1.5px + 6% 底色），左上角挂标签徽标（`SECTION` / `DIV`，落 slot 时显示 `div · slotName`）。
-- **插入线**：`wp-drop-line` 画在真实插入位置（两个兄弟之间 / 空容器顶部 / 末尾），两端各一个白描边圆点。
-- **hover 虚线让位**：拖动期间隐藏逐层 `:hover` 虚线，只留统一落点高亮，避免两套边框打架。
+- **拖哪一段**：在画布上按下拖动，动的是**按下点所在的那一整段**（页面根的直接子块）——不管按在它多深的文字上。
+  要挪更里面的节点（比如网格里的一张卡），先选中它，再用悬浮工具条的 `✥` 把手。
+  输入控件、`contenteditable` 区域、`data-no-drag` 装饰件不参与拖动。
+- **插到旁边**：指针贴着某个元素的外沿（24% 夹在 12–40px 之间）就是「插到它前面 / 后面」，
+  由**外向内**判断——先看最外层的段，再看里层的内容块。这一条是关键：内容块（`py-16` 的包裹层）
+  通常铺满整段，由内向外看会永远停在里面，永远插不到「整段的后面」。
+- **放进里面**：指针在容器中间，按**缝隙距离**取下标（不是「过中线」）。横排 `flex` / `grid-cols-3`
+  按 X 比、纵向堆叠按 Y 比，主轴由子元素矩形自动判断；垂直方向按 0.6 加权，避免离得远的整行抢落点。
+- **追加到末尾**：落在画布空白、最后一个元素下方、或者组件表不认识的地方，一律追加到页面根末尾。
 
-## 实现
+## 视觉
 
-- `src/editor/dnd/dragController.ts`：`DragPayload` 新增 `label` / `icon`；`arm()` 创建 ghost、`paintTrail()` 画尾迹、`paintIndicator()` 同时维护高亮与插入线；`cleanup()` 统一清理浮层、事件和 `wp-is-dragging`。
-- `parentElement()` 跳过 `slot:` 路径段，取最近的真实节点元素作为高亮框；空容器贴顶部画线。
-- `src/editor/app.ts`：片段卡 `pointerdown` 时把卡片名称与缩略图 SVG 作为 ghost 内容传入。
-- `src/editor/styles/editor.css`：`.wp-is-dragging`、`.wp-drag-ghost`、`.wp-drag-trail`、`.wp-drop-highlight`、`.wp-drop-tag`、`.wp-drop-line`、`.wp-drop-dot`。
-- 浮层都在 `document.body` 上 fixed 定位，`pointer-events: none`，不干扰命中测试；z-index：trail 9996 < highlight 9997 < line 9999 < ghost 10000。
+- **ghost**：跟着指针的卡片（片段带缩略图 + 名称），下面一行小字 `Esc 取消`；没有合法落点时整张卡片转红。
+- **落点框**：虚线主色描边 + 5% 底色，左上角标签显示容器路径（`section › div`），空容器标「（空）」。
+- **插入线**：画在缝隙正中（线宽 3px，所以位置取 `pos - 1.5`）；横向容器里画成**竖线**，两端各一个圆点。
+- **源节点淡出**：被拖的节点 `opacity: 0.4`，一眼能看出「拖的是它」。
+- 三件浮层在一次拖拽里**只建一次**，之后只改 `style`。旧版每次 `pointermove` 都 `remove()` + `createElement()`，
+  过渡动画挂不住、快速拖动肉眼可见地闪。
 
-## 拖拽落点规则
+## 一定会结束
 
-- **只有注册过的 Component 能拖 / 能被拖入**：`DragController` 通过 `canDragNode` / `canDropInto` 查询组件注册表；未注册节点既拿不起来，也不能作为落点容器。页面根固定允许接收。
-- **命中叶子自动退到容器**：指针落在标题 / 文本 / 图片等 `droppable=false` 的节点上时，向上找最近的已注册且可接收的容器，按指针纵向位置算插入下标，不会把块塞进 `<h2>` / `<img>` 里。
-- **页面最后一段的下沿**：指针进入最后一个根节点底部 20%（最多 36px）时，落点直接是页面根末尾，追加成新的整段；不会钻进最后一段内部再套一层。
-- **根级节点拖动**：被拖节点属于页面根的直接子节点时，落点只按根的兄弟顺序重排；拖到另一段上方/下方即前移/后移，不改变层级。
-- **上下边缘**：落在容器上下边缘 20%（最多 36px）按兄弟插到前/后；落在中间才进容器内部，符合 GrapesJS 的 drop 习惯。
-- **自身子树**：拖节点时指针还在自己的子树内不产生落点，避免把节点移进自身造成非法移动。
+松手、`pointercancel`、`Esc`、窗口 `blur` 都会收场并清理浮层、`body.wp-is-dragging`、源节点标记；
+松在画布外按 `outside` 取消并 toast 一次。位置计算用 `requestAnimationFrame` 节流，
+指针停在画布上下边缘 56px 内会按距离自动滚动 `.wp-stage-scroll`（每帧最多 24px）。
 
-## 回归修复（闭合标签 / 拖不到最后 / 拖不动元素）
+## 代码位置
 
-- `renderNode()` 的闭合标签曾写成 `</</${tag}>`；浏览器把每一层末尾解析成注释，后续 section 被层层嵌进第一个 section，表现为：
-  - 点击片段库看起来“没插到页面尾部”；
-  - 拖到画布最后没有落点；
-  - 画布里的元素拖动后层级错乱、看起来没动。
-- 现在闭合输出恢复为 `</${tag}>`，`<div class="wp-page">` 下的 section 是平铺兄弟；新增回归用例断言不出现 `</</` 与 `<!--`。
-- `DragController` 的 `rootInfo()` 提供页面根 id 与根子节点数量，配合最后一段下沿规则覆盖“最后元素下方空白”的落点。
-- 真实鼠标验证：片段拖到页面底部后根节点数 +1 且新节点在末尾；点击片段追加到末尾；Alt 拖动相邻两段交换顺序。截图见 `docs/impl/drag-regression-fix.png`。
+| 文件 | 职责 |
+| --- | --- |
+| `src/editor/dnd/dropGeometry.ts` | 纯几何：`detectAxis` / `nearestGap` / `edgeBand` / `afterCenter` / `containsPoint`，jsdom 可测 |
+| `src/editor/dnd/dragController.ts` | 状态机（idle → pending → dragging）、命中链、落点判定、自动滚动、取消 |
+| `src/editor/dnd/dropOverlay.ts` | 三件浮层的创建与更新（只改样式，不重建） |
+| `src/editor/dnd/dragSource.ts` | 画布上的拖动起点：「拖整段」的攀爬规则 + 让开输入控件 |
+| `src/editor/styles/feedback.css` | `.wp-drag-ghost*` / `.wp-drop-halo` / `.wp-drop-tag` / `.wp-drop-line[data-axis]` / `.is-drag-source` |
+
+## 顺手修掉的索引 bug
+
+`move` 补丁里 `before.index` / `after.index` 记的是**元素就位后的真实下标**。旧代码把
+「插到第 N 个兄弟之前」（摘掉元素之前的坐标系）直接当 after.index，同父下移少减 1：
+`[A,B,C]` 把 A 拖到 B、C 之间会落成 `[B,C,A]`。现在由 `app.drop()` 换算（`target.index - 1`），
+原位放置（`index` 或 `index + 1`）直接 no-op，不产生空提交。
 
 ## 验证
 
-- `tests/drag-visual.test.ts`（2 例）：移动超过阈值才出现 ghost / 轨迹 / 高亮 / 插入线；小幅移动按点击处理不 drop；松开清理全部浮层并只触发一次 `onDrop`。
-- `tests/render-export.test.ts`：嵌套节点闭合标签合法，不出现 `</</` 或注释。
-- Chrome CDP 模拟真实拖动截图见 `docs/impl/drag-feedback.png`。
-
+- `tests/drop-geometry.test.ts`（14 例）：主轴判断、横向 / 纵向缝隙、横向布局里改 Y 不动下标、边缘带夹取、中线与矩形命中。
+- `tests/drag-visual.test.ts`（6 例）：4px 阈值、浮层复用同一节点、松手清理、`Esc` / `blur` / 画布外三种取消都不补 drop。
+- `tests/e2e/drag.spec.ts`（5 例，真浏览器）：同父下移 `[B,A,C]`、横向网格插到第二张卡前、`Esc` 取消且模型不动、拖回左栏不新增节点、只读模式按下去不起拖。
+- `tests/patch.test.ts` 增加 move 的真实下标回归用例（含撤销对称）。
