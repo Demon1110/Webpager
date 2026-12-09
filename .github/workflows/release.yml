@@ -7,16 +7,22 @@ name: Release
 #               CHANGELOG 的 `[未发布]` 标题；tag 已存在就拒绝，避免撞号。
 #   2. checks   在**新版本号**上跑全量门禁：`npm run verify`（类型 + 单测 + build:lib +
 #               check:pack）再跑一遍真浏览器 e2e（Chromium）。
-#   3. publish  `npm pack` 出 tarball，`npm publish`（可关）。带 `--provenance` 时由
-#               GitHub OIDC 签发供应链证明，消费端 `npm audit signatures` 可验来源。
+#   3. publish  `npm pack` 出 tarball，`npm publish`（可关）。走 **Trusted Publisher**：
+#               不存任何长期 token，npm 用 GitHub OIDC 的短期身份换发布权限，并自动生成
+#               provenance 签名（消费端 `npm audit signatures` 可验来源）。
 #   4. release  ★ 前面全绿之后才动仓库：提交版本变更、打 tag、创建 GitHub Release，
 #               并把**同一个** tarball 作为附件发出去。
 #
 # 失败语义：任何一步失败，分支上都不会留下「只改了版本号」的提交，也不会有 tag / Release；
 # 重跑从当前 package.json 的版本继续递增，不会重号。
 #
-# 前置：仓库 Settings → Secrets 里配 `NPM_TOKEN`（npm granular token，对
-# `@demon1110/webpager` 有 publish 权限）。没有它就别开 `publish_to_npm`。
+# 前置（一次性，在 npmjs 网页上配）：包 → Settings → Trusted Publisher → GitHub Actions，
+# 填 Organization or user `Demon1110`、Repository `Webpager`、Workflow filename `release.yml`、
+# Environment name 留空（本工作流的 job 不带 environment，两边必须保持一致）。
+# 2FA 账号走这条路不需要「绕过 2FA 的 token」——OIDC 本身就是强认证。
+#
+# 万一 OIDC 那条路出问题：触发时勾 `use_token`，会退回用 `NPM_TOKEN` secret 发布（需要
+# 一个带 bypass 2FA 的 granular token）。这是逃生门，不是常规路径。
 #
 # 发版前人工要做的一件事：在 CHANGELOG.md 顶部留一节 `## [未发布]`（脚本拒绝无变更说明的发布）。
 
@@ -39,10 +45,14 @@ on:
         description: 是否带 provenance 签名（仓库需公开）
         type: boolean
         default: true
+      use_token:
+        description: 逃生门：改用 NPM_TOKEN 发布（不勾走 Trusted Publisher / OIDC）
+        type: boolean
+        default: false
 
 permissions:
   contents: write
-  id-token: write # npm provenance 靠 GitHub OIDC，缺这条会 403
+  id-token: write # Trusted Publisher 与 provenance 都靠这个 OIDC 权限，缺了会 401/403
 
 # 同一时间只允许一条发布流水线
 concurrency:
@@ -165,8 +175,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
           cache: npm
+
+      # Trusted Publisher 要求 npm >= 11.5.1（Node 22 自带的是 10.x，版本不够会报
+      # 「trusted publishing 不可用」而不是「你是谁」）。顺手把版本打出来便于排障。
+      - name: 升级 npm
+        run: |
+          npm install -g npm@latest
+          node -v && npm -v
 
       - run: npm ci
 
@@ -183,19 +199,41 @@ jobs:
           tar -tzf "$TARBALL" | head -20
           echo "文件数：$(tar -tzf "$TARBALL" | wc -l)"
 
-      - name: Publish
+      # 正常路径：没有任何 token，npm 自己取 GitHub OIDC 的 ID token 交给 registry。
+      # 注意环境里**不能**有 NODE_AUTH_TOKEN，否则 npm 会优先用它而不是 OIDC。
+      - name: Publish（Trusted Publisher / OIDC）
+        if: ${{ !inputs.use_token }}
+        env:
+          PROVENANCE: ${{ inputs.provenance }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::环境里存在 NODE_AUTH_TOKEN，会覆盖 OIDC 身份。删掉该 secret 或改用 use_token 模式"
+            exit 1
+          fi
+          if [ "$PROVENANCE" = "true" ]; then
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public --provenance
+          else
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public --no-provenance
+          fi
+
+      # 逃生门：信任的 token 模式。只在 use_token 勾上时执行。
+      - name: Publish（NPM_TOKEN 回退）
+        if: ${{ inputs.use_token }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PROVENANCE: ${{ inputs.provenance }}
         run: |
           set -euo pipefail
           if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::缺少 NPM_TOKEN secret：仓库 Settings → Secrets and variables → Actions 里加一个带 publish 权限的 npm token，或把 publish_to_npm 关掉只发 GitHub Release"
+            echo "::error::use_token 已勾上但缺少 NPM_TOKEN secret（需要带 bypass 2FA 的 granular token）"
             exit 1
           fi
-          if [ "${{ inputs.provenance }}" = "true" ]; then
-            npm publish "${{ steps.pack.outputs.tarball }}" --access public --provenance
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > .npmrc
+          if [ "$PROVENANCE" = "true" ]; then
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public --provenance --registry https://registry.npmjs.org/
           else
-            npm publish "${{ steps.pack.outputs.tarball }}" --access public
+            npm publish "${{ steps.pack.outputs.tarball }}" --access public --no-provenance --registry https://registry.npmjs.org/
           fi
 
       - uses: actions/upload-artifact@v4
