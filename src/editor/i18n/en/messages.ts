@@ -52,4 +52,6 @@ export const MESSAGES_EN: Record<string, string> = {
   '选择器不合法：只允许常规选择器字符，不能含 {} ; < > 或 @ 规则': 'Invalid selector: only plain selector characters, no {} ; < > or @ rules',
   '已选中 {name}': 'Selected {name}',
   已取消选中: 'Selection cleared',
+  '已撤销，{count} 处因他人已修改而跳过': 'Undone — {count} change(s) skipped because someone else edited them',
+  '已重做，{count} 处因他人已修改而跳过': 'Redone — {count} change(s) skipped because someone else edited them',
 };

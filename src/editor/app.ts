@@ -2198,6 +2198,7 @@ export class EditorApp {
     const entry = this.history.undo();
     if (!entry) return;
     this.applyHistory(entry, 'undo');
+    this.announceHistory(entry, 'undo');
     // 撤销也广播一次 change：插件不必自己监听 render 才能跟上节点数
     this.runEffects('撤销', this.selectedPageId, 0, 'full', false);
   }
@@ -2207,7 +2208,19 @@ export class EditorApp {
     const entry = this.history.redo();
     if (!entry) return;
     this.applyHistory(entry, 'redo');
+    this.announceHistory(entry, 'redo');
     this.runEffects('重做', this.selectedPageId, 0, 'full', false);
+  }
+
+  /**
+   * 协作下把撤销 / 重做也广播出去，并把「有几条因为别人已改而跳过」告诉用户。
+   * 本地已经改了，所以这里只补内核那一半；没有接协作时是个空操作。
+   */
+  private announceHistory(entry: HistoryEntry, direction: 'undo' | 'redo'): void {
+    const result = this.crdt?.broadcastHistoryEntry(entry, direction);
+    if (!result || result.skipped === 0) return;
+    const key = direction === 'undo' ? '已撤销，{count} 处因他人已修改而跳过' : '已重做，{count} 处因他人已修改而跳过';
+    this.toast(this.t(key, { count: result.skipped }));
   }
 
   /** 一键清空当前页面的全部内容（保留页面本身，可撤销） */

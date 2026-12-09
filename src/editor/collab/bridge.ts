@@ -23,7 +23,8 @@
  * sync.start();
  * ```
  */
-import type { Command } from '../commands/patch';
+import type { Command, Patch } from '../commands/patch';
+import type { HistoryEntry } from '../core/history';
 import type { Project } from '../model/types';
 import { CollabDoc, type CrdtOp, type DocView } from './doc';
 import { opsFromCommand } from './patchOps';
@@ -55,6 +56,8 @@ export class CrdtSync {
   readonly doc: CollabDoc;
   private unsubscribe: (() => void) | null = null;
   private applying = 0;
+  /** 命令 id → 提交时的内核时钟（撤销的冲突基线） */
+  private readonly baselines = new Map<string, number>();
 
   constructor(private readonly options: CrdtSyncOptions) {
     this.doc = new CollabDoc(options.selfId);
@@ -90,6 +93,8 @@ export class CrdtSync {
     // 远端回放期间产生的本地提交不再往外发（applyRemoteProject 走的是整体替换，一般不会有，
     // 但宿主可能在 merge 回调里顺手改东西，这里兜一层）
     if (this.applying > 0) return;
+    // 记下「这条命令提交时内核的时钟」：撤销时拿它判断其后有没有别人动过同一节点
+    this.baselines.set(command.id, this.doc.lamport);
     try {
       const ops = opsFromCommand(this.doc, this.project, pageId, command);
       if (ops.length === 0) return;
@@ -97,6 +102,50 @@ export class CrdtSync {
     } catch (error) {
       this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
     }
+  }
+
+  /**
+   * 撤销 / 重做要广播出去的那一半（本地项目已经由 `HistoryStack` 改过，这里只补内核）。
+   *
+   * 两件事：
+   * 1. **只撤我的**：命令栈本来就只记本地命令，所以别人的历史我根本撤不到；
+   * 2. **不覆盖别人后做的改动**：拿提交时的时钟当基线，逐条 patch 检查目标节点的字段戳 /
+   *    字符时钟——只要有别人在基线之后写过，这条 patch 就跳过（返回的 `skipped` 让调用方提示用户），
+   *    否则「我撤销我的加粗」会把对方紧接着改的字色一起撤回去。
+   *
+   * 跳过是逐 patch 的：一条命令里「删节点」被跳过，不代表同一命令里的「改标题」也要跳过。
+   */
+  broadcastHistoryEntry(entry: HistoryEntry, direction: 'undo' | 'redo'): { pushed: number; skipped: number } {
+    if (this.applying > 0 || entry.kind !== 'node') return { pushed: 0, skipped: 0 };
+    const patches = direction === 'undo' ? entry.inverse.patches : entry.command.patches;
+    const baseline = this.baselines.get(entry.command.id);
+    const kept: Patch[] = [];
+    let skipped = 0;
+    for (const patch of patches) {
+      if (this.conflicted(patch, baseline)) skipped += 1;
+      else kept.push(patch);
+    }
+    if (kept.length === 0) return { pushed: 0, skipped };
+    try {
+      const ops = opsFromCommand(this.doc, this.project, entry.pageId, { ...entry.command, patches: kept });
+      if (ops.length === 0) return { pushed: 0, skipped };
+      this.options.transport.send({ kind: 'ops', from: this.selfId, ops });
+      return { pushed: kept.length, skipped };
+    } catch (error) {
+      this.options.onError?.(error instanceof Error ? error : new Error(String(error)));
+      return { pushed: 0, skipped };
+    }
+  }
+
+  /** 这条 patch 的目标节点在基线之后有没有被别人写过 */
+  private conflicted(patch: Patch, baseline: number | undefined): boolean {
+    if (baseline === undefined) return false;
+    const nodeId = patch.path.at(-1);
+    if (!nodeId) return false;
+    for (const stamp of Object.values(this.doc.fieldStampsOf(nodeId))) {
+      if (stamp.replica !== this.selfId && stamp.clock > baseline) return true;
+    }
+    return this.doc.foreignTextClock(nodeId, this.selfId) > baseline;
   }
 
   /** 主动要一次全量（新接入 / 发现分叉时） */
