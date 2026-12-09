@@ -87,3 +87,35 @@ describe('collab 子入口', () => {
     expect(Object.keys(collab).sort()).toMatchSnapshot();
   });
 });
+
+/**
+ * 子入口 `@demon1110/webpager/ai`：生成管线只服务接 AI 的宿主，
+ * 和协作一样不该压在主包上。这两条锁住「在哪边」。
+ */
+describe('ai 子入口', () => {
+  const AI_SURFACE = [
+    'generateHtml',
+    'fragmentFromAiHtml',
+    'createFetchTransport',
+    'streamAiText',
+    'AiTransportError',
+    'buildSystemPrompt',
+    'buildUserMessage',
+    'classVocabulary',
+    'estimateTokens',
+    'DEFAULT_AI_LIMITS'
+  ];
+
+  it('生成能力只在子入口，不在主包', async () => {
+    const ai = await import('../src/lib/ai');
+    for (const name of AI_SURFACE) {
+      expect(ai, name).toHaveProperty(name);
+      expect(lib, name).not.toHaveProperty(name);
+    }
+  });
+
+  it('子入口导出与快照一致', async () => {
+    const ai = await import('../src/lib/ai');
+    expect(Object.keys(ai).sort()).toMatchSnapshot();
+  });
+});

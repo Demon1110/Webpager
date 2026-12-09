@@ -32,19 +32,22 @@ function kb(file) {
   return `${(statSync(file).size / 1024).toFixed(1)} KB`;
 }
 
-console.log('[lib] 1/5 打包内核 JS');
+console.log('[lib] 1/6 打包内核 JS');
 run([viteBin, 'build', '-c', 'vite.lib.config.ts']);
 
-console.log('[lib] 2/5 打包框架适配层 + 英文语言包');
+console.log('[lib] 2/6 打包框架适配层 + 英文语言包');
 run([viteBin, 'build', '-c', 'vite.adapters.config.ts']);
 
-console.log('[lib] 3/5 打包协作子入口 webpager/collab');
+console.log('[lib] 3/6 打包协作子入口 webpager/collab');
 run([viteBin, 'build', '-c', 'vite.collab.config.ts']);
 
-console.log('[lib] 4/5 生成类型声明');
+console.log('[lib] 4/6 打包 AI 子入口 webpager/ai');
+run([viteBin, 'build', '-c', 'vite.ai.config.ts']);
+
+console.log('[lib] 5/6 生成类型声明');
 run([tscBin, '-p', 'tsconfig.lib.json']);
 
-console.log('[lib] 5/5 汇总 CSS');
+console.log('[lib] 6/6 汇总 CSS');
 /**
  * `editor.css` 现在只是 `@import` 索引（2026-12-09 分层重构），所以这里按它的
  * @import 顺序拼产物——**不再维护第二份文件清单**，加一层只改索引和 check-layers 的 CANON。
@@ -90,6 +93,7 @@ for (const file of ['react.js', 'vue.js', 'element.js']) {
   console.log(`  adapters/${file}  ${kb(path.join(outDir, 'adapters', file))}`);
 }
 console.log(`  collab.js      ${kb(path.join(outDir, 'collab.js'))}  （webpager/collab，协作宿主才下载）`);
+console.log(`  ai.js          ${kb(path.join(outDir, 'ai.js'))}  （webpager/ai，接 AI 生成的宿主才下载）`);
 console.log(`  locales/en.js  ${kb(path.join(outDir, 'locales', 'en.js'))}`);
 console.log(`  style/*.css    ${parts.length} 个分片（按需引入用）`);
 console.log(`  types/     ${existsSync(path.join(outDir, 'types')) ? '已生成' : '缺失'}`);

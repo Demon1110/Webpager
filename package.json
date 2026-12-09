@@ -27,6 +27,11 @@
       "import": "./dist-lib/collab.js",
       "default": "./dist-lib/collab.js"
     },
+    "./ai": {
+      "types": "./dist-lib/types/lib/ai.d.ts",
+      "import": "./dist-lib/ai.js",
+      "default": "./dist-lib/ai.js"
+    },
     "./style.css": "./dist-lib/webpager.css",
     "./style/*.css": "./dist-lib/style/*.css",
     "./react": {

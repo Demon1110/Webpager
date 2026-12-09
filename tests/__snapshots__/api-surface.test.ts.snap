@@ -1,5 +1,23 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`ai 子入口 > 子入口导出与快照一致 1`] = `
+[
+  "AiTransportError",
+  "DEFAULT_AI_LIMITS",
+  "PROMPT_BUDGET_TOKENS",
+  "buildSystemPrompt",
+  "buildUserMessage",
+  "classVocabulary",
+  "createFetchTransport",
+  "estimateTokens",
+  "fragmentFromAiHtml",
+  "generateHtml",
+  "streamAiText",
+  "truncateContext",
+  "variantVocabulary",
+]
+`;
+
 exports[`collab 子入口 > 子入口导出与快照一致 1`] = `
 [
   "CollabDoc",
