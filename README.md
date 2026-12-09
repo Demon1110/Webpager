@@ -77,7 +77,7 @@ editor.dispose();                   // 移除 DOM / 浮层 / 样式（引用计�
 | `webpager.umd.cjs` | UMD，全局名 `Webpager`，`<script>` 直出 |
 | `webpager.css` | 独立样式；也可 `injectEditorStyles()` 由 JS 注入 |
 | `@demon1110/webpager/locales/en` | 英文语言包（约 45KB 独立 chunk，不引就一个字节都不下） |
-| `@demon1110/webpager/collab` | 协作 CRDT 内核（44.9 KB / gzip 15.9 KB），只有多人同时编辑的宿主才引 |
+| `@demon1110/webpager/collab` | 协作 CRDT 内核（50.6 KB / gzip 17.6 KB），只有多人同时编辑的宿主才引 |
 | `@demon1110/webpager/style/*.css` | 12 个 `@layer` 分片，按需引入（用法见下） |
 | `types/` | `.d.ts`，`exports` 已声明，TS 开箱可用 |
 
@@ -127,7 +127,7 @@ import '@demon1110/webpager/style/inspector.css';
 
 两个人同时改同一份工程时，用 `attachCrdt`；一人写、其他人看用 `attachSync`（更轻）。
 
-**CRDT 内核在子入口 `@demon1110/webpager/collab`，不在主包里** —— 不用协作的宿主一个字节都不用下（主包因此回到 561.2 KB，`collab.js` 单独 44.9 KB / gzip 15.9 KB）：
+**CRDT 内核在子入口 `@demon1110/webpager/collab`，不在主包里** —— 不用协作的宿主一个字节都不用下（主包因此回到 561.2 KB，`collab.js` 单独 50.6 KB / gzip 17.6 KB）：
 
 ```ts
 import { createEditor } from '@demon1110/webpager';
@@ -147,7 +147,9 @@ sync.start();
 行为边界：结构（增删改移）可并发合并，字段按「谁更新谁赢」逐字段合并，
 **同一段文字同时改是字符级合并**（每人敲的字都保留，不会整段互相覆盖）；
 撤销仍只撤自己的命令，但撤销会广播出去，且**跳过别人在我之后改过的节点**（跳过的条数用 toast 提示）；
-删掉的节点与字符只标墓碑，长会话可用 `sync.compact()` 回收（水位线由宿主按「所有端都确认到」的时钟推，不带参就是当前 lamport）；
+删掉的节点与字符只标墓碑，长会话可用 `sync.compact()` 回收；多端请用 `sync.compactSafe()`——
+它按「所有端都确认到哪」的**版本向量水线**回收（`sync.watermark()` 可以看当前水线，
+`{}` 表示还有端没上报、暂时不回收）；
 断线期间的改动进 outbox（默认落 localStorage），重连 `sync.flush()` 补发，`sync.pending` 看还欠多少条；
 两人在同一位置同时插入时，画布给两端加虚线框、右上角面板提供「保留我的 / 保留对方的 / 都留着」，
 不自动替你选。细节与取舍见 `docs/arch/2026-12-08-collaboration.md`。
@@ -163,6 +165,26 @@ presence.start();                 // 心跳 3s、超时 9s、状态节流 120ms
 ```
 
 编辑器会把当前选中节点作为光标位置上报，画布上对方所在的那一段用他的颜色描边，面板里列在线成员。
+
+想由**服务端**统一决定「什么时候可以回收」，就在服务端持一个 `WatermarkTracker`：每个连接把收到的 `ack` 喂给它，算出来的水线推给所有端：
+
+```ts
+import { WatermarkTracker } from '@demon1110/webpager/collab';
+
+const tracker = new WatermarkTracker({ self: 'server' });   // timeoutMs 默认 15s
+
+// 收到某端的 { kind: 'ack', from, vector } 时
+tracker.report(from, vector);
+// 广播给所有端（走你自己的应用通道）
+io.emit('watermark', tracker.watermark());
+
+// 客户端收到之后
+sync.compact(watermark);     // 水线覆盖不到的墓碑会留着，下次水线上移再收
+```
+
+水线是 `{replica → clock}` 的**逐分量最小**，不是标量最小值——两个端各自的第 12 号 op 毫无关系，
+比大小会把「大家都到过 12」误当成「大家都见过彼此的前 12 条」。连上但还没上报的端以空向量登记，
+会把水线拉到 0：宁可不回收，也不删掉别人还没收到的字符。
 
 超大工程（十万级节点）频繁合并时，别每轮都 `projectFromDoc` 全量重建，用增量投影器——它只重建「变了几层、几个兄弟」，其余子树直接复用：
 
@@ -269,7 +291,7 @@ tests/          单测（含 12 组 XSS payload、slot 路径、JSON 往返、li
 - **结构化能力**：`storage/migrations.ts` schema 迁移链（当前版本 1、迁移表为空但机制已立）、`ui/canvasPatch.ts` 按 `data-wp-id` 的节点级增量渲染、`core/sync.ts` 协作同步接缝（seq/vector/回声丢弃，**不是 CRDT**，见 `docs/arch/2026-12-08-collaboration.md`）
 - **发版面**：Apache-2.0 `LICENSE`、`CHANGELOG.md`（0.x 语义：minor 即破坏点，当前 `0.3.0`）、`tests/api-surface.test.ts` 导出快照（防手滑改公开面，且锁住「协作符号不在主包」）、`isSupported()` 能力探测、英文语言包分包、字体纯系统栈、`npm run check:pack` 包内容校验（`exports` 的每个路径都要真在 tarball 里）、`.github/workflows/ci.yml`（Node 22/24 × `verify` + tarball 装进空项目冒烟）、`.github/workflows/release.yml`（手动发版：bump → verify + e2e → npm Trusted Publisher 发布 → 提交打 tag）
 - **无障碍**：axe 三态零违规；模态打开时背景 `inert`（读屏虚拟光标也进不去）；选中变化经唯一的 `aria-live` 活区播报「已选中 h2 · 第 2 层 · 「…」」；**画布节点本身仍不可聚焦**（需改交互模型），清单见 `docs/arch/2026-12-08-a11y.md`
-- **测试分层**：70 文件 / 651 例 jsdom 单测 + 11 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点、只读拦截、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）
+- **测试分层**：71 文件 / 662 例 jsdom 单测 + 11 例 Playwright 真浏览器 e2e（三栏布局、分栏拖动、拖拽落点、只读拦截、增量更新、dispose 无残留、**axe 无障碍三态扫描**、首屏 CSS 命中率实测）
 
 - 数据模型与 id 规则；`Project`/`Page`/`ElementNode`/`TextNode` 契约
 - 类名 token 解析：variants / utility / value / arbitrary，`rounded-t` 等方位族按最长匹配

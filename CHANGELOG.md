@@ -35,6 +35,13 @@
   localStorage（不可用则退化成内存），重连 `flush()` 按序补发；op 幂等所以「至少一次」安全。
   `CrdtSync` 新增 `setOnline()` / `pending` / `flush()`。
 - **`attachCrdt` 现在自动画协作 UI**：冲突与在线状态会在 `renderCanvas()` 之后重挂类名，不再需要宿主自己画。
+- **回收水线改成版本向量**：新增 `collab/watermark.ts`（`VersionVector` / `minVector` / `covers` /
+  `WatermarkTracker`）。`CollabDoc.compact()` / `TextRegister.compact()` 现在接受 `{replica → clock}`，
+  按 `(replica, clock)` 落在矩阵里判断，而不是比 `clock` 大小——标量 lamport 只能说明「我抬到多高」，
+  说明不了「我见过谁的第几号」，拿它当水位线会删掉别人还没收到的字符。
+  `CrdtSync` 新增 `ack` 消息（写满 `ackEvery` 条 op、`start()`、`setOnline(true)` 时自动上报）、
+  `watermark()`、`compactSafe()`、`forgetPeer()`。连上但没上报的端以空向量登记，水线归零（不回收）；
+  超时 15s 未上报的端自动剔除。服务端形态用同一个 `WatermarkTracker`：每连接 `report()`，广播 `watermark()`。
 
 ### 修复
 
