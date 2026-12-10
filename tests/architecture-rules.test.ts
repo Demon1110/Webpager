@@ -189,7 +189,10 @@ describe('文件体积预算', () => {
     // 第四轮：检查器外壳（页签编排 + 空态 / 属性 / 插件分支）搬进 ui/inspectorShell.ts（183 行）、
     // 两个片段对话框搬进 ui/pasteDialog.ts（98 行）与 ui/saveFragmentDialog.ts（106 行）；
     // viewportId / activePanel 也换成状态树访问器（+12 门面）。
-    'editor/app.ts': 4194,
+    // 第五轮（状态唯一化 + 监听生命周期）：selectedPageId / revealedId / runtimeMode / previewDark
+    // 四组访问器 +46，全局监听成对登记 teardown +4；换来「9 个状态键都是唯一数据源」与
+    // 「销毁后 window 监听不再钉住实例」。基线 5370 → 4244，仍降 21%。
+    'editor/app.ts': 4244,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,

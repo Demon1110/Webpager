@@ -208,7 +208,6 @@ export interface EditorEventMap extends Record<string, unknown[]> {
 
 export class EditorApp {
   private project: Project;
-  private selectedPageId: string;
   /** 解析后的配置（功能开关、插件清单、错误出口） */
   private readonly config: ResolvedEditorConfig<EditorApp>;
   /** 界面文案：`editor.i18n.t(key)` / `addMessages` / `setLocale` */
@@ -291,6 +290,47 @@ export class EditorApp {
     return this.services.resolve(TOKENS.state);
   }
 
+  /** 当前页 id：真身在状态树，切页 / 导入 / 测量都只改这一处 */
+  private get selectedPageId(): string {
+    return this.stateStore.getState().selectedPageId;
+  }
+
+  private set selectedPageId(value: string) {
+    if (this.selectedPageId === value) return;
+    this.stateStore.dispatch({ type: 'editor/page', payload: { selectedPageId: value } });
+  }
+
+  /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
+  private get revealedId(): string | null {
+    return this.stateStore.getState().revealedId;
+  }
+
+  private set revealedId(value: string | null) {
+    if (this.revealedId === value) return;
+    this.stateStore.dispatch({ type: 'editor/reveal', payload: { revealedId: value } });
+  }
+
+  /** 受限模式（§6.3）：Tailwind 运行时探针失败后置 `restricted`，意图全落覆盖类 */
+  private get runtimeMode(): RuntimeMode {
+    return this.stateStore.getState().runtimeMode as RuntimeMode;
+  }
+
+  private set runtimeMode(value: RuntimeMode) {
+    if (this.runtimeMode === value) return;
+    this.stateStore.dispatch({ type: 'editor/runtime-mode', payload: { runtimeMode: value } });
+  }
+
+  /** 画布预览的深浅：`switch` 模式下点切换按钮只改它，不动工程主题 */
+  private get previewDark(): boolean {
+    return this.stateStore.getState().scheme === 'dark';
+  }
+
+  private set previewDark(value: boolean) {
+    const scheme = value ? 'dark' : 'light';
+    if (this.stateStore.getState().scheme === scheme) return;
+    this.stateStore.dispatch({ type: 'editor/scheme', payload: { scheme } });
+  }
+
   /** 上一次已广播的选中，用来把选中变化变成 `editor:select` 事件 */
   private emittedSelection: string | null = null;
   /** 右侧检查器页签：`theme` / `element` / 插件页签（`plugin:<id>`）——真身同样在状态树里 */
@@ -311,8 +351,6 @@ export class EditorApp {
   private siteThemeUi?: SiteThemeDrawer;
   /** 上一次检查器面对的节点，用来判断“是不是换了选中对象”从而自动切页签 */
   private lastInspectedId: string | null = null;
-  /** 上一次已滚进可视区的节点，避免每次 render 都跳 */
-  private revealedId: string | null = null;
   /** 运行模式（状态机）：edit / readonly / preview，写入口统一问它 */
   readonly mode: ModeMachine;
   /** 撤销 / 重做栈：条目结构见 `core/history.ts`，这里只负责「怎么应用」 */
@@ -355,12 +393,8 @@ export class EditorApp {
   private batchDepth = 0;
   /** 批量期间攒下的重绘粒度 */
   private batchPending: Granularity | null = null;
-  /** 画布预览的深浅状态：`switch` 模式下点切换按钮只改它，不动工程主题 */
-  private previewDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-color-scheme: dark)').matches
-    : false;
-  /** 受限模式（§6.3）：Tailwind 运行时探针失败后置 `restricted`，意图全落覆盖类 */
-  private runtimeMode: RuntimeMode = 'normal';
+  /** 全局监听的注销函数（window / 文档级），销毁时统一摘掉 */
+  private readonly globalListeners: Array<() => void> = [];
   /** 设备表变更订阅的注销函数 */
   private offDevices: () => void = () => undefined;
   private offPanels: () => void = () => undefined;
@@ -423,6 +457,10 @@ export class EditorApp {
     this.config = resolveEditorConfig<EditorApp>(config);
     // 服务装配（per-instance）；事件镜像进 store，销毁随容器清理
     bootstrapServices(this.services, project, { events: () => this.events, i18n: () => this.i18n, projectStore: () => this.store });
+    // 画布深浅跟随系统偏好起步：core 层不碰 DOM，所以在这里灌一次初始值
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      if (window.matchMedia('(prefers-color-scheme: dark)').matches) this.previewDark = true;
+    }
     // 样式全部挂在 `.wp-app` 上；宿主不该被要求「记得加这个 class」
     this.root.classList.add('wp-app');
     this.mode = new ModeMachine(this.config.mode);
@@ -1289,6 +1327,7 @@ export class EditorApp {
       }
     }
     this.destroyCallbacks.length = 0;
+    for (const off of this.globalListeners.splice(0)) off();
     for (const url of this.assetUrls.values()) URL.revokeObjectURL(url);
     this.assetUrls.clear();
     this.lifecycle.advance('destroyed');
@@ -1846,16 +1885,26 @@ export class EditorApp {
     // 素材库「从链接添加」：委托在 #wp-frag-list 上，面板重绘不用重绑
     bindAssetUrlIntake({ root: () => this.root, t: (key) => this.t(key), submit: (url) => this.addAssetFromUrl(url) });
 
-    window.addEventListener('resize', () => this.refreshSpots('resize'));
-    this.must<HTMLElement>('.wp-stage-scroll').addEventListener('scroll', () => this.refreshSpots('scroll'), { passive: true });
+    // 全局监听必须成对登记 teardown：宿主反复挂载 / 卸载编辑器时，
+    // 留在 window 上的闭包会把整个实例（含工程）钉在内存里。
+    const onResize = (): void => this.refreshSpots('resize');
+    window.addEventListener('resize', onResize);
+    this.globalListeners.push(() => window.removeEventListener('resize', onResize));
 
-    window.addEventListener('keydown', (event) => {
+    const scrollHost = this.must<HTMLElement>('.wp-stage-scroll');
+    const onScroll = (): void => this.refreshSpots('scroll');
+    scrollHost.addEventListener('scroll', onScroll, { passive: true });
+    this.globalListeners.push(() => scrollHost.removeEventListener('scroll', onScroll));
+
+    const onKeydown = (event: KeyboardEvent): void => {
       // 快捷键统一走注册表：插件可以注册、可以覆盖，输入框里的键不会被抢
       if (this.keymaps.handle(event, this, (id) => this.runCommand(id))) return;
       if (event.key === 'Escape') {
         this.hideFloatMenu();
       }
-    });
+    };
+    window.addEventListener('keydown', onKeydown);
+    this.globalListeners.push(() => window.removeEventListener('keydown', onKeydown));
   }
 
   // ---------- 持久化 ----------
@@ -2816,6 +2865,7 @@ export class EditorApp {
 
   /** 让叠加层按 reason 重排（同帧多次调用只排一次） */
   private refreshSpots(reason: SpotReason): void {
+    if (this.lifecycle.is('destroyed')) return;
     this.spots.refresh(this, reason);
   }
 
