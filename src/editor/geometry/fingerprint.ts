@@ -248,6 +248,10 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
       // overflow 在部分环境（旧版 Edge、开了永远显示滚动条的设置）压不住，
       // 而这里一旦少了 15px，768 就不满足 min-width: 768，导出直接换一套排版
       iframe.setAttribute('scrolling', 'no');
+      // 测量文档里不执行任何脚本：一次测量要按视口各开一个 iframe，每个都塞一份完整导出文档，
+      // 用户写的 `<script>alert(1)</script>` 就会连着弹好几次；脚本还可能改写 DOM，让测量点错位。
+      // 只留 `allow-same-origin`：父窗口照旧能读 `contentDocument`，但脚本一律不跑。
+      iframe.setAttribute('sandbox', 'allow-same-origin');
       iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${viewport}px;height:${viewportHeight}px;border:0;visibility:hidden;`;
       document.body.append(iframe);
 

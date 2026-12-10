@@ -120,4 +120,38 @@ test.describe('几何指纹', () => {
     expect(text).toContain('漂移 0');
     expect(text).not.toMatch(/偏差 [0-9]{3}/);
   });
+
+  test('测量文档里不跑用户的 customHead / customBody 脚本', async ({ page }) => {
+    // 一次测量要开 4 个视口的 iframe、每个都塞一份完整导出文档，
+    // 用户写的 `<script>alert(1)</script>` 就会弹 4 次。脚本还可能改写 DOM 让测量点错位，
+    // 所以测量 iframe 必须是「不执行脚本」的沙箱。
+    await insert(page, 'text-block');
+    await page.evaluate(() => {
+      const app = (window as any).__wpEditor;
+      const project = app.currentProject();
+      const page0 = project.pages[0];
+      page0.meta = {
+        ...(page0.meta ?? {}),
+        customHead: '<script>localStorage.setItem("wp-probe-head", "1")</script>',
+        customBody: '<script>localStorage.setItem("wp-probe-body", "1")</script>'
+      };
+      app.Project.load(project);
+    });
+
+    const dialogs: string[] = [];
+    page.on('dialog', (dialog) => {
+      dialogs.push(dialog.message());
+      void dialog.dismiss();
+    });
+
+    await page.click('#wp-fingerprint');
+    await expect(page.locator('.wp-drawer')).toContainText('≤1px 占比', { timeout: 30_000 });
+
+    const probes = await page.evaluate(() => ({
+      head: localStorage.getItem('wp-probe-head'),
+      body: localStorage.getItem('wp-probe-body')
+    }));
+    expect(probes).toEqual({ head: null, body: null });
+    expect(dialogs).toEqual([]);
+  });
 });

@@ -72,6 +72,11 @@
 
 ### 修复
 
+- **自定义 HTML Body 里的脚本在导出时连弹好几次**：几何指纹的测量文档是整份导出文档的副本，
+  而一次测量要按视口各开一个 iframe（默认 4 档），于是 `<script>alert(1)</script>` 被执行 4 次；
+  脚本若改写 DOM，测量点还会错位，报出一堆假偏差。测量 iframe 现在带
+  `sandbox="allow-same-origin"`：父窗口仍能读 `contentDocument` 量矩形，但脚本一律不跑。
+  用户脚本只在导出的产物里生效。
 - **设了 `position: fixed` 的元素飞出画布、贴到整个编辑器窗口的右上角**：fixed 的包含块默认是视口，
   而画布上没有任何 `transform` / `contain`，于是它在编辑页与产物里位置完全不同（编辑页根本没法所见即所得）。
   现在 `.wp-canvas` 带一个零位移的 `transform`，fixed 元素相对这页纸定位；顺带让画布成为层叠上下文，

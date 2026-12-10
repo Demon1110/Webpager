@@ -24,6 +24,11 @@
   我们只读矩形，裁掉可视区不影响 `getBoundingClientRect()`。
 - **图片要等解码**。`img.complete` 为真之前量到的是塌陷状态；`settleMedia()` 等 `load` / `error`、
   等 `document.fonts.ready`，再走两帧 rAF 让最终尺寸参与一次真正的布局。
+- **测量文档里不能跑脚本**。一次测量按视口各开一个 iframe（默认 375 / 768 / 1024 / 1280 四档），
+  每个都塞一份完整导出文档，而导出文档里带着页面的「自定义 HTML Head / Body」。
+  用户写了 `<script>alert(1)</script>`，点一次导出就会连弹四次。脚本还可能改写 DOM，
+  把测量点搬到别处，量出来的偏差完全是假的。所以测量 iframe 带 `sandbox="allow-same-origin"`：
+  父窗口照旧能读 `contentDocument`，但脚本一律不执行。用户脚本只在**产物**里生效。
 
 ## 阈值
 
