@@ -27,6 +27,14 @@ export {
     type Stamp
 } from '../editor/collab/doc';
 export { compareSiblings, ordAt, ordBetween } from '../editor/collab/order';
+export {
+    EventStore,
+    eventIdOf,
+    replay,
+    type DomainEvent,
+    type EventStoreOptions,
+    type Snapshot
+} from '../editor/collab/eventStore';
 export { opsFromCommand, opsFromPatch, type OpsHooks } from '../editor/collab/patchOps';
 export { fieldsOfNode, projectFromDoc, ProjectProjector, seedDocFromProject } from '../editor/collab/projectSync';
 export {
