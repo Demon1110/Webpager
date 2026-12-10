@@ -186,7 +186,14 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充；另存为片段时保留空占位
   const innerNav = navVariant && !keepNav ? navHtml(navVariant, ctx.nav) : '';
 
-  return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
+  // 空容器占位：可接收子节点的元素在编辑态挂 `data-wp-drop`，画布 CSS 用
+  // `[data-wp-drop]:empty` 给它最小高度和虚线提示——空节点零高度，既看不见也放不进东西。
+  // 有子节点（inner/innerNav/slotHtml 任一非空）时 `:empty` 自然失效，不用额外判断；
+  // 只是编辑期装饰：不进模型、不进导出。
+  const dropAttr =
+    ctx.mode === 'editor' && registry.can(node, 'droppable') ? ' data-wp-drop="1"' : '';
+
+  return `<${tag}${classAttr}${idAttr}${dropAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */

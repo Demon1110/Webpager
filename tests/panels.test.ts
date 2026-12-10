@@ -35,10 +35,9 @@ afterEach(() => {
 describe('PanelManager', () => {
   it('内置面板齐备，内置面板不可删除', () => {
     const mgr = new PanelManager();
-    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['pages', 'site', 'library', 'assets', 'elements']);
+    expect(mgr.getPanels().map((panel) => panel.id)).toEqual(['pages', 'site', 'library', 'assets']);
     expect(mgr.removePanel('library')).toBe(false);
     expect(mgr.removePanel('site')).toBe(false);
-    expect(mgr.removePanel('elements')).toBe(false);
     expect(mgr.removePanel('pages')).toBe(false);
   });
 
@@ -72,7 +71,7 @@ describe('PanelManager', () => {
     expect(mgr.getActivePanel()?.id).toBe('pages');
     const listener = vi.fn();
     mgr.onChange(listener);
-    mgr.setActivePanel('elements');
+    mgr.setActivePanel('site');
     expect(listener).toHaveBeenCalledTimes(1);
   });
 });
@@ -81,10 +80,10 @@ describe('左栏面板渲染', () => {
   it('左侧图标条列出内置面板，默认只渲染 library', () => {
     const { host } = mount();
     const tabs = [...host.querySelectorAll<HTMLElement>('[data-panel-tab]')].map((el) => el.dataset.panelTab);
-    expect(tabs).toEqual(['pages', 'site', 'library', 'assets', 'elements']);
+    expect(tabs).toEqual(['pages', 'site', 'library', 'assets']);
     expect(host.querySelector('[data-panel="library"]')).not.toBeNull();
     expect(host.querySelector('[data-panel="assets"]')).toBeNull();
-    expect(host.querySelector('[data-panel="elements"]')).toBeNull();
+    expect(host.querySelector('[data-panel="site"]')).toBeNull();
   });
 
   it('点图标切换面板：素材库与任意元素各自独立渲染，不再混排', () => {
@@ -96,8 +95,8 @@ describe('左栏面板渲染', () => {
     expect(host.querySelector('[data-panel="library"]')).toBeNull();
     expect(host.querySelector<HTMLInputElement>('#wp-search')!.hidden).toBe(true);
     expect(host.querySelector<HTMLElement>('#wp-rail-paste')!.hidden).toBe(true);
-    host.querySelector<HTMLElement>('[data-panel-tab="elements"]')!.click();
-    expect(host.querySelector('[data-panel="elements"]')).not.toBeNull();
+    host.querySelector<HTMLElement>('[data-panel-tab="site"]')!.click();
+    expect(host.querySelector('[data-panel="site"]')).not.toBeNull();
     host.querySelector<HTMLElement>('[data-panel-tab="library"]')!.click();
     expect(host.querySelector('[data-panel="library"]')).not.toBeNull();
     expect(host.querySelector<HTMLInputElement>('#wp-search')!.hidden).toBe(false);
@@ -128,10 +127,10 @@ describe('左栏面板渲染', () => {
     expect(main.hidden).toBe(true);
 
     // 收起后点别的图标：直接展开并切过去
-    tab('elements').click();
+    tab('site').click();
     expect(main.hidden).toBe(false);
-    expect(app.getActivePanel()?.id).toBe('elements');
-    expect(host.querySelector('[data-panel="elements"]')).not.toBeNull();
+    expect(app.getActivePanel()?.id).toBe('site');
+    expect(host.querySelector('[data-panel="site"]')).not.toBeNull();
   });
 
   it('API 激活面板会展开已收起的左栏', () => {
@@ -244,3 +243,5 @@ describe('左栏面板渲染', () => {
     expect(host.querySelector('[data-panel-btn="btn-panel::b1"]')).toBeNull();
   });
 });
+
+

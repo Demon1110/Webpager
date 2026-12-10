@@ -300,9 +300,14 @@ mountEditor(host, project, {
 
 - 只要图标、不要示例插件：`plugins: [plugins.icons]`；要懒加载到「用户点开才下载」，传 loader 而不是对象：
   `plugins: [() => import('@demon1110/webpager/plugins').then((m) => m.plugins.icons)]`。
-- 具名导出同样可用（`iconsPlugin` / `statsPlugin` / `notesPlugin`），集合只是给人少记几个名字。
+- 具名导出同样可用（`elementsPlugin` / `iconsPlugin` / `statsPlugin` / `notesPlugin`），集合只是给人少记几个名字。
+- **左栏「任意元素」是插件，不是内置面板**：不装 `plugins.elements` 就没有这个标签页。面板内容、点击插入、
+  标签名校验都归插件，插入走内置命令 `element:insert`，另可用 `editor.runCommand('elements:insert', 'figure')`；
+  选项 `{ label, order, tags }` 可换标题、换位置、换常用标签。插进去的是空节点，画布先给一块虚线占位
+  （`data-wp-drop` + CSS `:empty`），有内容后自动消失，导出里没有这段装饰。
 - **不能运行时热插拔**：`PluginManager` 只 `activate()` 一次，没有单条 `deactivate`；中途开关插件得 `editor.destroy()` 后重建。
-- 新增插件时在 `src/editor/plugins/index.ts` 登记两行（具名导出 + `plugins` 表），对外入口自动带上，不用改 `src/lib/plugins.ts`。
+- 新增插件时在 `src/editor/plugins/index.ts` 登记两行（具名导出 + `plugins` 表）；要在子入口给具名导出，
+  再在 `src/lib/plugins.ts` 的 `export { … }` 里补一行（`api-surface` 的快照会跟着变）。
 
 ### 框架适配（`@demon1110/webpager/react` / `/vue` / `/element`）
 

@@ -137,7 +137,8 @@ describe('plugins 子入口', () => {
 
   it('集合的键就是插件 id，且与具名导出指向同一个对象', async () => {
     const entry = await import('../src/lib/plugins');
-    expect(Object.keys(entry.plugins).sort()).toEqual(['icons', 'notes', 'stats']);
+    expect(Object.keys(entry.plugins).sort()).toEqual(['elements', 'icons', 'notes', 'stats']);
+    expect(entry.plugins.elements).toBe(entry.elementsPlugin);
     expect(entry.plugins.icons).toBe(entry.iconsPlugin);
     expect(entry.plugins.notes).toBe(entry.notesPlugin);
     expect(entry.plugins.stats).toBe(entry.statsPlugin);

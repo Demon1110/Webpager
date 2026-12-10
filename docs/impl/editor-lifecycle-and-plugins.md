@@ -259,9 +259,23 @@ localStorage['webpager.plugins.history'] = {
 - 订阅 `editor:change`，用 `change.count` 记 `·N改` 后缀，再 `refreshSlot('header')` 让按钮就地刷新
 - 声明 `optionalRequires: ['notes']`：有 notes 就排在它后面，没有也照常工作
 
+`src/editor/plugins/elements.ts`（左栏面板 + 命令样板，原本写死在 `ui/rail.ts`）：
+
+- `addPanel({ id: 'elements', label, icon, order, render })` 出「任意元素」面板：常用标签瓦片 + 自定义标签输入
+- 插入统一走内置命令 `element:insert`（`{ tag, containerId }`），默认属性（`a[href]`、`input[type]`…）与撤销记录不另存一套
+- 落点判定在插件里：选中的是容器就插进去，选中的是 `p` / `h1` / `a` / `img` 这类装不下子节点的标签就落到页面根
+- 标签名 `/^[a-z][a-z0-9-]*$/` 校验、`mode.canWrite()` 只读拦截，失败用 `editor.notify` 提示
+- 另注册 `elements:insert` 命令，`editor.runCommand('elements:insert', 'figure')` 等价于点按钮
+- `onDestroy` 里 `removePanel('elements')`，面板随插件启停
+
+插进去的是空节点（零高度既看不见也放不进东西）。这件事不在插件里补高度，而是渲染层统一处理：
+编辑态的 `renderNode` 给「能接收子节点」的元素加 `data-wp-drop="1"`，`styles/canvas.css` 对
+`[data-wp-drop]:empty` 给最小高度 + 虚线 + `::before` 提示；有子节点后 `:empty` 失效，提示自动消失。
+不写进模型、不进导出——导出走 `mode: 'export'`，压根不加这个属性。
+
 `src/editor/plugins/notes.ts` 的 `init` 里也用 `addStyles('notes', …)` 给「结构」页签与片段库分组各加一条自己的样式，说明插件可以自带外观而不必改核心 CSS。
 
-`main.ts` 只在 `import.meta.env.DEV` 下用懒加载装配这两个插件，生产构建不带。
+`main.ts` 在 dev 下懒加载四个插件；生产构建只装 `elements`（它承载的是基础插入能力，不再是示例）。
 
 **统一出口**：所有插件在 `src/editor/plugins/index.ts` 登记一次（具名导出 + `plugins` 表，键即插件 id），
 再由 `src/lib/plugins.ts` 转发成子入口 `@demon1110/webpager/plugins`（`vite.plugins.config.ts`，产物

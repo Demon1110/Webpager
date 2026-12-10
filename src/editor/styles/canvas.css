@@ -213,6 +213,37 @@
     background: rgba(13, 148, 136, 0.24);
   }
 
+  /* 空容器占位：插进来的元素是空节点，零高度既看不见也放不进东西。
+     渲染层只给「可接收子节点」的元素挂 data-wp-drop（编辑态），这里对仍然为空的那几个
+     给最小高度 + 虚线 + 一行提示；有子节点后 `:empty` 失效，样式自动消失。
+     已经用行内 height 定过高度的（样式面板写进去的）不插手——min-height 会盖掉小高度，
+     那条路要的是所见即所得，不是占位。
+     纯编辑期装饰：不写进模型、不进导出，也不影响选中框（outline 不占位）。 */
+  .wp-canvas [data-wp-drop]:empty:not([style*='height']) {
+    min-height: 72px;
+    outline: 1px dashed var(--wp-border-strong, #cbd5e1);
+    outline-offset: -1px;
+  }
+
+  .wp-canvas [data-wp-drop]:empty:not([style*='height'])::before {
+    content: '拖内容到这里';
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    min-height: 70px;
+    color: var(--wp-muted-fg);
+    font-size: 12px;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  /* 选中/悬停时空容器让位给正常的选择框，别两套虚线叠在一起 */
+  .wp-canvas [data-wp-drop]:empty:not([style*='height']):hover,
+  .wp-canvas [data-wp-drop]:empty:not([style*='height']).wp-is-selected {
+    outline-color: transparent;
+  }
+
   .wp-canvas-empty {
     display: grid;
     place-items: center;

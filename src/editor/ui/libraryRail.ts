@@ -18,7 +18,6 @@ export interface LibraryRailActions {
   currentParentId(): string;
   insertFragment(fragmentId: string, containerId: string): void;
   insertComponent(componentType: string, containerId: string): void;
-  insertElement(tag: string, containerId: string): void;
   insertAsset(assetId: string): void;
   deleteFragment(fragmentId: string): void;
   deleteAsset(assetId: string): void;
@@ -141,20 +140,7 @@ export class LibraryRailView extends View<void, null> {
 
     const parentId = actions.currentParentId();
     const card = target.closest<HTMLElement>('[data-fragment]');
-    if (!card) {
-      // 自建元素：输入标签名插入 / 点预设标签插入
-      if (target.closest('#wp-el-insert')) {
-        const input = this.root?.querySelector<HTMLInputElement>('#wp-el-tag');
-        if (input) {
-          actions.insertElement(input.value, parentId);
-          input.value = '';
-        }
-        return;
-      }
-      const elButton = target.closest<HTMLElement>('[data-element]');
-      if (elButton) actions.insertElement(elButton.dataset.element!, parentId);
-      return;
-    }
+    if (!card) return;
     actions.insertFragment(card.dataset.fragment!, parentId);
   }
 

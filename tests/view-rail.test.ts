@@ -113,17 +113,8 @@ describe('RailView', () => {
     view.render();
     expect((root.querySelector('#wp-search') as HTMLElement).hidden).toBe(true);
     expect((root.querySelector('#wp-rail-paste') as HTMLElement).hidden).toBe(true);
-    expect(root.querySelector('#wp-frag-count')?.textContent).toBe('HTML');
-  });
-
-  it('元素面板渲染常用标签与自定义标签输入', () => {
-    const { view, root } = harness({ active: panel('elements', '元素') });
-    view.render();
-    const tags = [...root.querySelectorAll('[data-element]')].map((el) => el.getAttribute('data-element'));
-    expect(tags).toContain('div');
-    expect(tags).toContain('section');
-    expect(root.querySelector('#wp-el-tag')).not.toBeNull();
-    expect(root.querySelector('#wp-el-insert')).not.toBeNull();
+    // 计数标题只给内置的片段库 / 素材库，其余面板（含插件面板）留空
+    expect(root.querySelector('#wp-frag-count')?.textContent).toBe('');
   });
 
   it('素材面板：空态提示，有条目时渲染缩略图与尺寸信息', () => {

@@ -76,13 +76,15 @@ describe('同页两个编辑器', () => {
   it('激活面板也是各管各的', () => {
     const a = mount('A');
     const b = mount('B');
-    a.setActivePanel('elements');
-    expect(a.getActivePanel()?.id).toBe('elements');
-    expect(b.getActivePanel()?.id).not.toBe('elements');
+    // 用内置面板（插件面板要等激活后才在注册表里，这里只验实例隔离）
+    a.setActivePanel('site');
+    expect(a.getActivePanel()?.id).toBe('site');
+    expect(b.getActivePanel()?.id).not.toBe('site');
 
-    // B 删面板不影响 A 的注册表
-    b.removePanel('elements');
-    expect(a.getPanel('elements')).not.toBeNull();
+    // B 删面板不影响 A 的注册表：先给 A 加一个自定义面板
+    a.addPanel({ id: 'room', label: '临时', visible: true, buttons: [] });
+    b.removePanel('room');
+    expect(a.getPanel('room')).not.toBeNull();
   });
 
   it('组件类型表各自独立：A 注册的类型不会出现在 B', () => {

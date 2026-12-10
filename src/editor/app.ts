@@ -1790,7 +1790,6 @@ export class EditorApp {
       currentParentId: () => this.page().root.id,
       insertFragment: (fragmentId, containerId) => this.insertFragment(fragmentId, containerId, undefined),
       insertComponent: (typeId, containerId) => this.insertComponent(typeId, containerId, undefined),
-      insertElement: (tag, containerId) => this.insertElement(tag, containerId, undefined),
       insertAsset: (assetId) => this.Assets.insert(assetId),
       deleteFragment: (fragmentId) => this.deleteCustomFragment(fragmentId),
       deleteAsset: (assetId) => this.removeAsset(assetId),

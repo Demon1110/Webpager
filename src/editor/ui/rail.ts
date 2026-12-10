@@ -1,12 +1,15 @@
 /**
- * 左栏视图：图标条（面板 tab）+ 当前面板内容 + 片段库分类 + 元素栅格 + 搜索。
+ * 左栏视图：图标条（面板 tab）+ 当前面板内容 + 片段库分类 + 搜索。
  *
  * 依赖窄端口 `RailHost`：数据由宿主供给（已解析好的片段 / 素材 / 分类），
  * 视图只负责排版与筛选。因此可以脱开 `EditorApp` 单测（见 `tests/view-rail.test.ts`）。
  *
+ * 只有「片段库」「素材库」两块是内置专用分支，其余面板（含「任意元素」）一律走
+ * `host.customPaneHtml()`，由面板自己的 `render()` 给内容——插件就是这么挂上来的。
+ *
  * DOM 契约：`#wp-rail-tabs` `#wp-frag-list` `#wp-panel-title` `#wp-frag-count`
- * `#wp-search` `#wp-rail-paste` `#wp-asset-upload` `#wp-el-tag` `#wp-el-insert`，以及
- * `[data-fragment]` `[data-component]` `[data-panel-tab]` `[data-cat-toggle]` `[data-element]`。
+ * `#wp-search` `#wp-rail-paste` `#wp-asset-upload`，以及
+ * `[data-fragment]` `[data-component]` `[data-panel-tab]` `[data-cat-toggle]`。
  */
 import type { AssetMeta } from '../model/types';
 import { escapeAttr, escapeHtml } from '../util/escape';
@@ -56,8 +59,6 @@ export interface RailHost {
   assetSrc(id: string): string;
   assetUsageCount(id: string): number;
 }
-
-const ELEMENT_TAGS = ['div', 'section', 'p', 'h2', 'a', 'img', 'button', 'input', 'ul', 'li', 'span'];
 
 /** 片段分组图标（内联 SVG，避免额外请求） */
 export function iconOf(group: string): string {
@@ -124,7 +125,6 @@ export class RailView {
     let paneHtml = '';
     if (activePanel?.id === 'library') paneHtml = this.categoriesHtml();
     else if (activePanel?.id === 'assets') paneHtml = this.assetsHtml();
-    else if (activePanel?.id === 'elements') paneHtml = this.elementsHtml();
     else if (activePanel) paneHtml = host.customPaneHtml(activePanel, pending);
 
     this.must(root, '#wp-rail-tabs').innerHTML = visiblePanels
@@ -152,9 +152,7 @@ export class RailView {
           ? host.t('片段数', { count: host.fragmentCount() })
           : activePanel?.id === 'assets'
             ? `${host.assets().length}`
-            : activePanel?.id === 'elements'
-              ? 'HTML'
-              : '';
+            : '';
     }
 
     const libraryActive = activePanel?.id === 'library';
@@ -241,24 +239,6 @@ export class RailView {
         <span class="${isComponent ? 'wp-comp-ico' : 'wp-frag-thumb'}">${item.icon ?? iconOf(item.group)}</span>
         <span class="${isComponent ? 'wp-comp-name' : 'wp-frag-name'}">${escapeHtml(this.host.t(item.label))}</span>
       </div>`;
-  }
-
-  /** 「任意元素」段：常用标签按钮 + 自定义标签输入 */
-  private elementsHtml(): string {
-    const { t } = this.host;
-    return `<section class="wp-rail-sec" data-element-sec="1">
-        <div class="wp-rail-group">${t('任意元素')} <span class="wp-chip">HTML</span></div>
-        <div class="wp-el-grid">
-          ${ELEMENT_TAGS.map(
-            (tag) => `<button class="wp-el" type="button" data-element="${tag}" title="${escapeAttr(t('插入 &lt;${tag}&gt;'))}">&lt;${tag}&gt;</button>`
-          ).join('')}
-        </div>
-        <div class="wp-el-add">
-          <input class="wp-input" id="wp-el-tag" placeholder="${escapeAttr(t('任意标签，如 figure'))}" aria-label="${escapeAttr(t('标签名'))}">
-          <button class="wp-btn" type="button" id="wp-el-insert">${t('插入')}</button>
-        </div>
-        <p class="wp-frag-empty">${t('插入的是空节点，样式与属性都在右侧面板里配——任何元素都是可拖拽的节点。')}</p>
-      </section>`;
   }
 
   /** 素材库面板：上传 + 缩略图列表，点缩略图插图片，× 删除（被引用时拒删） */

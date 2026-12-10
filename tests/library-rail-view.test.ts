@@ -9,7 +9,6 @@ function makeActions(over: Partial<LibraryRailActions> = {}): LibraryRailActions
     currentParentId: () => 'root1',
     insertFragment: (id, parent) => log.push(`frag:${id}@${parent}`),
     insertComponent: (type, parent) => log.push(`comp:${type}@${parent}`),
-    insertElement: (tag, parent) => log.push(`el:${tag}@${parent}`),
     insertAsset: (id) => log.push(`asset:${id}`),
     deleteFragment: (id) => log.push(`del-frag:${id}`),
     deleteAsset: (id) => log.push(`del-asset:${id}`),
@@ -45,8 +44,6 @@ function makeRoot(): HTMLElement {
       <button id="wp-asset-upload">上传</button>
       <button data-panel-btn="site::theme">主题</button>
       <div data-cat-toggle="basic">基础</div>
-      <button data-element="section">section</button>
-      <form class="wp-el-form"><input id="wp-el-tag" value="figure"><button id="wp-el-insert">插入</button></form>
     </div>`;
   document.body.append(root);
   return root;
@@ -90,27 +87,14 @@ describe('LibraryRailView', () => {
     view.dispose();
   });
 
-  it('自建元素：读输入框标签名插入并清空输入', () => {
+  it('点组件卡片插入组件', () => {
     const root = makeRoot();
     const actions = makeActions();
     const view = new LibraryRailView();
     view.bind(root, actions);
 
-    root.querySelector<HTMLElement>('#wp-el-insert')!.click();
-    expect(actions.log).toEqual(['el:figure@root1']);
-    expect(root.querySelector<HTMLInputElement>('#wp-el-tag')!.value).toBe('');
-    view.dispose();
-  });
-
-  it('点预设标签插入；点组件卡片插入组件', () => {
-    const root = makeRoot();
-    const actions = makeActions();
-    const view = new LibraryRailView();
-    view.bind(root, actions);
-
-    root.querySelector<HTMLElement>('[data-element="section"]')!.click();
     root.querySelector<HTMLElement>('[data-component="card"]')!.click();
-    expect(actions.log).toEqual(['el:section@root1', 'comp:card@root1']);
+    expect(actions.log).toEqual(['comp:card@root1']);
     view.dispose();
   });
 

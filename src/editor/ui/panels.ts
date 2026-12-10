@@ -94,15 +94,6 @@ const SEED_PANELS: RailPanel[] = [
     order: 5,
     builtin: true,
     buttons: []
-  },
-  {
-    id: 'elements',
-    label: '任意元素',
-    icon: `<svg viewBox="0 0 24 24"><path d="m12 3 3 6 6 1-4.5 4.2 1 6.3L12 17l-5.5 3.5 1-6.3L3 10l6-1z"/></svg>`,
-    visible: true,
-    order: 10,
-    builtin: true,
-    buttons: []
   }
 ];
 

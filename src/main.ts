@@ -11,20 +11,28 @@ const host = document.getElementById('wp-app');
 if (!host) throw new Error('#wp-app 不存在');
 
 /**
- * dev 下用**懒加载**装配示例插件：
+ * 插件装配：
  * - `() => import(...)` 是 loader，返回的 `{ default }` 会被自动解包
  * - `notes` 提供检查器「结构」页签、片段库「快捷结构」分组、悬浮工具条 `⊞` 与菜单项
  * - `stats` 把 `notes` 声明为可选依赖，提供顶栏统计按钮
  * - `icons` 左栏「图标」面板：搜 Iconify 并插入 SVG（图标字节进素材库，导出内联）
- * 生产构建不带插件，保持纯原生编辑器。
+ * - `elements` 左栏「任意元素」面板：插任意标签的空节点（原本写死在 rail 里，现已成插件）
+ *
+ * 只有 `elements` 在生产构建里也装：它承载的是基础插入能力，不再是「示例插件」；
+ * 其余三个是演示用，生产构建不带，保持纯原生编辑器。
  */
 const editor = mountEditor(host, undefined, {
   // `?lang=en-US` 可在浏览器里直接看英文界面（缺的键自动回退中文）
   locale: new URLSearchParams(location.search).get('lang') ?? undefined,
   messages: { 'en-US': EN_MESSAGES },
   plugins: import.meta.env.DEV
-    ? [() => import('./editor/plugins/notes'), () => import('./editor/plugins/stats'), () => import('./editor/plugins/icons')]
-    : [],
+    ? [
+        () => import('./editor/plugins/notes'),
+        () => import('./editor/plugins/stats'),
+        () => import('./editor/plugins/icons'),
+        () => import('./editor/plugins/elements')
+      ]
+    : [() => import('./editor/plugins/elements')],
   pluginsOpts: {
     stats: { label: '统计' },
     notes: { tabLabel: '结构' }

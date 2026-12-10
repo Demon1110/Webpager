@@ -8,6 +8,20 @@
 
 ### 新增
 
+- **「任意元素」面板变成插件（`elementsPlugin`）**：这块面板此前写死在左栏视图里（`rail.ts` 的
+  `ELEMENT_TAGS` + `elementsHtml()`，点击绑定在 `libraryRail.ts`，种子面板在 `panels.ts`），
+  宿主既关不掉也换不掉。现在面板内容、点击/回车插入、标签名校验全在
+  `src/editor/plugins/elements.ts`：插入走内置命令 `element:insert`（默认属性与撤销记录仍是那一份），
+  另注册 `elements:insert` 命令；`tags` / `label` / `order` 可配，`onDestroy` 里自动 `removePanel`。
+  `@demon1110/webpager/plugins` 同步导出 `elementsPlugin` 与 `plugins.elements`，宿主可按开关装配
+  （`plugins: [flags.elements && plugins.elements].filter(Boolean)`）。demo 的 `main.ts` 在生产构建也装它
+  （其余示例插件仍只在 dev）。左栏视图因此少两处硬编码分支：非「片段库 / 素材库」的面板一律走
+  `customPaneHtml()`。
+
+- **空容器占位**：插进来的元素是空节点，零高度既看不见也放不进东西。渲染层给能接收子节点的元素
+  在编辑态加 `data-wp-drop`，画布 CSS 对 `[data-wp-drop]:empty` 给最小高度 + 虚线 + 一行「拖内容到这里」；
+  有子节点后 `:empty` 自然失效，提示消失。纯编辑期装饰：不进模型、不进导出、不碰就地改字。
+
 - **图层树的排序工具**：选中「页面与图层」里的某个节点后，行尾会出现上移 / 下移 / 拖拽把手。
   上移下移只动同级一档（到头不动，也不产生空提交）；把手可以把节点拖到**任意一行**，不受父子同级
   限制——行上 30% 是「插到它前面」、下 30% 是「插到它后面」（都跟随目标行的父级，可能换层），

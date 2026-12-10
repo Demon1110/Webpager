@@ -21,10 +21,12 @@
  * 所以不会出现「两份插件注册表」。插件对象本身要在编辑器创建前拿到即可。
  */
 export {
+    elementsPlugin,
     iconsPlugin,
     notesPlugin,
     plugins,
     statsPlugin,
+    type ElementsPluginOptions,
     type IconsPluginOptions,
     type NotesPluginOptions,
     type PluginName,

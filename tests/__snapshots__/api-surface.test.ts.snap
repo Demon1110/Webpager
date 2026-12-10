@@ -55,6 +55,7 @@ exports[`collab 子入口 > 子入口导出与快照一致 1`] = `
 
 exports[`plugins 子入口 > 子入口导出与快照一致 1`] = `
 [
+  "elementsPlugin",
   "iconsPlugin",
   "notesPlugin",
   "plugins",
