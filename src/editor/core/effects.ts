@@ -17,6 +17,17 @@
 /** 这次提交要让界面刷新到什么程度 */
 export type Granularity = 'full' | 'canvas' | 'none';
 
+/** 一次节点提交的结构化信息；只有节点 commit 才有，快照/主题提交没有 */
+export interface CommitMeta {
+  command: import('../commands/patch').Command;
+  patches: readonly import('../commands/patch').Patch[];
+  inverse: unknown;
+  mergeKey?: string;
+  withinMs?: number;
+  /** 远端回放：不再发回同步通道 */
+  remote: boolean;
+}
+
 export interface EffectContext {
   /** 撤销栈上显示的动作名，例如「修改字号」 */
   label: string;
@@ -27,6 +38,8 @@ export interface EffectContext {
   granularity: Granularity;
   /** 是否静默提交（不进撤销栈） */
   silent: boolean;
+  /** 节点提交才有；撤销/重做/主题提交等无补丁场景缺省 */
+  commit?: CommitMeta;
 }
 
 export interface Effect<TEditor> {

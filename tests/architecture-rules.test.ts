@@ -114,6 +114,24 @@ describe('依赖方向', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('ui 不运行时依赖 api / storage / export / plugins / collab（界面只认得模型与端口）', () => {
+    // 纯类型导入（`import type`）不算依赖：`ui/collabLayer.ts` 读 Peer / CollabConflict
+    // 只是声明形状，不把协作实现拖进界面层。
+    const forbidden = new Set(['api', 'storage', 'export', 'plugins', 'collab']);
+    const offenders = EDGES.filter((edge) => layerOf(edge.from) === 'ui' && forbidden.has(layerOf(edge.to))).map(
+      (edge) => `${edge.from} → ${edge.to}`
+    );
+    expect(offenders, '界面层要数据就让编排层通过 host / actions 送进来，不要自己伸手到存储或导出层').toEqual([]);
+  });
+
+  it('core 只依赖 model / commands / util（容器与 store 不认识 DOM、界面、插件）', () => {
+    const allowed = new Set(['core', 'model', 'commands', 'util', 'root']);
+    const offenders = EDGES.filter(
+      (edge) => layerOf(edge.from) === 'core' && !allowed.has(layerOf(edge.to))
+    ).map((edge) => `${edge.from} → ${edge.to}`);
+    expect(offenders, '核心层一旦认识界面，DI 与 store 就无法在测试里独立跑').toEqual([]);
+  });
+
   it('运行时导入不存在环', () => {
     const graph = new Map<string, string[]>();
     for (const edge of EDGES) graph.set(edge.from, [...(graph.get(edge.from) ?? []), edge.to]);
@@ -160,7 +178,18 @@ describe('文件体积预算', () => {
     //   供检查器与画布共用；DOM 与键盘在 ui/inlineText.ts，这里只有「接哪、能不能改」）
     // 图标拖拽：+12（`startDrag` 扩展点 + `drop()` 里 custom 分支；落点算法仍在 dnd/dragController.ts，
     //   插件只需在 onDrop 里写模型，不必各自造一套拖拽）
-    'editor/app.ts': 5371,
+    // 2026-12-09 ADR-019：绞杀者抽取持续下降。
+    // DI + store 接入 +7；commit 副作用声明化 -31；主题面板（约 270 行）搬进 ui/themePanel.ts；
+    // 样式集面板（约 120 行）搬进 ui/styleSetPanel.ts；页面设置抽屉（约 160 行）搬进 ui/pageDrawer.ts；
+    // 页面与图层面板（约 200 行）搬进 ui/pagesLayerPanel.ts。
+    // 第三轮：selectedId / inspectorTab 改由状态树持有（+26 门面）；
+    // 左栏交互搬进 ui/libraryRail.ts（187 行）、文件导入搬进 ui/fileIntakes.ts（140 行）、
+    // 悬浮工具条与菜单搬进 ui/floatBar.ts（252 行）、检查器字段绑定搬进 ui/inspectorFields.ts（227 行）、
+    // 自定义面板模板改成 ui/panelSection.ts 的纯函数（59 行）。
+    // 第四轮：检查器外壳（页签编排 + 空态 / 属性 / 插件分支）搬进 ui/inspectorShell.ts（183 行）、
+    // 两个片段对话框搬进 ui/pasteDialog.ts（98 行）与 ui/saveFragmentDialog.ts（106 行）；
+    // viewportId / activePanel 也换成状态树访问器（+12 门面）。
+    'editor/app.ts': 4194,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,
@@ -176,6 +205,18 @@ describe('文件体积预算', () => {
     'editor/model/theme.ts': 709
   };
 
+  /**
+   * app.ts 的 UI 模板/绑定方法只允许减少，不允许增加（绞杀者模式的回潮闸门）。
+   * 基线取改造开始时实测值：View 基类落地后这些方法会逐一搬走，数字只降不升。
+   * 新代码若要往 app.ts 加 UI 方法，必须先搬进 ui/ 或 features/ 下的 View。
+   */
+  const APP_UI_METHOD_BASELINE = { html: 21, bind: 13 };
+  function countAppUiMethods(source: string): { html: number; bind: number } {
+    const html = source.match(/^  private [\w]+\w*Html\s*\(/gm)?.length ?? 0;
+    const bind = source.match(/^  private bind[\w]+\s*\(/gm)?.length ?? 0;
+    return { html, bind };
+  }
+
   const measured = FILES.map((file) => ({ file, lines: SOURCES[file].split('\n').length }));
   const over = measured.filter((entry) => entry.lines > 600);
 
@@ -189,5 +230,13 @@ describe('文件体积预算', () => {
       .filter((entry) => entry.file in LINE_BUDGET && entry.lines > LINE_BUDGET[entry.file])
       .map((entry) => `${entry.file}: ${entry.lines} > ${LINE_BUDGET[entry.file]}`);
     expect(blown).toEqual([]);
+  });
+
+  it('app.ts 的 UI 模板/绑定方法数只降不升', () => {
+    const count = countAppUiMethods(SOURCES['editor/app.ts']);
+    expect(
+      count.html <= APP_UI_METHOD_BASELINE.html && count.bind <= APP_UI_METHOD_BASELINE.bind,
+      `app.ts UI 方法回潮：html ${count.html}/${APP_UI_METHOD_BASELINE.html}，bind ${count.bind}/${APP_UI_METHOD_BASELINE.bind}；请搬进 ui/ 下的 View`
+    ).toBe(true);
   });
 });

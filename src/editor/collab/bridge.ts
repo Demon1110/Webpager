@@ -27,6 +27,7 @@ import type { Command, Patch } from '../commands/patch';
 import type { HistoryEntry } from '../core/history';
 import type { Project } from '../model/types';
 import { CollabDoc, type CrdtOp, type DocView } from './doc';
+import type { EventStore } from './eventStore';
 import { ConflictTracker, type InsertAnchor } from './conflicts';
 import { OutboxJournal, type OutboxOptions } from './journal';
 import { opsFromCommand } from './patchOps';
@@ -66,6 +67,11 @@ export interface CrdtSyncOptions {
    * 传配置对象会自动建 `OutboxJournal`，也可以直接传实例（多个同步器共用一份日志）。
    */
   journal?: OutboxOptions | OutboxJournal;
+  /**
+   * 事件溯源日志（可选）：本地发出的 op 记 local、收到的 op 记 remote，
+   * 支撑回放 / 审计 / 快照。不传则完全按旧行为运行。
+   */
+  eventStore?: EventStore;
   /**
    * 写多少条 op 后自动广播一次版本向量（默认 20）。
    * 水线靠 ack 推进，报得太少回收不动，报得太勤白占带宽。
@@ -224,6 +230,8 @@ export class CrdtSync {
   /** 发一批 op：在线直接发；断线或发送抛错就压进 outbox，等下次 flush */
   private dispatch(ops: CrdtOp[]): void {
     if (ops.length === 0) return;
+    // 事件溯源：本地产生的 op 一律入日志（在线/离线都算已发生），与传输成败无关
+    this.options.eventStore?.appendAll(ops, 'local');
     if (!this.online) {
       this.journal?.append(ops);
       return;
@@ -336,6 +344,8 @@ export class CrdtSync {
       return;
     }
     if (message.kind === 'ops') {
+      // 事件溯源：收到的 op 入日志（幂等去重由 EventStore 负责）
+      this.options.eventStore?.appendAll(message.ops, 'remote');
       // 先按「应用前的状态」算出对方插在哪两个兄弟之间，再应用——应用之后就分不出哪条是新的了
       const anchors: InsertAnchor[] = [];
       const now = Date.now();

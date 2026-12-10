@@ -170,7 +170,7 @@ describe('编辑器集成', () => {
 
   it('悬浮工具条：上移/下移在外层，父级图标与上下移不重复', () => {
     const app = mount();
-    (app as unknown as { ensureFloatBar(): HTMLElement }).ensureFloatBar();
+    (app as unknown as { floatBarView(): { ensure(): HTMLElement } }).floatBarView().ensure();
     const first = app.Nodes.add('section')!;
     const second = app.Nodes.add('section')!;
     app.Selection.set(first.id);

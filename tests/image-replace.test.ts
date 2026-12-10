@@ -49,7 +49,7 @@ afterEach(() => {
 describe('图片元素专用操作', () => {
   it('普通节点不再出现「插入图片」，图片节点才有「更换图片」菜单项', () => {
     const { app } = mount();
-    (app as unknown as { ensureFloatBar(): HTMLElement }).ensureFloatBar();
+    (app as unknown as { floatBarView(): { ensure(): HTMLElement } }).floatBarView().ensure();
     const box = app.Nodes.add('div');
     expect(box).not.toBeNull();
     app.Selection.set(box!.id);
