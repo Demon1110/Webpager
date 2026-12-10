@@ -79,11 +79,12 @@ import {
 import { DEFAULT_THEME, normalizeTheme, type SiteTheme } from './model/theme';
 import { THEME_TOGGLE_CLASS } from './model/themeSwitch';
 import { countNodes as countTreeNodes } from './model/treeIterator';
-import type { ElementNode, Node, Page, PageNode, PasteWarning, Project, PropValue, SiteMeta } from './model/types';
+import type { ElementNode, Node, Page, PasteWarning, Project, PropValue, SiteMeta } from './model/types';
 import { MOTION_JS } from './motion/motion';
 import { defaultParsePipeline, type ParsePipeline } from './parse/pipeline';
 import { buildOverrideCss, collectClassNames, renderNode, type RenderContext } from './render/renderNode';
 import { probeTailwindRuntime, type RuntimeMode } from './runtime/probe';
+import { expandLegacyInstances, repairNavPlaceholders, type LegacyRepairContext } from './storage/legacyRepair';
 import type { ImportResult } from './storage/projectIO';
 import { downloadProject, importProject, projectFileName, serializeProject } from './storage/projectIO';
 import { ProjectStore } from './storage/projectStore';
@@ -116,6 +117,7 @@ import { ThemePanelView } from './ui/themePanel';
 import { StyleSetPanelView, type StyleSetPanelHost, type StyleScope } from './ui/styleSetPanel';
 import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
 import { PagesLayerPanelView } from './ui/pagesLayerPanel';
+import { resolveCanvasClick } from './ui/canvasClick';
 import { LibraryRailView } from './ui/libraryRail';
 import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
 import { openPasteDialog } from './ui/pasteDialog';
@@ -1720,13 +1722,18 @@ export class EditorApp {
     this.history.clear();
     const nameInput = this.root.querySelector<HTMLInputElement>('#wp-project-name');
     if (nameInput) nameInput.value = this.project.name;
-    const migrated = this.expandLegacyInstances();
+    const migrated = expandLegacyInstances(this.project, this.legacyRepairContext());
     this.persist();
     // 导入的工程可能带来新素材：字节在 IndexedDB 里，异步回填后再重画一次
     void this.Assets.hydrate();
     this.render();
     this.Undo.notify();
     return migrated;
+  }
+
+  /** 旧存档修复要的两张表：组件注册表 + 设备档 */
+  private legacyRepairContext(): LegacyRepairContext {
+    return { componentTable: this.componentTable, devices: this.deviceTable.getAll() };
   }
 
   private must<T extends Element>(selector: string): T {
@@ -1786,29 +1793,30 @@ export class EditorApp {
 
     this.bindViewportButtons();
 
+    // 点击落在哪个意图上由 `ui/canvasClick.ts` 判定（纯函数，优先级可单测），这里只执行
     this.canvas.addEventListener('click', (event) => {
-      // 正在就地改字：点进来是挪光标，别把它重绘掉
-      if ((event.target as HTMLElement).closest('[contenteditable="true"]')) return;
-      // 明暗切换按钮：只切画布预览，不参与选中
-      if ((event.target as HTMLElement).closest('.wp-theme-toggle')) {
-        event.preventDefault();
-        this.toggleCanvasScheme();
-        return;
+      const plan = resolveCanvasClick({
+        target: event.target,
+        rootId: this.page().root.id,
+        nodeOf: (nodeId) => this.nodeOf(nodeId)
+      });
+      if (plan.preventDefault) event.preventDefault();
+      switch (plan.intent.kind) {
+        case 'ignore':
+          return;
+        case 'toggle-scheme':
+          this.toggleCanvasScheme();
+          return;
+        case 'locked':
+          this.toast('该图层已锁定，先在右侧「图层」里解锁');
+          return;
+        case 'clear':
+          this.selectedId = null;
+          break;
+        case 'select':
+          this.selectedId = plan.intent.nodeId;
+          break;
       }
-      const target = (event.target as HTMLElement).closest<HTMLElement>('[data-wp-id]');
-      // 画布里的链接 / 提交按钮只用于选中，不能真的导航或提交（否则编辑状态会丢）
-      if ((event.target as HTMLElement).closest('a, button, input[type="submit"], label[for]')) {
-        event.preventDefault();
-      }
-      const targetNode = target?.dataset.wpId ? this.nodeOf(target.dataset.wpId) : null;
-      // 锁定图层不可选中（与 GrapesJS `locked` 一致），避免误拖误删
-      if (targetNode && targetNode.kind === 'element' && targetNode.locked) {
-        this.toast('该图层已锁定，先在右侧「图层」里解锁');
-        return;
-      }
-      this.selectedId = target?.dataset.wpId ?? null;
-      // 页面根不是可编辑元素：点画布空白应回到“页面设置”，而不是选中整页
-      if (this.selectedId === this.page().root.id) this.selectedId = null;
       this.render();
     });
 
@@ -1880,8 +1888,8 @@ export class EditorApp {
       this.must<HTMLInputElement>('#wp-project-name').value = saved.name;
       // 插件状态与工程一起回来：先全部 clear 再灌入，避免上一次会话的残留
       this.plugins.applyState(saved.plugins);
-      const migrated = this.expandLegacyInstances();
-      const repaired = this.repairNavPlaceholders();
+      const migrated = expandLegacyInstances(this.project, this.legacyRepairContext());
+      const repaired = repairNavPlaceholders(this.project);
       this.render();
       if (migrated > 0 || repaired > 0) {
         this.persist();
@@ -1900,87 +1908,6 @@ export class EditorApp {
       this.store.state.error || this.store.state.mode === 'memory' ? this.t('header.memoryOnly') : this.t('header.saved'),
       this.store.state.error || this.store.state.mode === 'memory' ? 'error' : undefined
     );
-  }
-
-  /**
-   * 导航占位修复：早期展开实现会丢掉 `data-wp-nav` 属性，导致导航列表空掉。
-   * 空 `<nav>` 一定是模板占位（导航项来自工程 nav，不在节点树里），按来源片段的变体补回。
-   */
-  private repairNavPlaceholders(): number {
-    let count = 0;
-    const variantOf = (fragmentId: string): string | null => {
-      const fragment = getFragment(fragmentId);
-      if (!fragment) return null;
-      const match = /data-wp-nav="([a-z]+)"/.exec(fragment.templateHtml);
-      return match ? match[1] : null;
-    };
-    const walk = (node: Node, inherited: string | null) => {
-      if (node.kind === 'text') return;
-      // sourceFragmentId 只标在展开根上，变体沿子树继承
-      const want = (node.sourceFragmentId ? variantOf(node.sourceFragmentId) : null) ?? inherited;
-      for (const child of node.children ?? []) {
-        if (
-          want &&
-          child.kind === 'element' &&
-          child.tag === 'nav' &&
-          (child.children?.length ?? 0) === 0 &&
-          !child.attrs['data-wp-nav']
-        ) {
-          child.attrs['data-wp-nav'] = want;
-          count += 1;
-        }
-        walk(child, want);
-      }
-    };
-    for (const page of this.project.pages) walk(page.root, null);
-    return count;
-  }
-
-  /**
-   * 旧数据迁移：历史工程里的"片段实例"内部元素不可点选，加载时原地展开成普通节点树。
-   * 展开结果与实例渲染同源（同一份模板 + 已填参数 + 已放入 slot 的子节点），视觉不变。
-   */
-  private expandLegacyInstances(): number {
-    let count = 0;
-    const ctx: RenderContext = {
-      mode: 'export',
-      nav: this.project.nav,
-      assets: this.project.assets,
-      devices: this.deviceTable.getAll(),
-      overrides: new Map()
-    };
-    const walk = (node: Node): Node => {
-      if (node.kind === 'text') return node;
-      const copy: ElementNode = { ...node };
-      if (copy.children) copy.children = copy.children.map(walk);
-      if (copy.slots) {
-        copy.slots = Object.fromEntries(Object.entries(copy.slots).map(([name, list]) => [name, list.map(walk)]));
-      }
-      if (!copy.fragment) return copy;
-      const fragment = getFragment(copy.fragment.id);
-      if (!fragment) return copy;
-      const slotsHtml: Record<string, string> = {};
-      for (const [name, list] of Object.entries(copy.slots ?? {})) {
-        slotsHtml[name] = list.map((child) => renderNode(child, ctx)).join('');
-      }
-      const expanded = expandFragment(
-        {
-          id: fragment.id,
-          templateHtml: fragment.templateHtml,
-          scopeClass: fragment.scopeClass,
-          params: fragment.params
-        },
-        copy.props ?? {},
-        slotsHtml,
-        this.componentTable
-      );
-      if (!expanded) return copy;
-      if (copy.anim) expanded.anim = copy.anim;
-      count += 1;
-      return expanded;
-    };
-    for (const page of this.project.pages) page.root = walk(page.root) as PageNode;
-    return count;
   }
 
   /**
