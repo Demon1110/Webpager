@@ -35,7 +35,13 @@ function makeActions(): PagesLayerActions & { log: string[] } {
     addPage: () => log.push('add'),
     toggleLayer: (id) => log.push(`toggle:${id}`),
     selectNode: (id) => log.push(`node:${id}`),
-    clearSelection: () => log.push('clear')
+    clearSelection: () => log.push('clear'),
+    nudgeLayer: (id, delta) => log.push(`nudge:${id}:${delta}`),
+    canDropLayer: (dragged, target, zone) => {
+      log.push(`can:${dragged}:${target}:${zone}`);
+      return true;
+    },
+    dropLayer: (dragged, target, zone) => log.push(`drop:${dragged}:${target}:${zone}`)
   };
 }
 

@@ -203,6 +203,9 @@ describe('文件体积预算', () => {
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,
+    // 图层树排序工具（选中行的上移 / 下移 / 拖拽把手 + 落点预告）落在同一层 `wp.pages`
+    // 里，新增约 90 行；再往上就该按「页面」和「图层」拆两个分片了，先登记住。
+    'editor/styles/pages.css': 647,
     // P5 批 3 之后：取值刻度 / 整类规则 / 变体表搬进同目录，runtime.ts 只留解析与生成
     'editor/tailwind/runtime.ts': 548,
     'editor/tailwind/exact.ts': 382,

@@ -70,8 +70,10 @@ import {
     findNode,
     locateNode,
     newNodeId,
+    parentOf,
     pathOf,
-    resolvePath
+    resolvePath,
+    siblingsOf
 } from './model/project';
 import {
     genericRulesCss,
@@ -122,6 +124,13 @@ import { ThemePanelView } from './ui/themePanel';
 import { StyleSetPanelView, type StyleSetPanelHost, type StyleScope } from './ui/styleSetPanel';
 import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
 import { PagesLayerPanelView } from './ui/pagesLayerPanel';
+import {
+  nudgeLayer,
+  resolveLayerDrop,
+  type LayerDropTarget,
+  type LayerDropZone,
+  type LayerOrderPort
+} from './ui/layerDrag';
 import { resolveCanvasClick } from './ui/canvasClick';
 import { LibraryRailView } from './ui/libraryRail';
 import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
@@ -3079,6 +3088,13 @@ export class EditorApp {
         this.renderRail();
       },
       selectNode: (id) => this.Selection.set(id),
+      nudgeLayer: (id, delta) => this.nudge(id, delta),
+      canDropLayer: (dragged, target, zone) => this.layerDrop(dragged, target, zone) !== null,
+      dropLayer: (dragged, target, zone) => {
+        const spot = this.layerDrop(dragged, target, zone);
+        if (spot) this.drop({ kind: 'node', nodeId: dragged }, spot);
+        else this.toast('这里放不了：目标不是能收子节点的容器');
+      },
       clearSelection: () => {
         this.Selection.clear();
         this.render();
@@ -3759,53 +3775,29 @@ export class EditorApp {
   }
 
   private nudge(nodeId: string, delta: number): void {
-    const location = this.locationOf(nodeId);
-    const list = this.siblingsOf(nodeId);
-    if (!location || !list) return;
-    const next = location.index + delta;
-    if (next < 0 || next >= list.length) return;
-    const parentPath = this.pathOf(location.parentId);
-    if (!parentPath) return;
-    this.commit('调整顺序', [
-      {
-        op: 'move',
-        path: parentPath,
-        slot: location.slot,
-        fromSlot: location.slot,
-        before: { parentId: location.parentId, index: location.index },
-        after: { parentId: location.parentId, index: next }
-      }
-    ]);
+    nudgeLayer(this.layerPort(), nodeId, delta);
+  }
+
+  /** 面板排序用的模型端口（上移 / 下移 / 拖到任意节点共用一套，见 ui/layerDrag.ts） */
+  private layerPort(): LayerOrderPort {
+    const app = this;
+    return {
+      nodeOf: (id) => app.nodeOf(id),
+      pathOf: (id) => app.pathOf(id),
+      locationOf: (id) => app.locationOf(id),
+      siblingCount: (id) => siblingsOf(app.page().root, id)?.length ?? null,
+      isDroppable: (id) => id === app.page().root.id || app.componentTable.can(app.nodeOf(id), 'droppable'),
+      move: (id, target) => app.drop({ kind: 'node', nodeId: id }, target)
+    };
+  }
+
+  /** 图层树落点：算不出来给 null（面板据此画「放不了」） */
+  private layerDrop(draggedId: string, targetId: string, zone: LayerDropZone): LayerDropTarget | null {
+    return resolveLayerDrop(this.layerPort(), draggedId, targetId, zone);
   }
 
   private parentOf(nodeId: string): ElementNode | null {
-    const visit = (node: Node): ElementNode | null => {
-      if (node.kind === 'text') return null;
-      if ((node.children ?? []).some((child) => child.id === nodeId)) return node;
-      for (const child of node.children ?? []) {
-        const hit = visit(child);
-        if (hit) return hit;
-      }
-      for (const list of Object.values(node.slots ?? {})) {
-        if (list.some((child) => child.id === nodeId)) return node;
-        for (const child of list) {
-          const hit = visit(child);
-          if (hit) return hit;
-        }
-      }
-      return null;
-    };
-    return visit(this.page().root);
-  }
-
-  private siblingsOf(nodeId: string): Node[] | null {
-    const parent = this.parentOf(nodeId);
-    if (!parent) return null;
-    if ((parent.children ?? []).some((child) => child.id === nodeId)) return parent.children;
-    for (const list of Object.values(parent.slots ?? {})) {
-      if (list.some((child) => child.id === nodeId)) return list;
-    }
-    return null;
+    return parentOf(this.page().root, nodeId);
   }
 
   // ---------- 导出 ----------

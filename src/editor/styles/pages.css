@@ -346,6 +346,83 @@
     font-size: 11px;
   }
 
+  /* ---------- 选中行的排序工具：上移 / 下移 / 拖拽把手 ---------- */
+  .wp-layer-tools {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 1px;
+    padding-right: 3px;
+  }
+
+  .wp-layer-tool {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+  }
+
+  .wp-layer-tool:hover {
+    background: #d3e9e3;
+    color: #0f766e;
+  }
+
+  .wp-layer-tool svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  .wp-layer-grip {
+    cursor: grab;
+  }
+
+  body.wp-layer-sorting,
+  body.wp-layer-sorting * {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+
+  /* 落点预告：上边线 = 插到它前面，下边线 = 插到它后面，整行描边 = 放进它里面 */
+  .wp-layer-row.is-drop-before {
+    box-shadow: inset 0 2px 0 #0f766e;
+  }
+
+  .wp-layer-row.is-drop-after {
+    box-shadow: inset 0 -2px 0 #0f766e;
+  }
+
+  .wp-layer-row.is-drop-inside {
+    background: #d9ece7;
+    box-shadow: inset 0 0 0 1px #0f766e;
+  }
+
+  .wp-layer-row.is-drop-no {
+    opacity: 0.45;
+    box-shadow: inset 0 0 0 1px #dc2626;
+  }
+
+  .wp-layer-ghost {
+    position: fixed;
+    z-index: 9999;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #0f766e;
+    color: #fff;
+    font-size: 12px;
+    pointer-events: none;
+    transform: translate(14px, 12px);
+  }
+
   /* ---------- 页面设置：行内齿轮 + 左侧抽屉 ---------- */
   .wp-page-main {
     padding-right: 50px;

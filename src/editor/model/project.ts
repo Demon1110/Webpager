@@ -234,3 +234,19 @@ export function locateNode(root: Node, targetId: string): NodeLocation | null {
   }
   return null;
 }
+
+/** 节点所在的那一层父节点（`children` 或某个 slot 里）；给「同级排序」用 */
+export function parentOf(root: Node, targetId: string): ElementNode | null {
+  const place = locateNode(root, targetId);
+  if (!place) return null;
+  const node = findNode(root, place.parentId);
+  return node && node.kind === 'element' ? node : null;
+}
+
+/** 同一个列表里的兄弟（slot 里的节点只看它所在的 slot） */
+export function siblingsOf(root: Node, targetId: string): Node[] | null {
+  const place = locateNode(root, targetId);
+  const parent = parentOf(root, targetId);
+  if (!place || !parent) return null;
+  return (place.slot ? parent.slots?.[place.slot] : parent.children) ?? null;
+}

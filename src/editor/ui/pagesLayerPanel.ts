@@ -6,6 +6,7 @@
  * View 只生成模板并把 DOM 事件翻译成意图，页面增删等业务仍由 app.ts 执行。
  */
 import { View } from './View';
+import { bindLayerDrag, type LayerDropZone } from './layerDrag';
 import type { Page } from '../model/types';
 import type { ElementNode } from '../model/types';
 import { escapeAttr, escapeHtml } from '../util/escape';
@@ -30,6 +31,12 @@ export interface PagesLayerActions {
   toggleLayer(nodeId: string): void;
   selectNode(nodeId: string): void;
   clearSelection(): void;
+  /** 同级上移 / 下移一档（`delta` 为 -1 / +1） */
+  nudgeLayer(nodeId: string, delta: number): void;
+  /** 拖拽落点能不能收（只用来画高亮，不写模型） */
+  canDropLayer(draggedId: string, targetId: string, zone: LayerDropZone): boolean;
+  /** 真的落一次：可以跨父级、跨层级 */
+  dropLayer(draggedId: string, targetId: string, zone: LayerDropZone): void;
 }
 
 /** 页面与图层面板：模板与 DOM 事件都在这里 */
@@ -72,6 +79,11 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
       this.on(tree, 'click', (event) => {
         const target = event.target as HTMLElement | null;
         if (!target) return;
+        const nudge = target.closest<HTMLElement>('[data-layer-nudge]');
+        if (nudge?.dataset.layerNudge) {
+          actions.nudgeLayer(nudge.dataset.layerNudge, nudge.dataset.nudgeDir === 'up' ? -1 : 1);
+          return;
+        }
         const toggle = target.closest<HTMLElement>('[data-layer-toggle]');
         if (toggle?.dataset.layerToggle) {
           actions.toggleLayer(toggle.dataset.layerToggle);
@@ -84,6 +96,13 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
         }
         if (target.closest('[data-layer-root]')) actions.clearSelection();
       });
+      // 拖拽把手：按住起拖，落到任意一行（上 30% 前 / 下 30% 后 / 中间放进它里面）
+      this.listen(
+        bindLayerDrag(tree, {
+          canDrop: (draggedId, targetId, zone) => actions.canDropLayer(draggedId, targetId, zone),
+          drop: (draggedId, targetId, zone) => actions.dropLayer(draggedId, targetId, zone)
+        })
+      );
     }
   }
 
@@ -144,7 +163,7 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
           <span class="wp-chip">${this.countLayerNodes(root as ElementNode)}</span>
         </div>
         <div class="wp-layer-tree" data-layer-tree role="tree">
-          <div class="wp-layer-row wp-layer-root" style="--depth:0">
+          <div class="wp-layer-row wp-layer-root" data-layer-row="${escapeAttr(root.id)}" style="--depth:0">
             <button class="wp-layer-arrow" type="button" data-layer-toggle="${escapeAttr(root.id)}" aria-expanded="${
               this.host.isCollapsed(root.id) ? 'false' : 'true'
             }" aria-label="${escapeAttr(this.host.t('展开 / 折叠'))}">${
@@ -192,6 +211,23 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
     return rows.join('');
   }
 
+  /** 选中行尾的排序工具：上移 / 下移 / 拖拽把手 */
+  private layerToolsHtml(nodeId: string): string {
+    const id = escapeAttr(nodeId);
+    const label = (key: string) => escapeAttr(this.host.t(key));
+    const btn = (dir: 'up' | 'down', path: string) =>
+      `<button class="wp-layer-tool" type="button" data-layer-nudge="${id}" data-nudge-dir="${dir}" title="${label(
+        dir === 'up' ? '上移一层' : '下移一层'
+      )}" aria-label="${label(dir === 'up' ? '上移一层' : '下移一层')}"><svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg></button>`;
+    return `<span class="wp-layer-tools">
+        ${btn('up', '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>')}
+        ${btn('down', '<path d="M12 5v14"/><path d="m5 12 7 7 7-7"/>')}
+        <button class="wp-layer-tool wp-layer-grip" type="button" data-layer-grip="${id}" title="${label(
+          '拖动到任意节点'
+        )}" aria-label="${label('拖动到任意节点')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01"/></svg></button>
+      </span>`;
+  }
+
   private layerNodeHtml(node: ElementNode, depth: number, slot?: string): string {
     const hasChildren = (node.children ?? []).some((child) => child.kind === 'element') || Boolean(
       node.slots && Object.values(node.slots).some((list) => list.some((child) => child.kind === 'element'))
@@ -200,7 +236,7 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
     const name = node.name?.trim();
     const selected = this.host.selectedId() === node.id;
     return `<div class="wp-layer-node" data-layer-node="${escapeAttr(node.id)}">
-      <div class="wp-layer-row${selected ? ' is-selected' : ''}" style="--depth:${depth}" role="treeitem" aria-level="${depth + 1}" aria-expanded="${
+      <div class="wp-layer-row${selected ? ' is-selected' : ''}" data-layer-row="${escapeAttr(node.id)}" style="--depth:${depth}" role="treeitem" aria-level="${depth + 1}" aria-expanded="${
         hasChildren ? (!collapsed).toString() : ''
       }">
         ${
@@ -218,6 +254,7 @@ export class PagesLayerPanelView extends View<void, PagesLayerHost> {
           ${name ? `<span class="wp-layer-tag">${escapeHtml(node.tag)}</span>` : ''}
           ${slot ? `<span class="wp-layer-slot">${escapeHtml(slot)}</span>` : ''}
         </button>
+        ${selected ? this.layerToolsHtml(node.id) : ''}
       </div>
       ${
         hasChildren && !collapsed
