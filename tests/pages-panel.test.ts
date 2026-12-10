@@ -105,22 +105,10 @@ describe('页面与图层左栏', () => {
     expect(app.Pages.get(second.id)?.path).toBe('/about-us');
   });
 
-  it('HTML 层级树可展开折叠，点击节点选中画布元素', () => {
+  it('左栏不再渲染图层树（图层已迁到检查器插件）', () => {
     const { app, host } = mount();
-    const section = app.Nodes.add('section')!;
-    const heading = app.Nodes.add('h2', section.id)!;
-    expect(host.querySelector(`[data-layer-select="${section.id}"]`)).not.toBeNull();
-    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).not.toBeNull();
-
-    host.querySelector<HTMLElement>(`[data-layer-select="${heading.id}"]`)!.click();
-    expect(app.Selection.get()).toBe(heading.id);
-    expect(
-      host.querySelector<HTMLElement>(`[data-layer-node="${heading.id}"] .wp-layer-row`)!.classList.contains('is-selected')
-    ).toBe(true);
-
-    host.querySelector<HTMLElement>(`[data-layer-toggle="${section.id}"]`)!.click();
-    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).toBeNull();
-    host.querySelector<HTMLElement>(`[data-layer-toggle="${section.id}"]`)!.click();
-    expect(host.querySelector(`[data-layer-select="${heading.id}"]`)).not.toBeNull();
+    app.Nodes.add('section');
+    expect(host.querySelector('[data-layer-tree]')).toBeNull();
+    expect(host.querySelector('[data-layers-block]')).toBeNull();
   });
 });

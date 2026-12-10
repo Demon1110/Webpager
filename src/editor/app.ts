@@ -72,8 +72,7 @@ import {
     newNodeId,
     parentOf,
     pathOf,
-    resolvePath,
-    siblingsOf
+    resolvePath
 } from './model/project';
 import {
     genericRulesCss,
@@ -123,14 +122,7 @@ import { createSiteThemeDrawer, siteThemeSummaryHtml, type SiteThemeDrawer } fro
 import { ThemePanelView } from './ui/themePanel';
 import { StyleSetPanelView, type StyleSetPanelHost, type StyleScope } from './ui/styleSetPanel';
 import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
-import { PagesLayerPanelView } from './ui/pagesLayerPanel';
-import {
-  nudgeLayer,
-  resolveLayerDrop,
-  type LayerDropTarget,
-  type LayerDropZone,
-  type LayerOrderPort
-} from './ui/layerDrag';
+import { PagesPanelView } from './ui/pagesPanel';
 import { resolveCanvasClick } from './ui/canvasClick';
 import { LibraryRailView } from './ui/libraryRail';
 import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
@@ -332,8 +324,6 @@ export class EditorApp {
   }
   /** 用户手动点过页签后，不再跟随选中自动切 */
   private inspectorTabManual = false;
-  /** 左栏图层树里被折叠的节点 id；默认全展开 */
-  private readonly layerCollapsed = new Set<string>();
   /** 当前页面设置抽屉打开的页面；null = 未打开 */
   private drawerPageId: string | null = null;
   private siteThemeUi?: SiteThemeDrawer;
@@ -893,6 +883,25 @@ export class EditorApp {
   /** 运行时改组件类型能力（`draggable / copyable / removable / styleable / layerable`） */
   setComponentCapabilities(typeId: string, patch: Partial<ComponentCapabilities>): boolean {
     return this.componentTable.updateCapabilities(typeId, patch);
+  }
+
+  /**
+   * 节点排序的唯一公开口（图层插件用）。落点口径与画布拖拽完全一致：
+   * `parentPath` 末尾可以带 `slot:xxx` 标记，`index` 是「插到第 N 个兄弟之前」，
+   * 同父往下移自动减 1，落回原位不产生空提交。
+   */
+  moveNodeTo(nodeId: string, target: { parentPath: string[]; index: number; slot?: string }): boolean {
+    const containerId = target.parentPath.filter((segment) => !segment.startsWith('slot:')).at(-1);
+    if (!containerId || !this.nodeOf(nodeId)) return false;
+    this.drop({ kind: 'node', nodeId }, target);
+    return true;
+  }
+
+  /** 该节点能不能接收子节点（页面根永远可以）；图层树据此画「放不了」 */
+  canContain(nodeId: string): boolean {
+    if (nodeId === this.page().root.id) return true;
+    const node = this.nodeOf(nodeId);
+    return Boolean(node) && this.componentTable.can(node, 'droppable');
   }
 
   getPluginRecords(): PluginRecord[] {
@@ -3046,27 +3055,25 @@ export class EditorApp {
     return sitePanelHtml({ t: (key) => this.t(key), name: this.project.name, site: this.project.site ?? {}, themeHtml: siteThemeSummaryHtml({ t: (key) => this.t(key), theme: this.theme() }), navHtml: this.navEditorHtml(), stylesHtml: this.styleSetPanelHtml('global', true) });
   }
 
-  /** 页面与图层面板 View（模板与交互实现在 ui/pagesLayerPanel.ts） */
-  private pagesLayerView(): PagesLayerPanelView {
-    if (!this._pagesLayerView) {
+  /** 左栏「页面」面板 View（模板与交互实现在 ui/pagesPanel.ts；图层树已迁到 plugins/layers） */
+  private pagesPanelView(): PagesPanelView {
+    if (!this._pagesPanelView) {
       const app = this;
-      this._pagesLayerView = new PagesLayerPanelView({
+      this._pagesPanelView = new PagesPanelView({
         t: (path, params) => app.t(path, params),
         pages: () => app.project.pages,
-        currentPage: () => app.page(),
-        selectedId: () => app.selectedId,
-        isCollapsed: (id) => app.layerCollapsed.has(id)
+        currentPage: () => app.page()
       });
     }
-    return this._pagesLayerView;
+    return this._pagesPanelView;
   }
 
   private pagePanelHtml(): string {
-    return this.pagesLayerView().panelHtml(this.project.pages, this.page());
+    return this.pagesPanelView().panelHtml(this.project.pages, this.page());
   }
 
   private bindPagePanel(): void {
-    this.pagesLayerView().bind(this.root, {
+    this.pagesPanelView().bind(this.root, {
       openSettings: (id) => this.openPageSettingsDrawer(id),
       selectPage: (id) => this.selectPage(id),
       renamePage: (id) => this.focusPageTitle(id),
@@ -3080,23 +3087,6 @@ export class EditorApp {
         this.Pages.add();
         this.renderRail();
         this.toast(this.t('已新增页面'));
-      },
-      toggleLayer: (id) => {
-        if (this.layerCollapsed.has(id)) this.layerCollapsed.delete(id);
-        else this.layerCollapsed.add(id);
-        this.renderRail();
-      },
-      selectNode: (id) => this.Selection.set(id),
-      nudgeLayer: (id, delta) => this.nudge(id, delta),
-      canDropLayer: (dragged, target, zone) => this.layerDrop(dragged, target, zone) !== null,
-      dropLayer: (dragged, target, zone) => {
-        const spot = this.layerDrop(dragged, target, zone);
-        if (spot) this.drop({ kind: 'node', nodeId: dragged }, spot);
-        else this.toast('这里放不了：目标不是能收子节点的容器');
-      },
-      clearSelection: () => {
-        this.Selection.clear();
-        this.render();
       }
     });
   }
@@ -3283,7 +3273,7 @@ export class EditorApp {
   private _themePanelView?: ThemePanelView;
   private _styleSetView?: StyleSetPanelView;
   private _pageDrawerView?: PageDrawerView;
-  private _pagesLayerView?: PagesLayerPanelView;
+  private _pagesPanelView?: PagesPanelView;
   private _libraryRailView?: LibraryRailView;
   private _fileIntakeView?: FileIntakeView;
   private _floatBarView?: FloatBarView;
@@ -3779,26 +3769,21 @@ export class EditorApp {
     this.render();
   }
 
+  /**
+   * 同级上移 / 下移一档（快捷键与悬浮菜单共用）。
+   * 图层插件自己走 `ui/layerDrag.ts`，这里只留命令侧这一小段：到头不动、不产生空提交。
+   */
   private nudge(nodeId: string, delta: number): void {
-    nudgeLayer(this.layerPort(), nodeId, delta);
-  }
-
-  /** 面板排序用的模型端口（上移 / 下移 / 拖到任意节点共用一套，见 ui/layerDrag.ts） */
-  private layerPort(): LayerOrderPort {
-    const app = this;
-    return {
-      nodeOf: (id) => app.nodeOf(id),
-      pathOf: (id) => app.pathOf(id),
-      locationOf: (id) => app.locationOf(id),
-      siblingCount: (id) => siblingsOf(app.page().root, id)?.length ?? null,
-      isDroppable: (id) => id === app.page().root.id || app.componentTable.can(app.nodeOf(id), 'droppable'),
-      move: (id, target) => app.drop({ kind: 'node', nodeId: id }, target)
-    };
-  }
-
-  /** 图层树落点：算不出来给 null（面板据此画「放不了」） */
-  private layerDrop(draggedId: string, targetId: string, zone: LayerDropZone): LayerDropTarget | null {
-    return resolveLayerDrop(this.layerPort(), draggedId, targetId, zone);
+    const location = this.locationOf(nodeId);
+    const parent = location ? this.nodeOf(location.parentId) : null;
+    if (!location || !parent || parent.kind !== 'element') return;
+    const siblings = location.slot ? parent.slots?.[location.slot] ?? [] : parent.children ?? [];
+    const next = location.index + delta;
+    if (next < 0 || next >= siblings.length) return;
+    const parentPath = this.pathOf(location.parentId);
+    if (!parentPath) return;
+    // 往下移时元素先被摘走，落点写成「第 next+1 个之前」（口径同 drop）
+    this.drop({ kind: 'node', nodeId }, { parentPath, index: delta > 0 ? next + 1 : next, slot: location.slot });
   }
 
   private parentOf(nodeId: string): ElementNode | null {

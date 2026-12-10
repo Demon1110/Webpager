@@ -160,12 +160,14 @@ controlBind(row, field, ask): boolean                   // 宿主内部调 regis
 
 `tests/view-inspector.test.ts`，12 例：页签条（插件页、未选中禁用两个）、头部只有标题与副标题（无节点操作按钮）且排在页签条之下、页面与主题外壳、插件插槽原样落位、元素面板四段顺序、片段实例多出参数与插槽且不出响应式段、响应式断点勾选与类名冲突提示、更换图片按钮的三种触发条件、另存为片段随特性开关、图片节点 alt 面板、动效段有/无两态。
 
-## 页面与图层左栏
+## 页面左栏与图层插件
 
 - `pages` 面板由 `ui/panels.ts` 注册为内置面板（`order: -10`，不可删除），内容不像片段库那样走 `RailView` 专用分支，而是复用 `customPanelHtml` 的宿主渲染路径：`app.ts` 的 `pagePanelHtml()` 直接拼字符串，`RailView` 只负责外层壳。
 - `site` 面板同样走 `customPanelHtml`（`order: -5`），`sitePanelHtml()` 承载站点名称 / 描述 / 语言、站点主题摘要、站点导航和全局样式集；本页样式集已移进页面设置抽屉，不再占用 `pages` 面板正文。
 - 页面管理直接走已有的 `Pages API`：`add / duplicate / remove / select / update`。列表行点击切换页面，`⋯` 菜单提供重命名（打开页面设置抽屉并聚焦名称）、复制、删除（最后一页禁用）。画布顶栏的 `#wp-pages` 页签已移除，`.wp-stage-bar` 只保留视口宽度分段、节点/类名统计与操作按钮。
-- 图层树从 `page.root` 递归生成：`children` 与 `slots` 都展开，文本节点跳过；点击行调用 `Selection.set(id)`，画布选中变化后 `render()` 只重绘左栏并同步高亮。折叠状态保存在 `layerCollapsed`（按节点 id），只影响展示，不写工程。
+- 图层树**不在左栏**：2026-12 起归插件 `src/editor/plugins/layers`，唯一入口是检查器「图层」页签（排在「属性」之后）。左栏 `pages` 面板只管页面列表，插件关掉也不影响页面管理。
+- 图层树的模板是纯函数（`plugins/layers/tree.ts`）：从 `page.root` 递归生成，`children` 与 `slots` 都展开，文本节点跳过；折叠状态归插件自己（按节点 id 存内存），只影响展示，不写工程。
+- 插件只通过公开口写模型：`editor.moveNodeTo(nodeId, { parentPath, index, slot })`（与画布拖拽同一套下标语义）与 `editor.canContain(nodeId)`（组件类型是否 `droppable`，页面根恒真）；排序算法仍复用 `ui/layerDrag.ts`，插件里只有 port 适配层（`plugins/layers/port.ts`）。
 - 页面设置改成行内齿轮 + 左侧抽屉：页面行悬停显示 `data-page-settings`，点击后 `openPageSettingsDrawer()` 动态挂 `.wp-page-drawer-layer`，字段对齐 GrapesJS Page settings（页面路径 / 名称 / 标题 / 描述 / 网站图标 / 关键词 / 社交标题 / 社交图片 / 社交描述 / 自定义 HTML Head / 自定义 HTML Body / 本页样式集），底部「更新」一次 `commitSnapshot('pages')` 写入。首页路径锁定为 `/`，其他页可改站内路径；抽屉内直接编辑样式规则时，提交后会自动重新打开抽屉并恢复滚动位置。抽屉宽度取 `var(--wp-rail-w)`（即 `config.layout.rail.width`，缺省 380px），与左侧栏等宽并跟着分栏拖动一起变，无变量时退回 330px。
 - 页面设置、样式集、站点导航都从右检查器搬到左栏：本页样式集在页面设置抽屉里 `bindStyleSet(layer,'page')`、全局样式集 `bindStyleSet(container,'global')`、导航 `bindNavEditor(container)`，`renderRail()` 重绘后按激活面板重新绑定；右检查器只保留 `element` / 属性 / 插件页签，`inspectorTabsHtml` 增加 `showPage?: false` 与 `showTheme?: false`。
 - 站点主题从右检查器迁出：`site` 面板顶部显示配色名、色彩模式与色板摘要，点「打开主题设置」由 `ui/siteTheme.ts` 挂出右侧 620px `wp-site-theme-drawer`，完整主题分组在抽屉里编辑；关闭抽屉后左栏摘要按新主题重绘。未选中元素时右检查器渲染 `emptyInspectorHtml` 空态，不再常驻全局主题。

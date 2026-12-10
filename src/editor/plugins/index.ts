@@ -12,11 +12,13 @@
  */
 import { elementsPlugin } from './elements';
 import { iconsPlugin } from './icons';
+import { layersPlugin } from './layers';
 import { notesPlugin } from './notes';
 import { statsPlugin } from './stats';
 
 export { elementsPlugin, type ElementsPluginOptions } from './elements';
 export { iconsPlugin, type IconsPluginOptions } from './icons';
+export { layersPlugin, type LayersPluginOptions } from './layers';
 export { notesPlugin, type NotesPluginOptions } from './notes';
 export { statsPlugin, type StatsPluginOptions } from './stats';
 
@@ -24,6 +26,7 @@ export { statsPlugin, type StatsPluginOptions } from './stats';
 export const plugins = {
   elements: elementsPlugin,
   icons: iconsPlugin,
+  layers: layersPlugin,
   notes: notesPlugin,
   stats: statsPlugin
 } as const;

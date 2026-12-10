@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * 左栏「页面与图层」：选中行尾的上移 / 下移 / 拖拽把手。
+ * 检查器「图层」页签（layers 插件）：选中行尾的上移 / 下移 / 拖拽把手。
  *
  * 拖拽落点由**行**决定（上 30% 前 / 下 30% 后 / 中间放进去），并且允许跨父级，
  * 所以除了同级换位，还要验「拖进另一个容器」和「拖到自己的子孙上被拒」两条。
@@ -11,7 +11,8 @@ async function boot(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForSelector('#wp-canvas');
   await page.waitForFunction(() => !!(window as any).__wpEditor?.nodeCount);
-  await page.evaluate(() => (window as any).__wpEditor.setActivePanel('pages'));
+  // 插件页签要用户点一次才认（点过就 `tabManual`，选中变化不会把人弹回「元素设置」）
+  await page.click('[data-insp-tab="plugin:layers"]');
   await page.waitForSelector('[data-layer-tree]');
 }
 
@@ -56,7 +57,7 @@ async function dragRow(page: Page, fromId: string, toId: string, ratio: number):
   await page.mouse.up();
 }
 
-test.describe('页面与图层：排序工具', () => {
+test.describe('图层页签：排序工具', () => {
   test.beforeEach(async ({ page }) => {
     await boot(page);
   });

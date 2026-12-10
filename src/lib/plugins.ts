@@ -23,11 +23,13 @@
 export {
     elementsPlugin,
     iconsPlugin,
+    layersPlugin,
     notesPlugin,
     plugins,
     statsPlugin,
     type ElementsPluginOptions,
     type IconsPluginOptions,
+    type LayersPluginOptions,
     type NotesPluginOptions,
     type PluginName,
     type StatsPluginOptions

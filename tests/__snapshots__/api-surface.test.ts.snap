@@ -57,6 +57,7 @@ exports[`plugins 子入口 > 子入口导出与快照一致 1`] = `
 [
   "elementsPlugin",
   "iconsPlugin",
+  "layersPlugin",
   "notesPlugin",
   "plugins",
   "statsPlugin",

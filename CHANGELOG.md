@@ -21,6 +21,17 @@
 
 ### 新增
 
+- **图层树抽成插件（`layersPlugin`），只存在于检查器「图层」页签**：此前图层树是左栏
+  「页面与图层」面板的一部分，跟页面列表绑在一起，宿主既关不掉也搬不走。现在整棵树归
+  `src/editor/plugins/layers`：模板是纯函数（`tree.ts`）、排序算法复用 `ui/layerDrag.ts`、
+  只通过新增的公开口写模型——`editor.moveNodeTo(nodeId, { parentPath, index, slot })`
+  （与画布拖拽同一套下标语义，含「同父下移 −1」「落回原位不提交」）与
+  `editor.canContain(nodeId)`（组件类型是否 `droppable`，页面根恒真）。页签排在「属性」之后，
+  `needsSelection: false`（空选中也能从树里点着选），折叠状态归插件自己，不写工程。
+  左栏 `pages` 面板只剩页面列表（`ui/pagesPanel.ts`），`app.ts` 里的 `layerCollapsed` /
+  `layerPort` / `layerDrop` 一并删除。`@demon1110/webpager/plugins` 同步导出
+  `layersPlugin` 与 `plugins.layers`；demo 的 `main.ts` 在生产构建也装它——它是图层唯一入口。
+
 - **「任意元素」面板变成插件（`elementsPlugin`）**：这块面板此前写死在左栏视图里（`rail.ts` 的
   `ELEMENT_TAGS` + `elementsHtml()`，点击绑定在 `libraryRail.ts`，种子面板在 `panels.ts`），
   宿主既关不掉也换不掉。现在面板内容、点击/回车插入、标签名校验全在

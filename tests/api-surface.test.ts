@@ -125,7 +125,7 @@ describe('ai 子入口', () => {
  * 只服务要装插件的宿主，同样不该压在主包上。
  */
 describe('plugins 子入口', () => {
-  const PLUGIN_SURFACE = ['plugins', 'iconsPlugin', 'notesPlugin', 'statsPlugin'];
+  const PLUGIN_SURFACE = ['plugins', 'iconsPlugin', 'layersPlugin', 'notesPlugin', 'statsPlugin'];
 
   it('插件只在子入口，不在主包', async () => {
     const plugins = await import('../src/lib/plugins');
@@ -137,9 +137,10 @@ describe('plugins 子入口', () => {
 
   it('集合的键就是插件 id，且与具名导出指向同一个对象', async () => {
     const entry = await import('../src/lib/plugins');
-    expect(Object.keys(entry.plugins).sort()).toEqual(['elements', 'icons', 'notes', 'stats']);
+    expect(Object.keys(entry.plugins).sort()).toEqual(['elements', 'icons', 'layers', 'notes', 'stats']);
     expect(entry.plugins.elements).toBe(entry.elementsPlugin);
     expect(entry.plugins.icons).toBe(entry.iconsPlugin);
+    expect(entry.plugins.layers).toBe(entry.layersPlugin);
     expect(entry.plugins.notes).toBe(entry.notesPlugin);
     expect(entry.plugins.stats).toBe(entry.statsPlugin);
   });

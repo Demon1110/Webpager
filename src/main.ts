@@ -17,9 +17,10 @@ if (!host) throw new Error('#wp-app 不存在');
  * - `stats` 把 `notes` 声明为可选依赖，提供顶栏统计按钮
  * - `icons` 左栏「图标」面板：搜 Iconify 并插入 SVG（图标字节进素材库，导出内联）
  * - `elements` 左栏「任意元素」面板：插任意标签的空节点（原本写死在 rail 里，现已成插件）
+ * - `layers` 检查器「图层」页签：图层树（点选 / 上移下移 / 拖到任意节点）
  *
- * 只有 `elements` 在生产构建里也装：它承载的是基础插入能力，不再是「示例插件」；
- * 其余三个是演示用，生产构建不带，保持纯原生编辑器。
+ * `elements` 与 `layers` 在生产构建里也装：前者是基础插入能力，后者是图层树**唯一**的入口，
+ * 少了就没有图层视图；其余两个是演示用，生产构建不带，保持纯原生编辑器。
  */
 const editor = mountEditor(host, undefined, {
   // `?lang=en-US` 可在浏览器里直接看英文界面（缺的键自动回退中文）
@@ -30,12 +31,14 @@ const editor = mountEditor(host, undefined, {
         () => import('./editor/plugins/notes'),
         () => import('./editor/plugins/stats'),
         () => import('./editor/plugins/icons'),
-        () => import('./editor/plugins/elements')
+        () => import('./editor/plugins/elements'),
+        () => import('./editor/plugins/layers')
       ]
-    : [() => import('./editor/plugins/elements')],
+    : [() => import('./editor/plugins/elements'), () => import('./editor/plugins/layers')],
   pluginsOpts: {
     stats: { label: '统计' },
-    notes: { tabLabel: '结构' }
+    notes: { tabLabel: '结构' },
+    layers: { label: '图层' }
   },
   // 一次拖拽可能连发几十次 commit，合并成一个窗口广播；coalesceMs: 0 可关掉合并
   change: { coalesceMs: 60, maxWaitMs: 400 },
