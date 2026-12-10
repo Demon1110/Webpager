@@ -31,6 +31,10 @@ import { toSvgBody } from './svg';
 export interface IconsPluginOptions {
   /** 左栏面板名（也可用于 i18n 覆盖） */
   label?: string;
+  /**
+   * 插件图标（原始 SVG 字符串）：**同时**用在左栏图标条的 tab 和顶栏按钮上。
+   * 不传或传空串就用内置字形。
+   */
   icon?: string;
   /** 面板在左栏图标条里的顺序；缺省排在「素材库」之后 */
   order?: number;
@@ -147,6 +151,9 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
     headerButton: true
   },
   init(editor, options) {
+    // 一个 `icon` 管两处：左栏图标条的 tab 与顶栏按钮。两处本来就该是同一个图标，
+    // 分两个选项只会出现「换了一个另一个还是旧的」。空串按没给处理（`??` 只挡 null/undefined）。
+    const glyph = options.icon?.trim() || ICON_GLYPH;
     // 持久缓存默认落 IndexedDB：刷新、关标签再打开，名字表与已看过的图形都不用重拉
     const store =
       options.store ??
@@ -259,7 +266,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
     editor.addPanel({
       id: PANEL_ID,
       label: options.label ?? '图标',
-      icon: ICON_GLYPH,
+      icon: glyph,
       order: options.order ?? 8,
       render: () => {
         panel.ensureLoaded();
@@ -307,7 +314,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
             order: 12,
             button: {
               label: options.label ?? '图标',
-              icon: options.icon ?? ICON_GLYPH,
+              icon: glyph,
               title: '从 Iconify 搜索并插入 SVG 图标',
               buttonClass: 'wp-btn',
               onClick: () => open()
@@ -329,3 +336,4 @@ export { idbIconCache, memoryIconCache } from './cache';
 export type { IconCacheStore, IconCacheArea } from './cache';
 export { createIconPanel } from './panel';
 export type { IconPanelHandle, IconCollectionTab } from './panel';
+
