@@ -19,7 +19,9 @@ export default defineConfig({
   build: {
     target: 'es2022',
     outDir: 'dist-lib',
-    emptyOutDir: true,
+    // 默认清空输出目录；受限沙箱里删除会被拦截时可用 WP_KEEP_OUTDIR=1 跳过。
+    // 产物是覆盖式写入，跳过清空不影响正确性，仅可能留下上次构建的孤立文件。
+    emptyOutDir: process.env.WP_KEEP_OUTDIR !== '1',
     cssCodeSplit: false,
     sourcemap: true,
     lib: {
