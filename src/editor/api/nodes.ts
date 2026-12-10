@@ -9,9 +9,10 @@
  *   宿主可注入自己的工厂，按标签接管产出。
  * - **迭代器**：树遍历统一走 `walkEntries`，含插槽子树（老的本地 `flatten` 漏了 slots）。
  */
-import { nodeFactory, type ElementSpec, type NodeFactory } from '../model/nodeFactory';
+import { nodeFactory, type ElementSpec, type NodeFactory, type NodeSpec } from '../model/nodeFactory';
 import { collectNodes, walkEntries, type WalkOptions } from '../model/treeIterator';
 import type { ElementNode, Node, NodeId } from '../model/types';
+import type { NodesApi } from './contracts';
 
 export interface NodeLocation {
   parentId: string | null;
@@ -33,7 +34,7 @@ export interface NodeHost {
   factory?: NodeFactory;
 }
 
-export class NodeManager {
+export class NodeManager implements NodesApi {
   constructor(private readonly host: NodeHost) {}
 
   private get factory(): NodeFactory {
@@ -100,7 +101,7 @@ export class NodeManager {
   }
 
   /** 通用建节点入口（不插入），形状与工厂一致：`create({ kind: 'text', text: 'Hi' })` */
-  create(spec: Parameters<NodeFactory['create']>[0]): Node {
+  create(spec: NodeSpec): Node {
     return this.factory.create(spec);
   }
 

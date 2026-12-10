@@ -3,15 +3,12 @@
  *
  * 只做一层薄封装：历史栈仍由 `EditorApp` 维护（节点 patch / 主题 / 页面快照三种条目），
  * 这层把「能不能撤销、栈有多深、撤销/重做后通知谁」变成公开 API，插件不必摸私有字段。
+ *
+ * 通知走 `ChangeChannel`：编辑器实例把它接到 `history:changed` 事件上，于是
+ * `editor.Undo.onChange(fn)` 与 `editor.on('history:changed', fn)` 是同一批监听器。
  */
-export interface UndoState {
-  canUndo: boolean;
-  canRedo: boolean;
-  undo: number;
-  redo: number;
-}
-
-export type UndoListener = (state: UndoState) => void;
+import { ChangeChannel } from '../core/changeChannel';
+import type { UndoApi, UndoListener, UndoState } from './contracts';
 
 export interface UndoHost {
   canUndo(): boolean;
@@ -22,10 +19,12 @@ export interface UndoHost {
   clear(): void;
 }
 
-export class UndoManager {
-  private readonly listeners = new Set<UndoListener>();
+export class UndoManager implements UndoApi {
+  private readonly channel: ChangeChannel<UndoState>;
 
-  constructor(private readonly host: UndoHost) {}
+  constructor(private readonly host: UndoHost, channel?: ChangeChannel<UndoState>) {
+    this.channel = channel ?? new ChangeChannel<UndoState>();
+  }
 
   getState(): UndoState {
     const depth = this.host.depth();
@@ -52,15 +51,11 @@ export class UndoManager {
   }
 
   onChange(listener: UndoListener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.channel.subscribe(listener);
   }
 
   /** 宿主在每次历史栈变化后调用（撤销 / 重做 / 新提交 / 清空） */
   notify(): void {
-    const state = this.getState();
-    for (const listener of this.listeners) listener(state);
+    this.channel.emit(this.getState());
   }
 }

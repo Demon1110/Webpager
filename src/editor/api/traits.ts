@@ -7,6 +7,7 @@
  */
 import type { AttrField } from '../style/attrsSchema';
 import { attrFieldsFor, registerTraits, removeTrait } from '../style/attrsSchema';
+import type { TraitsApi } from './contracts';
 
 export interface TraitHost {
   getAttr(nodeId: string, key: string): string | null;
@@ -14,7 +15,7 @@ export interface TraitHost {
   removeAttr(nodeId: string, key: string): boolean;
 }
 
-export class TraitManager {
+export class TraitManager implements TraitsApi {
   constructor(private readonly host: TraitHost) {}
 
   /** 某标签的完整字段列表（含通用字段） */

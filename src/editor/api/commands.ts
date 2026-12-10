@@ -5,13 +5,14 @@
  * `editor.Commands.run('node:delete')`，不用再自己传 editor。
  */
 import type { CommandDefinition, CommandEvent, CommandRegistry, CommandRunResult } from '../core/commands';
+import type { CommandsApi } from './contracts';
 
 export interface CommandsHost<E> {
   registry: CommandRegistry<E>;
   editor: E;
 }
 
-export class CommandsApi<E> {
+export class CommandFacade<E> implements CommandsApi<E> {
   constructor(private readonly host: CommandsHost<E>) {}
 
   has(id: string): boolean {

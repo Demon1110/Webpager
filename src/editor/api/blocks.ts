@@ -5,14 +5,15 @@
  * 片段仍由宿主 `registerLibraryItem` 登记；分类用 `addBlockCategory` 增删。
  *
  * 两个依赖都可注入：组件表决定"基础组件"有哪些，块表持有分类与插件条目。
- * 缺省回落默认实例，只为兼容直接 `new BlockManagerApi()` 的老代码。
+ * 缺省回落默认实例，只为兼容直接 `new BlockFacade()` 的老代码。
  */
 import type { BlockCategory, LibraryItem } from '../fragments/library';
 import { blockManager, type BlockManager } from '../fragments/library';
 import { componentTypes, type ComponentTypeDefinition, type ComponentTypeRegistry } from '../model/components';
 import { componentBlocks } from '../model/defaultComponents';
+import type { BlocksApi } from './contracts';
 
-export class BlockManagerApi {
+export class BlockFacade implements BlocksApi {
   constructor(
     private readonly components: ComponentTypeRegistry = componentTypes,
     private readonly blocks: BlockManager = blockManager

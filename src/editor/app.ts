@@ -2,9 +2,12 @@
  * 编辑器外壳（三栏工作台）：片段库 / 画布 / 检查器。
  * 所有写操作都过 `applyCommand()`；画布是节点树的投影，不反向读 DOM。
  */
-import { BlockManagerApi } from './api/blocks';
+import { BlockFacade } from './api/blocks';
 import { CanvasManager } from './api/canvas';
-import { CommandsApi } from './api/commands';
+import { CommandFacade } from './api/commands';
+import type { BlocksApi, CanvasApi, CommandsApi, DevicesApi, ModalApi, NodesApi } from './api/contracts';
+import { createReadonlyApi, type ReadonlyApi, type ViewMode } from './api/readonlyApi';
+import type { ProjectApi, SelectionApi, StylesApi, ThemeApi, TraitsApi, UndoApi, UndoState } from './api/contracts';
 import { DeviceFacade } from './api/devices';
 import { ModalManager } from './api/modal';
 import { NodeManager } from './api/nodes';
@@ -29,7 +32,9 @@ import type { Store } from './core/store';
 import { resolveEditorConfig, type EditorConfig, type ResolvedEditorConfig } from './core/config';
 import { registerBuiltinEffects as registerBuiltinEffectsInto } from './core/builtinEffects';
 import { EffectPipeline, type CommitMeta, type Granularity } from './core/effects';
+import { ChangeChannel } from './core/changeChannel';
 import { EventBus } from './core/events';
+import { RenderBatch } from './core/renderBatch';
 import { applyHistoryEntry, HistoryStack, type HistoryEntry } from './core/history';
 import { I18n } from './core/i18n';
 import { KeymapRegistry } from './core/keymaps';
@@ -167,6 +172,7 @@ export interface EditorEventMap extends Record<string, unknown[]> {
   'editor:render': [{ pageId: string; selectedId: string | null }];
   'editor:select': [{ id: string | null; previous: string | null; tag: string | null }];
   'editor:change': [CoalescedChange];
+  'history:changed': [UndoState];
   /** 运行模式切换（edit / readonly / preview）：宿主据此换自己的按钮态 */
   'editor:mode': [{ mode: EditorMode; writable: boolean }];
   'editor:destroy': [EditorApp];
@@ -198,30 +204,25 @@ export class EditorApp {
   readonly Pages: PageManager;
   /** 素材库（GrapesJS `Assets` 的对应物）：上传 / 列表 / 删除 / 插入图片 */
   readonly Assets: AssetManager;
-  /** 撤销管理器（GrapesJS `UndoManager`）：状态 / undo / redo / clear / onChange */
-  readonly Undo: UndoManager;
-  /** 选中管理器（GrapesJS `select / getSelected`） */
-  readonly Selection: SelectionManager;
-  /** 画布 / 视口（GrapesJS `Canvas`）：取画布、切设备、量尺寸、重绘 */
-  readonly Canvas: CanvasManager;
-  /** 通用弹窗（GrapesJS `Modal`）：`open({ title, content, actions })` */
-  readonly Modal: ModalManager;
-  /** 站点主题（Global Styles）：按路径读写 + 预设 */
-  readonly Theme: ThemeManager;
-  /** 页面 / 全局样式集（GrapesJS `CssComposer` 的一部分） */
-  readonly Styles: StyleRuleManager;
-  /** Trait 字段注册表 + 节点属性读写 */
-  readonly Traits: TraitManager;
-  /** 节点树读写（GrapesJS `Components` 的树操作） */
-  readonly Nodes: NodeManager;
-  /** 设备 / 预览档（GrapesJS `Devices`） */
-  readonly Devices: DeviceFacade;
-  /** 片段库查询（GrapesJS `Blocks`） */
-  readonly Blocks: BlockManagerApi;
-  /** 工程数据无头导入导出（GrapesJS `getProjectData / loadProjectData`） */
-  readonly Project: ProjectManager;
-  /** 命令门面：`editor.Commands.run(id, args)` 不用自己传 editor */
-  readonly Commands: CommandsApi<EditorApp>;
+  // 12 个门面的类型是**契约接口**（`api/contracts.ts`）而不是实现类：标成 `NodeManager`
+  // 就等于那个 class 每加一个方法都给宿主加承诺；标成 `NodesApi` 则只有写进接口的才算数。
+  // 内部钩子（`Undo.notify` / `Selection.notifyIfChanged` / `Modal.setHost`）走三个私有引用。
+  readonly Undo: UndoApi;                    // 撤销 / 重做 + 栈深
+  readonly Selection: SelectionApi;          // 当前选中
+  readonly Canvas: CanvasApi;                // 画布 / 视口
+  readonly Modal: ModalApi;                  // 通用弹窗
+  readonly Theme: ThemeApi;                  // 站点主题
+  readonly Styles: StylesApi;                // 页面 / 全局样式集
+  readonly Traits: TraitsApi;                // Trait 字段 + 节点属性
+  readonly Nodes: NodesApi;                  // 节点树读写
+  readonly Devices: DevicesApi;              // 设备 / 预览档
+  readonly Blocks: BlocksApi;                // 片段库查询
+  readonly Project: ProjectApi;              // 工程无头导入导出
+  readonly Commands: CommandsApi<EditorApp>; // 命令门面：不用自己传 editor
+  /** 实现类实例：只给宿主内部用（补通知、挂 portal、销毁） */
+  private readonly undoImpl: UndoManager;
+  private readonly selectionImpl: SelectionManager;
+  private readonly modalImpl: ModalManager;
   /** 命令注册表：插件注册动作，界面按 id 调用 */
   readonly commands: CommandRegistry<EditorApp> = new CommandRegistry<EditorApp>();
   /** 快捷键注册表：`'⌘+z, ctrl+z'` 多绑定，handler 可直接写命令 id */
@@ -367,10 +368,10 @@ export class EditorApp {
   private localizing = false;
   /** `withSilent` 的嵌套深度：>0 时提交不入撤销栈 */
   private silentDepth = 0;
-  /** `batch()` 的嵌套深度：>0 时提交只排队重绘 */
-  private batchDepth = 0;
-  /** 批量期间攒下的重绘粒度 */
-  private batchPending: Granularity | null = null;
+  /** 批量重绘合并：`batch()` 期间排队，结束时补一次 */
+  private readonly renderBatch = new RenderBatch((g) => {
+    if (!this.lifecycle.is('destroyed')) (g === 'full' ? this.render() : this.renderCanvas());
+  });
   /** 全局监听的注销函数（window / 文档级），销毁时统一摘掉 */
   private readonly globalListeners: Array<() => void> = [];
   /** 设备表变更订阅的注销函数 */
@@ -495,7 +496,7 @@ export class EditorApp {
       }
     }, this.assetRepo);
     this.Assets.bindPreview((id) => this.assetSrcById(id));
-    this.Undo = new UndoManager({
+    this.undoImpl = new UndoManager({
       canUndo: () => this.history.canUndo,
       canRedo: () => this.history.canRedo,
       depth: () => ({ undo: this.history.undoDepth, redo: this.history.redoDepth }),
@@ -505,8 +506,12 @@ export class EditorApp {
         this.history.clear();
         this.renderHistoryButtons();
       }
-    });
-    this.Selection = new SelectionManager({
+    }, new ChangeChannel<UndoState>({
+      emit: (state) => this.events.emit('history:changed', state),
+      subscribe: (listener) => this.events.on('history:changed', listener)
+    }));
+    this.Undo = this.undoImpl;
+    this.selectionImpl = new SelectionManager({
       get: () => this.selectedId,
       set: (nodeId) => {
         if (nodeId === null) {
@@ -522,7 +527,11 @@ export class EditorApp {
         this.render();
         return true;
       }
-    });
+    }, new ChangeChannel<string | null>({
+      emit: (id) => this.broadcastSelection(id),
+      subscribe: (listener) => this.events.on('editor:select', ({ id }) => listener(id))
+    }));
+    this.Selection = this.selectionImpl;
     // 选中变化播报：读屏用户拿不到描边和工具条，只有这句话能告诉他们「现在选了什么」。
     // 订阅随实例存活即可，销毁时 Selection 一起丢。
     bindSelectionA11y({
@@ -543,8 +552,9 @@ export class EditorApp {
         return { width: Math.round(rect.width), height: Math.round(rect.height) };
       }
     });
-    this.Modal = new ModalManager();
-    this.Modal.setHost(this.portal);
+    this.modalImpl = new ModalManager();
+    this.modalImpl.setHost(this.portal);
+    this.Modal = this.modalImpl;
     this.Theme = new ThemeManager({
       get: () => normalizeTheme(this.project.theme),
       commit: (mutate) => this.commitTheme(mutate),
@@ -627,7 +637,7 @@ export class EditorApp {
       getSelected: () => this.viewportId,
       setSelected: (id) => this.setApiViewport(id)
     });
-    this.Blocks = new BlockManagerApi(this.componentTable, this.blockTable);
+    this.Blocks = new BlockFacade(this.componentTable, this.blockTable);
     this.Project = new ProjectManager({
       current: () => this.project,
       serialize: () => serializeProject(this.project),
@@ -636,7 +646,7 @@ export class EditorApp {
       apply: (project) => this.applyProject(project),
       download: () => ({ blob: downloadProject(this.project), fileName: projectFileName(this.project) })
     });
-    this.Commands = new CommandsApi<EditorApp>({ registry: this.commands, editor: this });
+    this.Commands = new CommandFacade<EditorApp>({ registry: this.commands, editor: this });
     this.Pages = new PageManager({
       getPages: () => this.project.pages,
       getSelectedId: () => this.selectedPageId,
@@ -1326,7 +1336,7 @@ export class EditorApp {
     this.collabLayer = null;
     this.spots.destroy();
     this._floatBarView?.destroy();
-    this.Modal.destroy();
+    this.modalImpl.destroy();
     this.drawerCleanup?.();
     this.portal.remove();
     this.services.dispose();
@@ -1610,7 +1620,7 @@ export class EditorApp {
     this.renderRail();
     this.render();
     this.persist();
-    this.Undo.notify();
+    this.undoImpl.notify();
   }
 
   /** 应用远端命令：不进撤销栈、不再往外发；供 `SyncBridge.apply` 调用 */
@@ -1727,7 +1737,7 @@ export class EditorApp {
     // 导入的工程可能带来新素材：字节在 IndexedDB 里，异步回填后再重画一次
     void this.Assets.hydrate();
     this.render();
-    this.Undo.notify();
+    this.undoImpl.notify();
     return migrated;
   }
 
@@ -1951,7 +1961,7 @@ export class EditorApp {
       renderCanvas: () => this.renderCanvas(),
       broadcastChange: (fact) => this.changes.push(fact),
       notifyHistoryButtons: () => this.renderHistoryButtons(),
-      notifyUndo: () => this.Undo.notify(),
+      notifyUndo: () => this.undoImpl.notify(),
       notifyNodeLifecycle: (pageId, patches) => this.notifyNodeLifecycle(pageId, [...patches]),
       recordHistory: (input) => this.history.recordNodeCommand(input as Parameters<HistoryStack["recordNodeCommand"]>[0]),
       pushSync: (command, pageId) => this.syncBridge?.push(command, pageId),
@@ -2033,39 +2043,34 @@ export class EditorApp {
   }
 
   /**
-   * 批量改动：期间每次提交照常入栈、落盘、广播，但**不重绘**；
-   * 结束时按最高粒度补一次。嵌套调用只在最外层收口。
+   * 批量改动：期间不重绘，结束时补一次；嵌套只在最外层收口。两种语义靠签名区分：
+   * - `batch(fn)`：只合并渲染，里面 10 次提交仍是 **10 步**可撤销（可逐步回退）；
+   * - `batch(label, fn)`：额外把整段折成**一步**历史，适合「粘贴一段 / 套模板」这类操作。
    *
-   * 撤销粒度不变——`batch` 合并的是渲染，不是历史：里面 10 次提交仍是 10 步可撤销。
-   *
-   * ```ts
-   * editor.batch(() => {
-   *   for (const block of blocks) editor.Component.add(block);
-   * });
-   * ```
+   * 折叠只把条目串成一条 `compound`，不存整树快照（成本与操作数相关，与工程大小无关）。
+   * 例：`editor.batch('插入页脚', () => footer.forEach((b) => editor.Nodes.add(b.tag)))`
    */
-  batch<T>(fn: () => T): T {
-    this.batchDepth += 1;
+  batch<T>(fn: () => T): T;
+  batch<T>(label: string, fn: () => T): T;
+  batch<T>(labelOrFn: string | (() => T), maybeFn?: () => T): T {
+    const fn = typeof labelOrFn === 'function' ? labelOrFn : maybeFn;
+    if (!fn) throw new TypeError('editor.batch: 缺少要执行的函数');
+    const label = typeof labelOrFn === 'string' ? labelOrFn : null;
+    // 只有最外层开后事务：内层 label 会被忽略，用户看到的「一步」只能有一个名字
+    const opened = this.renderBatch.enter() && label !== null;
+    if (opened) this.history.beginTransaction(label);
     try {
       return fn();
     } finally {
-      this.batchDepth -= 1;
-      if (this.batchDepth === 0) this.flushBatch();
+      // 历史先收口再重绘：重绘会读撤销按钮态，顺序反了按钮会晚一拍
+      if (opened) this.history.endTransaction();
+      this.renderBatch.leave();
     }
   }
 
-  /** 收口一次排队的重绘：`full` 盖过 `canvas` */
-  private flushBatch(): void {
-    const granularity = this.batchPending;
-    this.batchPending = null;
-    if (!granularity || this.lifecycle.is('destroyed')) return;
-    if (granularity === 'full') this.render();
-    else this.renderCanvas();
-  }
-
-  /** 批量期间的粒度合并：全量一旦出现就保持全量 */
-  private queueRender(granularity: Granularity): void {
-    this.batchPending = this.batchPending === 'full' || granularity === 'full' ? 'full' : 'canvas';
+  /** 只读视图：写方法在类型上不存在，运行时调用也会被警告挡下 */
+  view(mode: ViewMode = 'read'): ReadonlyApi<EditorApp> {
+    return createReadonlyApi(this, mode, (m) => console.warn(`[webpager] ${m}`));
   }
 
   /** 导航与页面级改动：整段快照入栈，撤销同样可逆 */
@@ -2462,37 +2467,31 @@ export class EditorApp {
 
   private render(): void {
     if (this.lifecycle.is('destroyed')) return;
-    if (this.batchDepth > 0) {
-      this.queueRender('full');
+    if (this.renderBatch.active) {
+      this.renderBatch.queue('full');
       return;
     }
-    const previous = this.emittedSelection;
     this.renderCanvas();
     this.renderInspector();
-    if (previous !== this.selectedId) {
-      this.emittedSelection = this.selectedId;
-      const node = this.selectedId ? this.nodeOf(this.selectedId) : null;
-      this.events.emit('editor:select', {
-        id: this.selectedId,
-        previous,
-        tag: node && node.kind === 'element' ? node.tag : null
-      });
-    }
+    this.selectionImpl.notifyIfChanged();
     this.events.emit('editor:render', { pageId: this.selectedPageId, selectedId: this.selectedId });
-    this.Selection.notifyIfChanged();
     // 左栏页面 / 图层树跟画布是同一份状态：结构或选中变化后同步高亮与树形
     if (this.panelTable.getActivePanel()?.id === 'pages') this.renderRail();
   }
 
-  /**
-   * 预览档 → 画布断点标记。
-   * 编辑器不能用媒体查询表达断点隐藏（媒体查询跟浏览器窗口走，不跟画布宽度走），
-   * 所以把当前档写到画布上，由 editor.css 的 `[data-wp-bp] [data-wp-hidden~=档]` 规则生效。
-   * 自适应档不抑制任何内容：设计态要能看到全部节点。
-   */
+  private broadcastSelection(id: string | null): void {
+    const previous = this.emittedSelection;
+    if (previous === id) return;
+    this.emittedSelection = id;
+    const node = id ? this.nodeOf(id) : null;
+    this.events.emit('editor:select', { id, previous, tag: node && node.kind === 'element' ? node.tag : null });
+  }
+
   /**
    * 画布档位 → `data-wp-bp`：档位来自设备管理器，不再靠宽度反查写死的映射表。
    * 只有「带媒体条件」的设备才落档位标记；`auto` / 无媒体条件的设备 = 自适应档。
+   * 编辑器不能用媒体查询表达断点隐藏（媒体查询跟窗口走、不跟画布宽度走），
+   * 所以写进画布由 editor.css 的 `[data-wp-bp] [data-wp-hidden~=档]` 生效。
    */
   private applyViewportBreakpoint(): void {
     this.canvasView.applyBreakpoint();
@@ -2682,8 +2681,8 @@ export class EditorApp {
    */
   private renderCanvas(): void {
     if (this.lifecycle.is('destroyed')) return;
-    if (this.batchDepth > 0) {
-      this.queueRender('canvas');
+    if (this.renderBatch.active) {
+      this.renderBatch.queue('canvas');
       return;
     }
     this.applyBaseCss();

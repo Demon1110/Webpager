@@ -7,18 +7,14 @@
 import type { StyleRule } from '../model/styleSheet';
 import { isValidSelector, ruleIdOf } from '../model/styleSheet';
 import { isKnownCssProp, isValidCssValue } from '../style/cssProps';
+import type { RuleScope, StyleRuleInput, StylesApi } from './contracts';
 
-export type RuleScope = 'page' | 'global';
+export type { RuleScope, StyleRuleInput };
 
 export interface StyleRuleHost {
   pageRules(): StyleRule[];
   globalRules(): StyleRule[];
   commit(label: string, next: { page?: StyleRule[]; global?: StyleRule[] }): void;
-}
-
-export interface StyleRuleInput {
-  selector: string;
-  decls: Record<string, string>;
 }
 
 function cleanDecls(decls: Record<string, string>): Record<string, string> | null {
@@ -32,7 +28,7 @@ function cleanDecls(decls: Record<string, string>): Record<string, string> | nul
   return out;
 }
 
-export class StyleRuleManager {
+export class StyleRuleManager implements StylesApi {
   constructor(private readonly host: StyleRuleHost) {}
 
   list(scope: RuleScope = 'page'): StyleRule[] {

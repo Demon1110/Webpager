@@ -6,6 +6,7 @@
  */
 import type { SiteTheme, ThemePreset } from '../model/theme';
 import { THEME_PRESETS, applyPreset, getPreset, getThemeValue, matchPreset, setThemeValue } from '../model/theme';
+import type { ThemeApi } from './contracts';
 
 export interface ThemeHost {
   get(): SiteTheme;
@@ -13,7 +14,7 @@ export interface ThemeHost {
   reset(): void;
 }
 
-export class ThemeManager {
+export class ThemeManager implements ThemeApi {
   constructor(private readonly host: ThemeHost) {}
 
   /** 当前主题（深拷贝，改它不影响工程） */

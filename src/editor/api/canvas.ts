@@ -4,10 +4,7 @@
  * 本项目没有缩放、没有独立 iframe，画布就是 `#wp-canvas` 这一层 DOM。
  * 这层暴露：取画布节点、重绘、当前预览设备、切设备、量当前画布尺寸。
  */
-export interface CanvasSize {
-  width: number;
-  height: number;
-}
+import type { CanvasApi, CanvasSize } from './contracts';
 
 export interface CanvasHost {
   frame(): HTMLElement | null;
@@ -17,7 +14,7 @@ export interface CanvasHost {
   size(): CanvasSize;
 }
 
-export class CanvasManager {
+export class CanvasManager implements CanvasApi {
   constructor(private readonly host: CanvasHost) {}
 
   getFrame(): HTMLElement | null {

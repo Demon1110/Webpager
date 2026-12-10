@@ -18,7 +18,13 @@ export type HistoryEntry =
   | { kind: 'nav'; before: NavItem[]; after: NavItem[] }
   | { kind: 'pages'; before: Page[]; after: Page[] }
   | { kind: 'theme'; before: SiteTheme; after: SiteTheme }
-  | { kind: 'site'; before: { name: string; site?: SiteMeta }; after: { name: string; site?: SiteMeta } };
+  | { kind: 'site'; before: { name: string; site?: SiteMeta }; after: { name: string; site?: SiteMeta } }
+  /**
+   * 事务折叠：把一段操作合成一步。与 `mergeKey` 的区别是**跨类型**——
+   * 事务里可以先改节点、再改主题、再调页面，撤销时整体回退。
+   * 不存整树快照，所以记忆体成本与操作数成正比，与工程大小无关。
+   */
+  | { kind: 'compound'; label: string; entries: HistoryEntry[] };
 
 /** 一次节点命令的入栈参数 */
 export interface NodeCommandInput {
@@ -36,6 +42,10 @@ export interface NodeCommandInput {
 export class HistoryStack {
   private past: HistoryEntry[] = [];
   private future: HistoryEntry[] = [];
+  /** 事务嵌套深度；>0 时新条目先进 `pending`，不直接入栈 */
+  private txDepth = 0;
+  private pending: HistoryEntry[] | null = null;
+  private pendingLabel = '';
 
   get canUndo(): boolean {
     return this.past.length > 0;
@@ -61,10 +71,55 @@ export class HistoryStack {
   clear(): void {
     this.past = [];
     this.future = [];
+    this.pending = null;
+    this.txDepth = 0;
+    this.pendingLabel = '';
+  }
+
+  /**
+   * 开一个事务：期间的 `record` 全部暂存，`endTransaction` 时折叠成一步。
+   *
+   * 嵌套安全：只有最外层的那次才真正开/合，内层的 `label` 被忽略
+   * （一段操作对外只有一个名字，用最外层调用方给的那个）。
+   */
+  beginTransaction(label: string): void {
+    this.txDepth += 1;
+    if (this.txDepth > 1) return;
+    this.pending = [];
+    this.pendingLabel = label;
+  }
+
+  /**
+   * 结束事务：0 步 → 什么都不记；1 步 → 原样入栈（不包一层 compound，省得栈里多一层壳）；
+   * 多步 → 合并成一条 `compound`。调用方忘了配对也不会漏条目：`undo/redo` 会先收口。
+   */
+  endTransaction(): void {
+    if (this.txDepth === 0) return;
+    this.txDepth -= 1;
+    if (this.txDepth > 0) return;
+    const entries = this.pending ?? [];
+    const label = this.pendingLabel;
+    this.pending = null;
+    this.pendingLabel = '';
+    if (entries.length === 0) return;
+    if (entries.length === 1) {
+      this.record(entries[0]);
+      return;
+    }
+    this.record({ kind: 'compound', label, entries });
+  }
+
+  /** 事务进行到哪一步（调试 / 断言用） */
+  get transactionDepth(): number {
+    return this.txDepth;
   }
 
   /** 记一步并清空重做栈：产生新分支后，原来的「未来」就作废了 */
   record(entry: HistoryEntry): void {
+    if (this.pending) {
+      this.pending.push(entry);
+      return;
+    }
     this.past.push(entry);
     this.future = [];
   }
@@ -75,6 +130,18 @@ export class HistoryStack {
    */
   recordNodeCommand(input: NodeCommandInput): boolean {
     const at = input.at ?? Date.now();
+    // 事务内不按 mergeKey 合并：反正外面会整段折叠，提前合并只会让顺序判断变复杂
+    if (this.pending) {
+      this.pending.push({
+        kind: 'node',
+        pageId: input.pageId,
+        command: input.command,
+        inverse: input.inverse,
+        mergeKey: input.mergeKey,
+        at
+      });
+      return false;
+    }
     const last = this.past.at(-1);
     const canMerge =
       Boolean(input.mergeKey) &&
@@ -103,6 +170,8 @@ export class HistoryStack {
 
   /** 取一步可撤销的操作：条目同时被挪进重做栈（调用方随后自行应用到工程上） */
   undo(): HistoryEntry | null {
+    // 事务没配对收口就先收：宁可多一步，也不能把暂存条目弄丢
+    if (this.txDepth > 0) this.endTransaction();
     const entry = this.past.pop();
     if (!entry) return null;
     this.future.push(entry);
@@ -111,6 +180,7 @@ export class HistoryStack {
 
   /** 取一步可重做的操作：条目同时被挪回撤销栈 */
   redo(): HistoryEntry | null {
+    if (this.txDepth > 0) this.endTransaction();
     const entry = this.future.pop();
     if (!entry) return null;
     this.past.push(entry);
@@ -133,6 +203,13 @@ export function applyHistoryEntry(project: Project, entry: HistoryEntry, directi
       return direction === 'undo'
         ? undoCommand(project, entry.inverse, entry.pageId)
         : applyCommand(project, entry.command, entry.pageId).project;
+    case 'compound': {
+      // 撤销必须倒着走：后一步依赖前一步的中间态
+      const ordered = direction === 'undo' ? [...entry.entries].reverse() : entry.entries;
+      let next = project;
+      for (const inner of ordered) next = applyHistoryEntry(next, inner, direction);
+      return next;
+    }
     case 'nav':
       project.nav = pick(entry);
       return project;

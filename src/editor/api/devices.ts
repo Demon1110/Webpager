@@ -6,6 +6,7 @@
  * 每个设备至少配置 `icon` 或 `label`：有 icon 时顶栏只显示图标，label 用于 aria / title。
  */
 import type { DeviceBreakpoint } from '../model/devices';
+import type { DevicesApi } from './contracts';
 
 export interface DeviceFacadeHost {
   getAll(): DeviceBreakpoint[];
@@ -18,7 +19,7 @@ export interface DeviceFacadeHost {
   setSelected(id: string): boolean;
 }
 
-export class DeviceFacade {
+export class DeviceFacade implements DevicesApi {
   constructor(private readonly host: DeviceFacadeHost) {}
 
   getAll(): DeviceBreakpoint[] {

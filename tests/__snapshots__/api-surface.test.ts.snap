@@ -64,6 +64,7 @@ exports[`plugins 子入口 > 子入口导出与快照一致 1`] = `
 
 exports[`public API > 值导出与快照一致（新增或删除都要显式确认） 1`] = `
 [
+  "API_WRITE_METHODS",
   "AssetRepository",
   "DEFAULT_THEME",
   "EditorApp",
@@ -89,6 +90,7 @@ exports[`public API > 值导出与快照一致（新增或删除都要显式确�
   "createElementNode",
   "createEmptyProject",
   "createPageNode",
+  "createReadonlyApi",
   "createTextNode",
   "decorate",
   "decorateAll",

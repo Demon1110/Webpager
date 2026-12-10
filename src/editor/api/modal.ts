@@ -5,28 +5,10 @@
  * `open({ title, content, actions })`，返回内容容器；支持关闭、替换内容、Esc / 背景点击关闭。
  * `content` 传字符串按 HTML 处理（插件自家内容），传 Node 则原样挂载。
  */
-export interface ModalAction {
-  label: string;
-  tone?: 'primary' | 'danger' | 'ghost';
-  /** 返回 false 可阻止自动关闭 */
-  onClick?: (ctx: ModalContext) => boolean | void;
-}
+import type { ModalAction, ModalApi, ModalContext, ModalOptions } from './contracts';
 
-export interface ModalOptions {
-  title?: string;
-  content?: string | Node;
-  actions?: ModalAction[];
-  /** 点背景 / Esc 是否关闭，默认 true */
-  dismissible?: boolean;
-  onClose?: () => void;
-}
-
-export interface ModalContext {
-  modal: ModalManager;
-  close(): void;
-  setContent(content: string | Node): void;
-  setTitle(title: string): void;
-}
+/** 数据类型定义在 `contracts.ts`（对外承诺面），这里转出去让老导入路径继续可用 */
+export type { ModalAction, ModalContext, ModalOptions };
 
 /**
  * 全局弹窗栈：同页可以挂多个编辑器，各自都能开弹窗。
@@ -35,7 +17,7 @@ export interface ModalContext {
  */
 const modalStack: ModalManager[] = [];
 
-export class ModalManager {
+export class ModalManager implements ModalApi {
   private overlay: HTMLElement | null = null;
   private panelEl: HTMLElement | null = null;
   private bodyEl: HTMLElement | null = null;

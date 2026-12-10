@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorApp } from '../src/editor/app';
+import { RenderBatch } from '../src/editor/core/renderBatch';
 import { createEmptyProject } from '../src/editor/model/project';
 
 const apps: EditorApp[] = [];
@@ -111,5 +112,142 @@ describe('editor.batch', () => {
 
     expect(renders()).toBe(1);
     expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+  });
+});
+/**
+ * `editor.batch(label, fn)`：合并渲染 **+ 折叠历史**。
+ *
+ * 与 `batch(fn)` 的差别只在历史：前者整段是**一步**，后者仍是逐步。
+ * 折叠不存整树快照，只把事务里的条目串成一条 `compound`。
+ */
+describe('editor.batch(label, fn) 历史折叠', () => {
+  it('三次插入折叠成一步，一次撤销全回退', () => {
+    const { app } = mount();
+    const before = app.Undo.getState().undo;
+
+    app.batch('插入三块', () => {
+      app.runCommand('element:insert', 'div');
+      app.runCommand('element:insert', 'section');
+      app.runCommand('element:insert', 'p');
+    });
+
+    expect(app.Undo.getState().undo).toBe(before + 1);
+    expect(app.currentProject().pages[0].root.children).toHaveLength(3);
+
+    app.Undo.undo();
+    expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+    expect(app.Undo.getState().undo).toBe(before);
+  });
+
+  it('跨类型也折得动：节点改动 + 主题改动一次撤销全回退', () => {
+    const { app } = mount();
+    const themeBefore = app.Theme.getValue('colors.primary');
+
+    app.batch('套用一套改动', () => {
+      app.runCommand('element:insert', 'div');
+      app.Theme.set('colors.primary', '#123456');
+    });
+
+    expect(app.Undo.getState().undo).toBe(1);
+    expect(app.Theme.getValue('colors.primary')).toBe('#123456');
+
+    app.Undo.undo();
+    expect(app.Theme.getValue('colors.primary')).toBe(themeBefore);
+    expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+  });
+
+  it('redo 按原顺序重放整段', () => {
+    const { app } = mount();
+    app.batch('两次插入', () => {
+      app.runCommand('element:insert', 'div');
+      app.runCommand('element:insert', 'section');
+    });
+    app.Undo.undo();
+    expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+
+    app.Undo.redo();
+    const children = app.currentProject().pages[0].root.children ?? [];
+    expect(children).toHaveLength(2);
+    expect(children.map((node) => (node.kind === 'element' ? node.tag : ''))).toEqual(['div', 'section']);
+  });
+
+  it('空事务不占一步', () => {
+    const { app } = mount();
+    app.batch('什么都没改', () => undefined);
+    expect(app.Undo.getState().undo).toBe(0);
+  });
+
+  it('嵌套 batch 只折一层，内层 label 被忽略', () => {
+    const { app } = mount();
+    app.batch('外层', () => {
+      app.runCommand('element:insert', 'div');
+      app.batch('内层', () => app.runCommand('element:insert', 'section'));
+    });
+
+    expect(app.Undo.getState().undo).toBe(1);
+    expect(app.currentProject().pages[0].root.children).toHaveLength(2);
+    app.Undo.undo();
+    expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+  });
+
+  it('回调抛错也收口：已做的改动仍是一步可撤销', () => {
+    const { app } = mount();
+    expect(() =>
+      app.batch('半路失败', () => {
+        app.runCommand('element:insert', 'div');
+        throw new Error('插件写崩了');
+      })
+    ).toThrow('插件写崩了');
+
+    expect(app.Undo.getState().undo).toBe(1);
+    app.Undo.undo();
+    expect(app.currentProject().pages[0].root.children).toHaveLength(0);
+  });
+
+  it('带 label 仍是只重绘一次', () => {
+    const { app } = mount();
+    const renders = countCanvasRenders(app);
+    app.batch('批量', () => {
+      app.runCommand('element:insert', 'div');
+      app.runCommand('element:insert', 'section');
+    });
+    expect(renders()).toBe(1);
+  });
+});
+
+/** 重绘合并是纯机制，可以脱离编辑器直接测 */
+describe('RenderBatch', () => {
+  it('只在退到 0 时补一次，且 full 盖过 canvas', () => {
+    const calls: string[] = [];
+    const batch = new RenderBatch((g) => calls.push(g));
+
+    expect(batch.enter()).toBe(true);
+    batch.queue('canvas');
+    expect(batch.enter()).toBe(false);
+    batch.queue('full');
+    batch.leave();
+    expect(calls).toEqual([]);
+    batch.leave();
+
+    expect(calls).toEqual(['full']);
+    expect(batch.active).toBe(false);
+  });
+
+  it('没有排队就不重绘', () => {
+    const calls: string[] = [];
+    const batch = new RenderBatch((g) => calls.push(g));
+    batch.enter();
+    batch.leave();
+    expect(calls).toEqual([]);
+  });
+
+  it('多余的 leave 不会把深度打成负数', () => {
+    const calls: string[] = [];
+    const batch = new RenderBatch((g) => calls.push(g));
+    batch.leave();
+    batch.enter();
+    batch.queue('canvas');
+    batch.leave();
+    expect(calls).toEqual(['canvas']);
   });
 });

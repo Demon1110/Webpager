@@ -7,6 +7,7 @@
  */
 import type { Project } from '../model/types';
 import type { ImportResult } from '../storage/projectIO';
+import type { ProjectApi } from './contracts';
 
 export interface ProjectHost {
   current(): Project;
@@ -17,7 +18,7 @@ export interface ProjectHost {
   download(): { blob: Blob; fileName: string };
 }
 
-export class ProjectManager {
+export class ProjectManager implements ProjectApi {
   constructor(private readonly host: ProjectHost) {}
 
   /** 当前工程（只读快照，外部改它不会写回编辑器） */

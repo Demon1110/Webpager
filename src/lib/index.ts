@@ -51,6 +51,11 @@ export { type StyleControl } from '../editor/style/controls';
 export { type CssField } from '../editor/style/cssProps';
 
 // ---------- 3. 建模工具 ----------
+/**
+ * `NodeManager` 是唯一导出的管理器实现：它是脱离编辑器也能用的建模工具
+ * （`new NodeManager(host)` 就能建树），不是 `editor.Nodes` 的契约——
+ * 契约是 `NodesApi`，见第 3.5 组。
+ */
 export { NodeManager } from '../editor/api/nodes';
 export { NodeFactory, nodeFactory, type ElementSpec, type NodeSpec } from '../editor/model/nodeFactory';
 export {
@@ -70,6 +75,24 @@ export type {
     AnimSpec, AssetMeta,
     Breakpoint, ElementNode, NavItem, Node, NodeId, Page, Project, PropValue, SiteMeta
 } from '../editor/model/types';
+
+// ---------- 3.5 API 契约（`editor.Nodes` 等的类型就是这个，而不是实现类） ----------
+/**
+ * 宿主写「只接收一个 API 子集」的函数时用这些类型：`(nodes: NodesApi) => …`。
+ *
+ * 它们只包含**长期承诺**的方法。实现类上更多的能力不属于契约、随版本可能变动，
+ * 所以宁可让签名窄一点，也不要把 `NodeManager` 这类实现类写进宿主代码。
+ */
+export type {
+    BlocksApi, CanvasApi, CanvasSize, CommandsApi, DevicesApi,
+    ModalAction, ModalApi, ModalContext, ModalOptions,
+    NodesApi, ProjectApi,
+    RuleScope, SelectionApi, SelectionListener, StyleRuleInput, StylesApi,
+    ThemeApi, TraitsApi, UndoApi, UndoListener, UndoState
+} from '../editor/api/contracts';
+export type { ReadonlyApi, ReadonlyNodesApi, ViewMode } from '../editor/api/readonlyApi';
+export { WRITE_METHODS as API_WRITE_METHODS } from '../editor/api/readonlyApi';
+export { createReadonlyApi } from '../editor/api/readonlyApi';
 
 // ---------- 5. 设计模式工具箱（宿主自建扩展时复用） ----------
 export {

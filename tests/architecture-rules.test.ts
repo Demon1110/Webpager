@@ -195,8 +195,11 @@ describe('文件体积预算', () => {
     // 第六轮：外壳骨架 + 档位分段控件 + 档位映射搬进 ui/shellHtml.ts（140 行）－56。
     // 第七轮：画布点击判定搬进 ui/canvasClick.ts（纯函数，73 行）、旧存档两段修复
     // 搬进 storage/legacyRepair.ts（147 行）－73。
-    // 基线 5370 → 4115，累计 −23.4%。
-    'editor/app.ts': 4115,
+    // 第八轮（API 面治理）：契约化一度把注释顶到 4133，靠压注释 + 抽出 RenderBatch
+    // （batchDepth/batchPending/flushBatch/queueRender 四件套）回到 4113。
+    // 预算值取 `split('\n').length`，比 `wc -l` 多 1（末尾换行）。
+    // 基线 5370 → 4113，累计 −23.4%。
+    'editor/app.ts': 4114,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,
@@ -245,5 +248,53 @@ describe('文件体积预算', () => {
       count.html <= APP_UI_METHOD_BASELINE.html && count.bind <= APP_UI_METHOD_BASELINE.bind,
       `app.ts UI 方法回潮：html ${count.html}/${APP_UI_METHOD_BASELINE.html}，bind ${count.bind}/${APP_UI_METHOD_BASELINE.bind}；请搬进 ui/ 下的 View`
     ).toBe(true);
+  });
+});
+/**
+ * API 契约面守护。
+ *
+ * `editor.Nodes` 这类门面的类型必须是 `api/contracts.ts` 里的接口，不能是实现类。
+ * 这条规则不守就会悄悄失效：把字段标回 `NodeManager` 编译一样过，但那一刻起
+ * 那个 class 上每个 public 方法都成了对外承诺，改名/增删都是 semver 破坏。
+ */
+describe('API 契约面', () => {
+  const PAIRS: Array<[file: string, cls: string, iface: string, field: string]> = [
+    ['nodes.ts', 'NodeManager', 'NodesApi', 'Nodes'],
+    ['blocks.ts', 'BlockFacade', 'BlocksApi', 'Blocks'],
+    ['selection.ts', 'SelectionManager', 'SelectionApi', 'Selection'],
+    ['undo.ts', 'UndoManager', 'UndoApi', 'Undo'],
+    ['canvas.ts', 'CanvasManager', 'CanvasApi', 'Canvas'],
+    ['modal.ts', 'ModalManager', 'ModalApi', 'Modal'],
+    ['theme.ts', 'ThemeManager', 'ThemeApi', 'Theme'],
+    ['styles.ts', 'StyleRuleManager', 'StylesApi', 'Styles'],
+    ['traits.ts', 'TraitManager', 'TraitsApi', 'Traits'],
+    ['devices.ts', 'DeviceFacade', 'DevicesApi', 'Devices'],
+    ['project.ts', 'ProjectManager', 'ProjectApi', 'Project'],
+    ['commands.ts', 'CommandFacade', 'CommandsApi', 'Commands']
+  ];
+
+  it('每个门面实现类都 implements 自己的契约接口', () => {
+    const missing = PAIRS.filter(([file, cls, iface]) => {
+      const source = SOURCES[`editor/api/${file}`] ?? '';
+      // 允许泛型形参：`class CommandFacade<E> implements CommandsApi<E>`
+      const declaration = new RegExp(`export class ${cls}(?:<[^>]+>)? implements ${iface}(?:<[^>]+>)?`);
+      return !declaration.test(source);
+    }).map(([file, cls]) => `editor/api/${file}: ${cls}`);
+    expect(missing).toEqual([]);
+  });
+
+  it('app.ts 的门面字段标注的是契约，而不是实现类', () => {
+    const app = SOURCES['editor/app.ts'];
+    const wrong = PAIRS.filter(([, cls, iface, field]) => {
+      if (app.includes(`readonly ${field}: ${cls}`)) return true;
+      return !app.includes(`readonly ${field}: ${iface}`);
+    }).map(([, , , field]) => `readonly ${field}`);
+    expect(wrong, '字段标成实现类 = 那个 class 的每个方法都成了对外承诺').toEqual([]);
+  });
+
+  it('契约层是纯类型：contracts.ts 不产生运行时代码', () => {
+    const source = SOURCES['editor/api/contracts.ts'] ?? '';
+    expect(source).not.toBe('');
+    expect(source).not.toMatch(/^export (class|const|let|var|function)\b/m);
   });
 });
