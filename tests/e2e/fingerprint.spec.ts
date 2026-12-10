@@ -121,6 +121,35 @@ test.describe('几何指纹', () => {
     expect(text).not.toMatch(/偏差 [0-9]{3}/);
   });
 
+  test('「样式」面板写的规则在测量文档里也生效（fixed 不再把整页顶偏）', async ({ page }) => {
+    // 2026-12-10 的回归：测量文档只注入了 base / fragments / utilities 三份 CSS，
+    // 页面级覆盖类（`inlineStyle` 落成的 `.wp-page .wp-n-<id>`）整条缺席 →
+    // 画布按 fixed 脱离文档流，导出侧却按 static 排，后面每个节点都偏（实测单点 1212px）。
+    await page.click('#wp-paste');
+    await page.fill('#wp-paste-name', '定位探针');
+    await page.fill('#wp-paste-html', '<section><p>固定定位探针</p><p>下面这段跟着错位</p></section>');
+    await page.click('#wp-paste-insert');
+
+    const p = page.locator('#wp-canvas p[data-wp-id]').last();
+    await p.click();
+    for (const [prop, value] of [
+      ['position', 'fixed'],
+      ['top', '100px'],
+      ['right', '20px']
+    ]) {
+      await page.fill('#wp-css-prop', prop);
+      await page.fill('#wp-css-value', value);
+      await page.click('#wp-css-add');
+    }
+
+    await page.click('#wp-fingerprint');
+    const drawer = page.locator('.wp-drawer');
+    await expect(drawer).toContainText('≤1px 占比', { timeout: 30_000 });
+    const text = (await drawer.innerText()).replace(/\s+/g, ' ');
+    expect(text).toContain('漂移 0');
+    expect(text).not.toMatch(/偏差 [0-9]{3}/);
+  });
+
   test('测量文档里不跑用户的 customHead / customBody 脚本', async ({ page }) => {
     // 一次测量要开 4 个视口的 iframe、每个都塞一份完整导出文档，
     // 用户写的 `<script>alert(1)</script>` 就会弹 4 次。脚本还可能改写 DOM 让测量点错位，

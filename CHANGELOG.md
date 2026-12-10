@@ -72,6 +72,12 @@
 
 ### 修复
 
+- **设了 `position: fixed` 后导出报 `E-GEOMETRY`（一串几百上千 px 的偏差）**：几何指纹的测量文档只注入了
+  `base` / `fragments` / `utilities` 三份 CSS，漏了页面级的覆盖类——「样式」面板写进 `inlineStyle`
+  的 `position / padding / width` 在测量文档里整条不存在。于是画布按 `fixed` 脱离文档流、
+  导出侧仍按 `static` 排版，后面每个节点都被顶偏（单条 fixed 实测最大 1212px、一次上百处）。
+  测量文档现在按 `exportProject()` 的同一套口径生成 `buildOverrideCss(overrides, hiddens)` +
+  全局 / 页面样式集的通用规则并注入，断点隐藏也跟着落成媒体查询。
 - **自定义 HTML Body 里的脚本在导出时连弹好几次**：几何指纹的测量文档是整份导出文档的副本，
   而一次测量要按视口各开一个 iframe（默认 4 档），于是 `<script>alert(1)</script>` 被执行 4 次；
   脚本若改写 DOM，测量点还会错位，报出一堆假偏差。测量 iframe 现在带

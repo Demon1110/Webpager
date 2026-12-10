@@ -3,8 +3,9 @@
  * 在隐藏 iframe 里测量，与画布侧矩形对比，按 ≤1px / 1–4px / >4px 三档给状态。
  * 坐标统一以页面根元素左上角为原点，避免画布与 iframe 的容器偏移影响结果。
  */
-import type { AssetMeta, Project } from '../model/types';
-import { renderDocument, type RenderContext } from '../render/renderNode';
+import type { AssetMeta, Breakpoint, Page, Project } from '../model/types';
+import { genericRulesCss, nodeRuleDeclMap, rulesToCss } from '../model/styleSheet';
+import { buildOverrideCss, renderDocument, type RenderContext } from '../render/renderNode';
 
 export type GeometryStatus = 'match' | 'near' | 'drift';
 
@@ -182,6 +183,42 @@ export interface FingerprintResult {
 }
 
 /**
+ * 测量文档的渲染上下文：与 `exportProject()` 同一套口径，只把 `mode` 留成 `editor`。
+ *
+ * `mode` 必须是 `editor`——测量靠 `data-wp-id` 把导出侧矩形对回画布节点；
+ * 其余（覆盖类、断点隐藏、页面样式集规则）都按导出算，否则量的是另一套排版。
+ */
+function pageRenderContext(
+  page: Page,
+  options: FingerprintOptions,
+  overrides: Map<string, string[]>,
+  hiddens: Map<string, Breakpoint[]>
+): RenderContext {
+  return {
+    mode: 'editor',
+    nav: options.project.nav,
+    assets: options.project.assets,
+    overrides,
+    hiddens,
+    theme: options.project.theme,
+    site: options.project.site,
+    resolveAssetSrc: options.resolveAssetSrc,
+    ruleDecls: nodeRuleDeclMap(page.styles, options.project.globalStyles)
+  };
+}
+
+/** 页面级 CSS：覆盖类 + 断点隐藏媒体查询 + 全局 / 页面样式集里的通用规则（等价于导出时的 css/site.css） */
+function siteCssOf(page: Page, overrides: Map<string, string[]>, hiddens: Map<string, Breakpoint[]>, project: Project): string {
+  return [
+    buildOverrideCss(overrides, hiddens),
+    rulesToCss(project.globalStyles),
+    genericRulesCss(page.styles)
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
  * 采集指纹。每次测量临时把画布宽度对齐到目标视口，测完还原。
  * iframe 不可用（如 file:// 打开）或超时则返回空列表并给出跳过原因。
  */
@@ -199,6 +236,12 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
   const previousWidth = canvas.style.width;
   const previousMaxWidth = canvas.style.maxWidth;
   const previousBreakpoint = canvas.dataset.wpBp;
+  // 覆盖类声明 / 断点隐藏：渲染测量文档时一并收集，再拼成页面级 CSS 注进去。
+  // 少了这一层，「样式」面板写进 `inlineStyle` 的规则（position / padding / width …）
+  // 在测量文档里整条不存在——画布按 fixed 排版、导出按 static 排版，一条 fixed 就能
+  // 把后面整页的测量点全顶偏（实测单节点差 1212px，一次报出上百处偏差）。
+  const overrides = new Map<string, string[]>();
+  const hiddens = new Map<string, Breakpoint[]>();
   const viewports = (options.viewports?.length ? options.viewports : [...DEFAULT_VIEWPORTS])
     .filter((width) => Number.isFinite(width) && width > 0)
     .sort((a, b) => a - b)
@@ -227,15 +270,9 @@ export async function collectFingerprint(options: FingerprintOptions): Promise<F
       const canvasRects = rectsOf(canvas, canvasOrigin);
       if (!canvasRects.size) continue;
 
-      const html = renderDocument(page, {
-        mode: 'editor',
-        nav: project.nav,
-        assets: project.assets,
-        resolveAssetSrc: options.resolveAssetSrc,
-        overrides: new Map()
-      } as RenderContext).replace(
+      const html = renderDocument(page, pageRenderContext(page, options, overrides, hiddens)).replace(
         '</head>',
-        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}html{overflow:hidden;scrollbar-width:none}html::-webkit-scrollbar{display:none}</style></head>`
+        `<style>${baseCss}\n${fragmentsCss}\n${utilitiesCss}\n${siteCssOf(page, overrides, hiddens, project)}</style>\n<style>.wp-page{width:${viewport}px;max-width:none}html{overflow:hidden;scrollbar-width:none}html::-webkit-scrollbar{display:none}</style></head>`
       );
 
       // 高度对齐窗口：`100vh` 在画布里就是窗口高，iframe 给同一把尺子；

@@ -15,6 +15,7 @@
 | 宽度 / 断点档 | `canvas.style.width` + `data-wp-bp` | iframe 宽度 = 视口宽 | 只切宽度不切档位 → `md:grid-cols-3` 在 375 下仍三列，偏差等于列宽（2026-12-09 修过） |
 | 图片 | `resolveAssetSrc` 给的 object URL | 同一个 `resolveAssetSrc` | 不给 → 文档里是 `assets/<文件名>`，srcdoc 取不到 → 破图、`height:auto` 塌 0，父级整片缩小，实测假偏差 770px |
 | 高度（`vh`） | 浏览器窗口高 | iframe 高度 = `window.innerHeight` | `100vh` / `min-h-screen` 段落量出来差一整屏 |
+| 页面级 CSS | 画布 `<style>` 里的覆盖类 / 样式集规则 | 同源的 `buildOverrideCss` + `rulesToCss` + `genericRulesCss` | 缺一层 → 「样式」面板写的 `position / padding / width` 在测量文档里整条不存在；单条 `fixed` 就能让画布脱离文档流、导出仍按 static 排，后面每个节点都偏（实测 1212px、一次上百处，2026-12-10 修过） |
 
 ## 两个坑
 
