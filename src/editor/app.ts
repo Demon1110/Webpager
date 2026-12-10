@@ -108,7 +108,7 @@ import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/at
 import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
-import { bindText, soleTextChild, textHtml, type TextHost } from './ui/inspector-sections/text';
+import { bindText, canStartText, soleTextChild, textHtml, type TextHost } from './ui/inspector-sections/text';
 import { imagePickerHtml } from './ui/imagePicker';
 import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
 import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
@@ -3550,9 +3550,15 @@ export class EditorApp {
   }
 
   private commitTextNode(nodeId: string, textId: string, value: string): void {
+    // textId 为空 = 这个空节点还没有文本子节点（双击空白 p / h1 / span 起字），提交时补一个
+    const fresh = textId ? null : this.Nodes.create({ kind: 'text', text: value });
     this.updateNode(
       nodeId,
       (clone) => {
+        if (fresh) {
+          clone.children = [...(clone.children ?? []), { kind: 'text', id: fresh.id, text: value }];
+          return;
+        }
         const child = clone.children?.find((item) => item.id === textId);
         if (child && child.kind === 'text') child.text = value;
       },
@@ -3574,11 +3580,11 @@ export class EditorApp {
       return null;
     }
     const child = soleTextChild(node);
-    if (!child) {
-      this.toast('这个节点不是纯文字（含标签或结构），在右侧「文字」面板里改');
-      return null;
-    }
-    return child ? { textId: child.id, text: child.text } : null;
+    if (child) return { textId: child.id, text: child.text };
+    // 空节点（还没有任何子节点）且标签本来就承文字：返回空 textId，提交时补建文本节点
+    if (canStartText(node)) return { textId: '', text: '' };
+    this.toast('这个节点不是纯文字（含标签或结构），在右侧「文字」面板里改');
+    return null;
   }
 
   /** 检查器页签栏：页面设置与元素设置分开，避免选中元素后看不到样式面板 */

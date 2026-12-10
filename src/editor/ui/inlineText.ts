@@ -4,14 +4,19 @@
  * 为什么是双击不是单击：单击已经是「选中 + 拖动起点」，改成单击就编辑会把拖拽、
  * 多选、悬浮工具条定位一起废掉；双击在页面编辑器里也是通行约定。
  *
- * 只对「一个文本子节点」的节点开放。模型里文本节点是**一个字符串**，没有 `<br>`：
- * 含 `<br>` 或嵌套标签的（Tailwind 片段里的标题就是这样）强行就地改会丢结构，
- * 所以那些走右侧「文字」面板。这里只负责 DOM 与键盘，能不能改由宿主判定。
+ * 只对「一个文本子节点」的节点开放，外加「还是空的、但标签本来就承文字」的那种
+ * （空 `p` / `h1` / `span` / `button` 双击就该能写字，提交时补一个文本子节点）。
+ * 模型里文本节点是**一个字符串**，没有 `<br>`：含 `<br>` 或嵌套标签的（Tailwind 片段里的标题
+ * 就是这样）强行就地改会丢结构，所以那些走右侧「文字」面板。这里只负责 DOM 与键盘，
+ * 能不能改由宿主判定。
  */
 
 export interface InlineTextHost {
   canvas: HTMLElement;
-  /** 双击命中某个节点：能就地改就返回它的文本子节点，不能返回 null（原因由宿主提示） */
+  /**
+   * 双击命中某个节点：能就地改就返回它的文本子节点，不能返回 null（原因由宿主提示）。
+   * `textId` 为空串表示这个节点还没有文本子节点，提交时才建。
+   */
   resolve(nodeId: string): { textId: string; text: string } | null;
   /** 提交：入撤销栈（和检查器里的「文字」段同一套入口） */
   commit(nodeId: string, textId: string, value: string): void;
@@ -36,7 +41,12 @@ interface Session {
 
 /** 换行与不换行空格统一成普通空格：文本模型里没有换行这回事 */
 function normalize(text: string): string {
-  return text.replace(/\s*\n\s*/g, ' ').replace(/\u00a0/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return text
+    .replace(/\u200b/g, '') // 起字用的零宽占位，别写进模型
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 function escapeId(id: string): string {
@@ -92,6 +102,11 @@ export function bindInlineText(host: InlineTextHost): () => void {
     if (!current) return;
     const value = normalize(current.el.textContent ?? '');
     if (!value) {
+      // 本来就是空节点、也没写进东西：不算「清空」，别弹提示
+      if (!current.original) {
+        resync(current);
+        return;
+      }
       // 清空后元素会塌成 0 高，连点都点不中，等于把这个块弄丢了
       if (current.atoms.length) resync(current);
       else current.el.textContent = current.original;
@@ -127,8 +142,21 @@ export function bindInlineText(host: InlineTextHost): () => void {
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'false');
     el.classList.add(EDIT_CLASS);
+    // 只有图标、没有文字的节点里浏览器放不下光标（全是 contenteditable=false 的原子），
+    // 塞一个零宽空格当落点；提交前 normalize 会把它去掉，不留进模型。
+    const blank = hasOwnText(el) ? null : el.appendChild(el.ownerDocument.createTextNode('\u200b'));
     el.focus({ preventScroll: true });
-    caretAt(el, event.clientX, event.clientY);
+    if (blank) {
+      const doc = el.ownerDocument;
+      const selection = doc.getSelection();
+      const range = doc.createRange();
+      range.setStart(blank, 1);
+      range.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    } else {
+      caretAt(el, event.clientX, event.clientY);
+    }
 
     el.addEventListener(
       'keydown',

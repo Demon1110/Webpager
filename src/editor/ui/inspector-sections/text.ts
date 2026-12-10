@@ -41,12 +41,67 @@ export function soleTextChild(node: ElementNode): { id: string; text: string } |
   return { id: texts[0].id, text: texts[0].text };
 }
 
+/**
+ * 能不能给这个节点「从零起字」：标签本身承文字，且现有子节点里没有文字
+ * （只有内联原子——图标 / 图片——也就当空节点，补的文字接在它们后面）。
+ *
+ * 容器类（div / section / ul / table / nav …）不在名单里：它们的空节点带「拖内容到这里」，
+ * 双击应该继续当容器用，别一不小心变成一段文字。
+ */
+const TEXT_TAGS = new Set([
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'span',
+  'a',
+  'button',
+  'label',
+  'strong',
+  'em',
+  'b',
+  'i',
+  'u',
+  's',
+  'small',
+  'code',
+  'mark',
+  'sub',
+  'sup',
+  'time',
+  'abbr',
+  'cite',
+  'q',
+  'blockquote',
+  'figcaption',
+  'li',
+  'dt',
+  'dd',
+  'td',
+  'th',
+  'caption',
+  'summary',
+  'pre'
+]);
+
+/** 空元素（没有文字子节点）且标签允许承文字：双击可以开一次「从零写字」 */
+export function canStartText(node: ElementNode): boolean {
+  if (!TEXT_TAGS.has(node.tag.toLowerCase())) return false;
+  return (node.children ?? []).every((child) => child.kind === 'element' && INLINE_ATOMS.has(child.tag));
+}
+
 export function textHtml(host: TextHost): string {
   const child = soleTextChild(host.node);
-  if (!child) return '';
+  // 空节点也给出输入框：textId 留空表示「提交时新建文本节点」，与双击画布起字同一套
+  if (!child && !canStartText(host.node)) return '';
+  const textId = child ? child.id : '';
+  const hint = child ? '也可以直接双击画布上的这段文字改：Enter 提交，Esc 放弃。' : '直接在这里写，提交后就是这段元素的文字。';
   return `<details class="wp-section" open><summary>${host.t('section.text')}</summary><div class="wp-section-body">
-    <textarea class="wp-textarea" rows="3" data-text-node="${child.id}">${escapeHtml(child.text)}</textarea>
-    <span class="wp-empty-hint">${host.t('也可以直接双击画布上的这段文字改：Enter 提交，Esc 放弃。')}</span>
+    <textarea class="wp-textarea" rows="3" data-text-node="${textId}" aria-label="${host.t('文字内容')}">${escapeHtml(child?.text ?? '')}</textarea>
+    <span class="wp-empty-hint">${host.t(hint)}</span>
   </div></details>`;
 }
 

@@ -165,3 +165,97 @@ test.describe('画布内就地改字', () => {
     await expect(page.locator('.wp-toast')).toHaveCount(0);
   });
 });
+
+test.describe('空节点双击直接起字', () => {
+  /** 插件是懒加载的，等它的面板出来再插节点（命令此时才注册） */
+  async function bootEmpty(page: Page, tag: string): Promise<void> {
+    await page.goto('/');
+    await page.waitForSelector('#wp-canvas');
+    await page.waitForFunction(() => !!(window as any).__wpEditor?.runCommand);
+    // 先等左栏出现「任意元素」这一格再切：切早了面板还没注册，切不动
+    await page.waitForSelector('[data-panel-tab="elements"]');
+    await page.evaluate(() => (window as any).__wpEditor.setActivePanel('elements'));
+    await page.waitForSelector('[data-panel-custom="elements"]');
+    await page.evaluate((t) => (window as any).__wpEditor.runCommand('elements:insert', { tag: t }), tag);
+  }
+
+  // p / h2 / span / button 这些插进来就是空节点，双击就该能写，而不是弹「不是纯文字」
+  for (const tag of ['p', 'h2', 'button']) {
+    test(`空 <${tag}> 双击进编辑，提交后长出文本子节点`, async ({ page }) => {
+      await bootEmpty(page, tag);
+      const el = page.locator(`#wp-canvas .wp-page > ${tag}[data-wp-empty]`).first();
+      await expect(el, '空节点先有可点尺寸').toHaveCount(1);
+
+      await el.dblclick();
+      await expect(el).toHaveAttribute('contenteditable', 'true');
+      await page.keyboard.type('工具栏');
+      await page.keyboard.press('Enter');
+
+      await expect(el).toContainText('工具栏');
+      await expect(el).not.toHaveAttribute('contenteditable', 'true');
+      // 有了文字，占位（`[data-wp-empty]:empty` 的虚线 + 最小高度）就该退场；模型里也确实多了一个文本子节点
+      const box = await el.evaluate((node) => ({
+        empty: node.matches(':empty'),
+        minHeight: getComputedStyle(node).minHeight
+      }));
+      expect(box.empty, '节点不再是空节点').toBe(false);
+      expect(box.minHeight, '占位最小高度应该失效').not.toBe('25.6px');
+      const kids = await page.evaluate((t) => {
+        const node = (window as any).__wpEditor.Nodes.get(
+          document.querySelector<HTMLElement>(`#wp-canvas .wp-page > ${t}[data-wp-id]`)!.dataset.wpId!
+        );
+        return (node.children ?? []).map((child: any) => (child.kind === 'text' ? `#${child.text}` : child.tag));
+      }, tag);
+      expect(kids).toEqual(['#工具栏']);
+    });
+  }
+
+  test('右侧面板里也能给空节点起字（textId 为空时提交新建）', async ({ page }) => {
+    await bootEmpty(page, 'p');
+    const area = page.locator('#wp-inspector [data-text-node]');
+    await expect(area).toHaveCount(1);
+    await area.fill('面板里写的');
+    await area.blur();
+
+    await expect(page.locator('#wp-canvas .wp-page > p')).toContainText('面板里写的');
+  });
+
+  test('只有图标的空标题：双击写字，文字接在图标后面', async ({ page }) => {
+    await page.route('https://api.iconify.design/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/collection')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ prefix: 'mdi', total: 1, uncategorized: ['home'] })
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ width: 24, height: 24, icons: { home: { body: '<path d="M0 0" />' } } })
+      });
+    });
+
+    await bootEmpty(page, 'h2');
+    const h2 = page.locator('#wp-canvas .wp-page > h2[data-wp-id]').first();
+    await h2.click();
+    await page.evaluate(() => (window as any).__wpEditor.runCommand('icons:insert', { id: 'mdi:home' }));
+    await expect(h2.locator('svg')).toHaveCount(1);
+
+    await h2.dblclick({ position: { x: 60, y: 12 } });
+    await expect(h2).toHaveAttribute('contenteditable', 'true');
+    await page.keyboard.type('首页');
+    await page.keyboard.press('Enter');
+
+    const kids = await page.evaluate(() => {
+      const node = (window as any).__wpEditor.Nodes.get(
+        document.querySelector<HTMLElement>('#wp-canvas .wp-page > h2[data-wp-id]')!.dataset.wpId!
+      );
+      return (node.children ?? []).map((child: any) => (child.kind === 'text' ? `#${child.text}` : child.tag));
+    });
+    expect(kids).toEqual(['svg', '#首页']);
+    await expect(h2.locator('svg')).toHaveCount(1);
+  });
+});
