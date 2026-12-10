@@ -136,6 +136,10 @@ test.describe('图标库', () => {
     expect(info.tag).toBe('svg');
     expect(info.count).toBe(1); // 拖完不会再被 click 补一个
     expect(info.ancestors).toContain(targetId);
+
+    // 图标只写节点，不进素材库（尤其不能留下一条内容为空的记录）
+    const assets = await page.evaluate(() => (window as any).__wpEditor.Assets.list().length);
+    expect(assets).toBe(0);
   });
 
   test('面板重绘（切走再切回）后过滤词与结果都还在', async ({ page }) => {

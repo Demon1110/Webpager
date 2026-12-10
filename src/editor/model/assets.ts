@@ -79,13 +79,17 @@ export class AssetManager {
    */
   async add(imported: ImportedAsset): Promise<AssetAddResult> {
     const meta: AssetMeta = { ...imported.meta, createdAt: imported.meta.createdAt ?? new Date().toISOString() };
-    if (!imported.blob || !this.repository) {
-      return { asset: this.register(meta, imported.blob), deduped: false, url: null };
+    // 零字节又没外链地址 = 一张永远显示不出来的空图：入库只会在面板里留个空白瓦片，
+    // 在画布上留个破图标。宁可当场失败，也不要它悄悄进工程。
+    const blob = imported.blob && imported.blob.size > 0 ? imported.blob : null;
+    if (!blob && !meta.sourceUrl) throw new Error('素材内容为空：没有可用的图片字节');
+    if (!blob || !this.repository) {
+      return { asset: this.register(meta, blob), deduped: false, url: null };
     }
 
     const result = await this.repository.ingest({
       id: meta.id,
-      blob: imported.blob,
+      blob,
       mime: meta.mime,
       fileName: meta.fileName
     });
@@ -121,6 +125,9 @@ export class AssetManager {
    */
   async addUrl(raw: string, options: { probe?: boolean } = {}): Promise<AssetAddResult> {
     const url = raw.trim();
+    if (!url) throw new Error('链接为空：先粘贴一个图片地址');
+    // data URI 不是「远端素材」：它没有地址可回源，存进工程只会把 JSON 撑大，缩略图也画不出来
+    if (/^data:/i.test(url)) throw new Error('data: 开头的内联数据不能当链接素材，请上传文件或填 http(s) 地址');
     const existing = this.list().find((asset) => asset.sourceUrl === url);
     if (existing) {
       this.host.notify('这个链接已在素材库');

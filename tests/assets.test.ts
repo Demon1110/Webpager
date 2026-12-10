@@ -110,6 +110,23 @@ describe('AssetManager', () => {
     expect(assets.a.fileName).toBe('a.webp');
     expect(mgr.update('missing', { alt: 'x' })).toBe(false);
   });
+
+  it('零字节文件不入库：面板里不留空白瓦片', async () => {
+    const { assets, host } = fakeHost();
+    const mgr = new AssetManager(host);
+    await expect(mgr.add({ meta: meta('empty'), blob: new Blob([], { type: 'image/webp' }) })).rejects.toThrow(/空/);
+    expect(assets).toEqual({});
+    // 没有字节但有外链地址的仍然可以入库（纯链接素材）
+    const linked = await mgr.add({ meta: meta('remote', { sourceUrl: 'https://cdn.test/r.webp' }), blob: null });
+    expect(linked.asset.id).toBe('remote');
+  });
+
+  it('data: 内联数据不能当链接素材', async () => {
+    const { assets, host } = fakeHost();
+    const mgr = new AssetManager(host);
+    await expect(mgr.addUrl('data:image/svg+xml;charset=utf-8,%3Csvg%3E')).rejects.toThrow(/内联/);
+    expect(assets).toEqual({});
+  });
 });
 
 describe('素材库与编辑器接线', () => {

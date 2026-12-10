@@ -124,6 +124,9 @@ export function createIconPanel(options: IconPanelOptions): IconPanelHandle {
         const img = document.createElement('img');
         img.src = client.dataUri(icon, { size: PREVIEW_SIZE });
         img.alt = '';
+        // 预览是 data URI：允许浏览器原生拖动会拖出一个「图片文件」，
+        // 落在画布/素材区就可能被当成一张空素材。拖动由下面的指针手势接管。
+        img.draggable = false;
         img.decoding = 'async';
         img.loading = 'lazy';
         button.append(img);

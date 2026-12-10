@@ -123,7 +123,7 @@ const STYLES = `
 }
 .wp-icons-item:hover { border-color: var(--wp-primary); background: #fff; }
 .wp-icons-item:focus-visible { outline: 2px solid var(--wp-ring); outline-offset: 1px; }
-.wp-icons-item img { width: 18px; height: 18px; display: block; pointer-events: none; }
+.wp-icons-item img { width: 18px; height: 18px; display: block; pointer-events: none; -webkit-user-drag: none; user-select: none; }
 .wp-icons[data-busy="true"] .wp-icons-grid { opacity: .55; pointer-events: none; }
 .wp-icons-more { width: 100%; justify-content: center; font-size: 11.5px; }
 .wp-icons-more[hidden] { display: none; }

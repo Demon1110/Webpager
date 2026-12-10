@@ -433,6 +433,8 @@ describe('图标插件（面板 + 插入）', () => {
     expect(pane.querySelector<HTMLElement>('.wp-icons-status')?.textContent).toContain('命中 2 个');
 
     const first = pane.querySelector<HTMLElement>('.wp-icons-item[data-icon="mdi:home"]')!;
+    // 预览图不能被浏览器原生拖动：那会把 data URI 当「图片文件」拖出去，落点侧可能当成一张空素材
+    expect(first.querySelector('img')?.draggable).toBe(false);
     first.click();
     await vi.waitFor(() => {
       expect(app.Nodes.getElements().some((node) => node.tag === 'svg')).toBe(true);
