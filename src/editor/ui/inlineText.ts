@@ -17,6 +17,8 @@ export interface InlineTextHost {
   commit(nodeId: string, textId: string, value: string): void;
   /** 文字被清空：不提交，提示一句 */
   onEmpty?: () => void;
+  /** 就地改字期间动过 DOM（含图标这类内联原子）：收尾时按模型重画一次，别让 DOM 与模型分叉 */
+  refresh?: () => void;
 }
 
 const EDIT_CLASS = 'wp-inline-edit';
@@ -26,6 +28,8 @@ interface Session {
   nodeId: string;
   textId: string;
   original: string;
+  /** 元素里夹着的内联原子（图标 / 图片）：编辑期间锁住，收尾时按模型重画 */
+  atoms: Element[];
   /** 一次编辑一个 controller：收尾时一次性摘掉所有监听 */
   abort: AbortController;
 }
@@ -56,6 +60,13 @@ function caretAt(el: HTMLElement, x: number, y: number): void {
   selection.addRange(all);
 }
 
+const ATOM_TAG = /^(svg|img)$/i;
+
+/** 元素自己带着一段文字（不靠子元素）：用来判断双击图标时该不该顺着父级改字 */
+function hasOwnText(el: HTMLElement): boolean {
+  return [...el.childNodes].some((child) => child.nodeType === 3 && !!child.textContent?.trim());
+}
+
 export function bindInlineText(host: InlineTextHost): () => void {
   let session: Session | null = null;
 
@@ -67,7 +78,13 @@ export function bindInlineText(host: InlineTextHost): () => void {
     current.el.removeAttribute('contenteditable');
     current.el.classList.remove(EDIT_CLASS);
     current.el.removeAttribute('spellcheck');
+    for (const atom of current.atoms) atom.removeAttribute('contenteditable');
     return current;
+  };
+
+  /** 夹着图标的元素不能直接 `textContent = …`（会把图标一起抹掉），交回宿主重画 */
+  const resync = (current: Session): void => {
+    if (current.atoms.length) host.refresh?.();
   };
 
   const commit = (): void => {
@@ -76,24 +93,36 @@ export function bindInlineText(host: InlineTextHost): () => void {
     const value = normalize(current.el.textContent ?? '');
     if (!value) {
       // 清空后元素会塌成 0 高，连点都点不中，等于把这个块弄丢了
-      current.el.textContent = current.original;
+      if (current.atoms.length) resync(current);
+      else current.el.textContent = current.original;
       host.onEmpty?.();
       return;
     }
-    if (value === current.original) return;
+    // 没改字也可能动过 DOM（比如把图标一起删了）：重画一次，模型是唯一真身
+    if (value === current.original) {
+      resync(current);
+      return;
+    }
     host.commit(current.nodeId, current.textId, value);
   };
 
   const cancel = (): void => {
     const current = teardown();
     if (!current) return;
-    current.el.textContent = current.original;
+    if (current.atoms.length) resync(current);
+    else current.el.textContent = current.original;
   };
 
   const start = (el: HTMLElement, info: { textId: string; text: string }, event: MouseEvent): void => {
     const abort = new AbortController();
     const { signal } = abort;
-    session = { el, nodeId: el.dataset.wpId!, textId: info.textId, original: info.text, abort };
+    session = { el, nodeId: el.dataset.wpId!, textId: info.textId, original: info.text, atoms: [], abort };
+
+    // 夹在文字里的图标 / 图片锁成原子对象：光标进不去、不会被拆成半截，
+    // 退格越过它只是把它从 DOM 里删掉（收尾时按模型重画，图标还会回来）。
+    const atoms = [...el.children];
+    for (const atom of atoms) atom.setAttribute('contenteditable', 'false');
+    session.atoms = atoms;
 
     el.setAttribute('contenteditable', 'true');
     el.setAttribute('spellcheck', 'false');
@@ -146,9 +175,17 @@ export function bindInlineText(host: InlineTextHost): () => void {
   };
 
   const onDblClick = (event: MouseEvent): void => {
-    const hit = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-wp-id]');
-    const nodeId = hit?.dataset.wpId;
-    if (!hit || !nodeId) return;
+    let hit = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-wp-id]');
+    const nodeId0 = hit?.dataset.wpId;
+    if (!hit || !nodeId0) return;
+    if (ATOM_TAG.test(hit.tagName)) {
+      // 点的是夹在文字里的图标：改的应该是旁边那段文字；图标单独躺着就什么都别做
+      const parent = hit.parentElement?.closest<HTMLElement>('[data-wp-id]') ?? null;
+      if (!parent || !hasOwnText(parent)) return;
+      hit = parent;
+    }
+    const nodeId = hit.dataset.wpId;
+    if (!nodeId) return;
     // 正在编辑时双击 = 选词，不上手
     if (session?.el === hit) {
       event.preventDefault();

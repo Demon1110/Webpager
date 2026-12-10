@@ -79,4 +79,89 @@ test.describe('画布内就地改字', () => {
     await expect(page.locator('.wp-toast').last()).toContainText(/纯文字|面板/);
     await expect(h2).not.toHaveAttribute('contenteditable', 'true');
   });
+
+  test('文字里插了图标，这段文字仍然能就地改，图标还在', async ({ page }) => {
+    await page.route('https://api.iconify.design/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/collection')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ prefix: 'mdi', total: 1, uncategorized: ['home'] })
+        });
+        return;
+      }
+      const names = (url.searchParams.get('icons') ?? '').split(',').filter(Boolean);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          width: 24,
+          height: 24,
+          icons: Object.fromEntries(names.map((name) => [name, { body: '<path d="M0 0" />' }]))
+        })
+      });
+    });
+
+    await boot(page);
+    await paste(page, '<section><h1>标题文字</h1></section>');
+    const h1 = page.locator('#wp-canvas h1[data-wp-id]').last();
+    await expect(h1).toHaveCount(1);
+
+    // 选中这段标题，把图标插进它里面（svg 成为 h1 的子节点）
+    await h1.click();
+    await page.evaluate(() => (window as any).__wpEditor.runCommand('icons:insert', { id: 'mdi:home' }));
+    await expect(h1.locator('svg')).toHaveCount(1);
+
+    // 双击标题文字（不是双击图标本身）仍然进编辑态
+    await h1.dblclick({ position: { x: 12, y: 12 } });
+    await expect(h1).toHaveAttribute('contenteditable', 'true');
+    // 图标在编辑期间是原子对象，光标进不去
+    await expect(h1.locator('svg')).toHaveAttribute('contenteditable', 'false');
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('改过的标题');
+    await page.keyboard.press('Enter');
+
+    await expect(page.locator('#wp-canvas h1')).toContainText('改过的标题');
+    // 提交后图标还在，节点结构没被文本覆盖掉
+    const info = await page.evaluate(() => {
+      const app = (window as any).__wpEditor;
+      const el = document.querySelector<HTMLElement>('#wp-canvas h1[data-wp-id]')!;
+      const node = app.Nodes.get(el.dataset.wpId!);
+      return {
+        tags: (node.children ?? []).map((child: any) => (child.kind === 'text' ? `#${child.text}` : child.tag)),
+        domSvgs: el.querySelectorAll('svg').length
+      };
+    });
+    expect(info.domSvgs).toBe(1);
+    expect(info.tags.filter((tag: string) => tag === 'svg')).toHaveLength(1);
+  });
+
+  test('双击图标不弹误导提示（图标单独躺着时什么都不做）', async ({ page }) => {
+    await page.route('https://api.iconify.design/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/collection')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ prefix: 'mdi', total: 1, uncategorized: ['home'] })
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ width: 24, height: 24, icons: { home: { body: '<path d="M0 0" />' } } })
+      });
+    });
+
+    await boot(page);
+    await page.evaluate(() => (window as any).__wpEditor.runCommand('icons:insert', { id: 'mdi:home' }));
+    const svg = page.locator('#wp-canvas svg').last();
+    await expect(svg).toHaveCount(1);
+    // 选区重绘会把这个 svg 换掉，Playwright 的 dblclick 会一直等元素稳定，直接派事件
+    await svg.evaluate((el) => el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 2, clientY: 2 })));
+    await page.waitForTimeout(300);
+    await expect(page.locator('.wp-toast')).toHaveCount(0);
+  });
 });

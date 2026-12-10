@@ -1848,7 +1848,7 @@ export class EditorApp {
       canvas: this.canvas,
       resolve: (nodeId) => this.inlineTextTarget(nodeId),
       commit: (nodeId, textId, value) => this.commitTextNode(nodeId, textId, value),
-      onEmpty: () => this.toast('文字不能留空，已还原')
+      onEmpty: () => this.toast('文字不能留空，已还原'), refresh: () => this.renderCanvas()
     });
 
     // 三组文件输入（工程 JSON / 单图 / 批量素材）整套交给 `ui/fileIntakes.ts`

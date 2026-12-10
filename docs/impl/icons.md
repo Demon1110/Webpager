@@ -176,5 +176,8 @@ pluginsOpts: {
 - **不碰素材库**：点击和拖拽都只写 `<svg>` 节点，不产生 `assetId`、不写 IndexedDB 素材库。
   瓦片预览图也禁掉浏览器原生拖拽（`draggable=false` + `-webkit-user-drag:none`）：预览是 data URI，
   允许原生拖动就等于让浏览器把一串内联数据当「图片文件」拖出去。
+- **图标可以和文字共处一个节点**：`<h1>标题<svg/></h1>` 这种节点里仍然只有一段文字，图标是内联原子。
+  就地改字（`ui/inlineText.ts`）与检查器「文字」段都按这个口径判定（`soleTextChild` 允许 `svg` / `img` 旁挂），
+  编辑期间图标被设成 `contenteditable="false"`，收尾按模型重画；`<br>` 仍不算原子（文本模型没有换行）。
 - 一个集合的名字表整份放内存（mdi 含别名约 1.3 万条字符串），过滤是纯数组 `includes`，不做索引；
   真要更大的集合（十万级）再加前缀索引。

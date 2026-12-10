@@ -270,6 +270,26 @@ describe('文字段', () => {
     expect(textHtml(textHost(two))).toBe('');
   });
 
+  it('文字里夹着图标（内联原子）仍然算纯文字', () => {
+    const withIcon = node({
+      children: [
+        { id: 't1', kind: 'text', text: '标题' },
+        node({ id: 's1', tag: 'svg', children: null })
+      ]
+    });
+    expect(soleTextChild(withIcon)).toEqual({ id: 't1', text: '标题' });
+    expect(textHtml(textHost(withIcon))).toContain('data-text-node="t1"');
+
+    // 换行不是原子：文本模型放不下换行，硬改会吃掉结构
+    const withBr = node({
+      children: [
+        { id: 't1', kind: 'text', text: '第一行' },
+        node({ id: 'b1', tag: 'br', children: null })
+      ]
+    });
+    expect(soleTextChild(withBr)).toBeNull();
+  });
+
   it('输入只预览，change 才入撤销栈', () => {
     const target = node({ children: [{ id: 't1', kind: 'text', text: '旧' }] });
     const host = textHost(target);
