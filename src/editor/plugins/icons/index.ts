@@ -31,6 +31,7 @@ import { toSvgBody } from './svg';
 export interface IconsPluginOptions {
   /** 左栏面板名（也可用于 i18n 覆盖） */
   label?: string;
+  icon?: string;
   /** 面板在左栏图标条里的顺序；缺省排在「素材库」之后 */
   order?: number;
   /** Iconify 服务地址；指向自建代理时同时建议给 `fetchImpl` */
@@ -306,6 +307,7 @@ export const iconsPlugin = definePlugin<EditorApp, IconsPluginOptions>({
             order: 12,
             button: {
               label: options.label ?? '图标',
+              icon: options.icon ?? ICON_GLYPH,
               title: '从 Iconify 搜索并插入 SVG 图标',
               buttonClass: 'wp-btn',
               onClick: () => open()
