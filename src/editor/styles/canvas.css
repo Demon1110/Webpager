@@ -160,6 +160,12 @@
     color: var(--wp-color-text, #111827);
     font-size: var(--wp-body-size, 16px);
     line-height: var(--wp-body-leading, 1.5);
+    /* 给画布自己造一层包含块：`position: fixed` 的子元素默认相对**视口**定位，
+       于是设了 fixed 的元素会飞出画布、贴到整个编辑器窗口的右上角。
+       一个零位移的 transform 就让它相对这页纸定位，编辑页才是所见即所得；
+       顺带也让画布成为层叠上下文，页面里 z-index 再大也盖不住编辑器自己的 UI。
+       （产物 HTML 里没有这一层，fixed 仍然相对浏览器视口——这是「一页纸」与「真站点」的固有差别） */
+    transform: translateZ(0);
   }
 
   .wp-canvas [data-wp-id]:hover {

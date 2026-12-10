@@ -200,3 +200,56 @@ test.describe('渲染与销毁', () => {
     expect(await page.locator('.wp-portal').count()).toBe(0);
   });
 });
+
+test.describe('画布的定位包含块', () => {
+  test('position: fixed 的元素相对画布定位，不会飞到整页右上角', async ({ page }) => {
+    await boot(page);
+
+    // 先造一块有盒子、点得中的内容（空 section 量不到高度，选不中）
+    await page.click('#wp-paste');
+    await page.fill('#wp-paste-name', '定位探针');
+    await page.fill('#wp-paste-html', '<section><p>固定定位探针</p></section>');
+    await page.click('#wp-paste-insert');
+
+    // 用右侧「样式」面板的自定义属性入口设 fixed（和用户实际走的是同一条写入路径）
+    const target = page.locator('#wp-canvas p[data-wp-id]').last();
+    await target.click();
+    const id = (await target.getAttribute('data-wp-id'))!;
+    for (const [prop, value] of [
+      ['position', 'fixed'],
+      ['top', '100px'],
+      ['right', '20px'],
+      ['width', '40px'],
+      ['height', '40px']
+    ]) {
+      await page.fill('#wp-css-prop', prop);
+      await page.fill('#wp-css-value', value);
+      await page.click('#wp-css-add');
+    }
+    await expect
+      .poll(() => page.evaluate((nodeId) => {
+        const el = document.querySelector<HTMLElement>(`#wp-canvas [data-wp-id="${nodeId}"]`);
+        return el ? getComputedStyle(el).position : 'missing';
+      }, id))
+      .toBe('fixed');
+
+    const geo = await page.evaluate((nodeId) => {
+      const canvas = document.querySelector<HTMLElement>('#wp-canvas')!;
+      const el = document.querySelector<HTMLElement>(`#wp-canvas [data-wp-id="${nodeId}"]`)!;
+      const c = canvas.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return {
+        canvasTop: c.top,
+        canvasRight: c.right,
+        top: r.top,
+        right: r.right,
+        windowWidth: window.innerWidth
+      };
+    }, id);
+
+    // 贴的是画布的右上角（画布内 100px / 20px），不是浏览器窗口的右上角
+    expect(Math.abs(geo.top - (geo.canvasTop + 100))).toBeLessThan(2);
+    expect(Math.abs(geo.right - (geo.canvasRight - 20))).toBeLessThan(2);
+    expect(geo.right).toBeLessThan(geo.windowWidth - 100);
+  });
+});
