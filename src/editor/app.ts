@@ -122,6 +122,8 @@ import { showDrawer, showToast } from './ui/overlays';
 import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
 import { PagesView } from './ui/pages';
 import { PagesPanelView } from './ui/pagesPanel';
+import { nudgeLayer } from './ui/layerDrag';
+import { createLayerOrderPort } from './ui/layerOrder';
 import { PanelManager, type PanelButton, type RailPanel, type RailPanelInput } from './ui/panels';
 import { panelSectionHtml } from './ui/panelSection';
 import { openPasteDialog } from './ui/pasteDialog';
