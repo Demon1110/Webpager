@@ -4,7 +4,7 @@
 稳定面只有 `@demon1110/webpager`、`@demon1110/webpager/collab`、`@demon1110/webpager/ai`、`@demon1110/webpager/plugins`、`@demon1110/webpager/react`、`@demon1110/webpager/vue`、`@demon1110/webpager/element`、
 `@demon1110/webpager/locales/*`、`@demon1110/webpager/style.css` 八个入口的导出；`EditorApp` 的私有字段与 `src/editor/**` 的内部模块随时可动。
 
-## [Unreleased]
+## [0.3.2] - 2026-12-10
 
 ### 修复
 
