@@ -4,7 +4,7 @@ name: Release
 #
 #   1. prepare  只算版本号并改工作区（不做任何提交）：
 #               `scripts/bump-version.mjs` 同时改 package.json / package-lock.json（两处）/
-#               CHANGELOG 的 `[未发布]` 标题；tag 已存在就拒绝，避免撞号。
+#               CHANGELOG 的待发布标题（`[Unreleased]` / `[未发布]` 都认）；tag 已存在就拒绝，避免撞号。
 #   2. checks   在**新版本号**上跑全量门禁：`npm run verify`（类型 + 单测 + build:lib +
 #               check:pack）再跑一遍真浏览器 e2e（Chromium）。
 #   3. publish  `npm pack` 出 tarball，`npm publish`（可关）。走 **Trusted Publisher**：
@@ -24,7 +24,8 @@ name: Release
 # 万一 OIDC 那条路出问题：触发时勾 `use_token`，会退回用 `NPM_TOKEN` secret 发布（需要
 # 一个带 bypass 2FA 的 granular token）。这是逃生门，不是常规路径。
 #
-# 发版前人工要做的一件事：在 CHANGELOG.md 顶部留一节 `## [未发布]`（脚本拒绝无变更说明的发布）。
+# 发版前人工要做的一件事：在 CHANGELOG.md 顶部留一节 `## [Unreleased]`（写成 `## [未发布]` 也认）。
+# 万一忘了，脚本会在顶部补一节占位、把流水线放过去，别让它就这么发出去。
 
 on:
   workflow_dispatch:

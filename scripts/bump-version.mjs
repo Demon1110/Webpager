@@ -9,8 +9,10 @@
  * 1. `package.json` 的 `version`（构建期 `__WP_VERSION__` 从这里注入）；
  * 2. `package-lock.json` 的两处版本（根 `version` 与 `packages[""]` 的 `version`，
  *    漏掉后者 `npm ci` 会报 lock 与 package 不一致）；
- * 3. `CHANGELOG.md` 的 `## [未发布]` 段标题（改成 `## [x.y.z] - 日期`）。
- *    没有 `[未发布]` 段时：新版本号已有独立标题就放过，否则报错——发版必须有人写过变更日志。
+ * 3. `CHANGELOG.md` 的待发布段标题（改成 `## [x.y.z] - 日期`）。
+ *    标题写法放宽：`[Unreleased]` / `[未发布]` / `[待发布]`、带不带方括号、带不带日期都认；
+ *    新版本号已有独立标题就放过。两者都没有时补一节占位（加 `--strict-changelog` 才报错），
+ *    避免因为标题换了种写法就把整条发布流水线卡死。
  *
  * 语义提醒：本项目 `0.x` 阶段 `minor` 即破坏点，`--bump minor` 会跳一位并归零修订号。
  */
@@ -59,14 +61,35 @@ const next = explicit ?? nextVersion(current, bump);
 
 if (next === current) throw new Error(`新版本与当前版本相同：${current}`);
 
-// 已存在的 tag 一律拒绝：撞号会让「发布」指向另一份代码
-try {
-  const existing = execFileSync('git', ['tag', '-l', `v${next}`], { cwd: root, encoding: 'utf8' }).trim();
-  if (existing) throw new Error(`tag v${next} 已存在，拒绝覆盖；请改用更大的版本号`);
-} catch (error) {
-  // git 不可用（比如在无 git 的环境里跑脚本）只提示，不阻断
-  if (error instanceof Error && error.message.includes('tag v')) throw error;
+// 已存在的 tag 一律拒绝：撞号会让「发布」指向另一份代码。
+// 先看本地 tag；本地没有再去远端问一次（CI 是浅克隆，本地往往没有 tag，只查本地等于没查）。
+function tagExists(tag) {
+  try {
+    if (
+      execFileSync('git', ['tag', '-l', tag], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim()
+    )
+      return true;
+  } catch {
+    // git 不可用就跳过这一路
+  }
+  try {
+    const remote = execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    return remote.length > 0;
+  } catch {
+    // 没网 / 没 origin：只当查不到，不阻断
+    return false;
+  }
 }
+
+if (tagExists(`v${next}`)) throw new Error(`tag v${next} 已存在，拒绝覆盖；请改用更大的版本号`);
 
 console.log(`[version] ${current} → ${next}${explicit ? '（指定）' : `（${bump}）`}`);
 
@@ -79,16 +102,70 @@ if (lock.packages?.['']) lock.packages[''].version = next;
 
 // CHANGELOG
 let changelog = readFileSync(changelogPath, 'utf8');
-const today = new Date().toISOString().slice(0, 10);
-if (/^## \[未发布\]$/m.test(changelog)) {
-  changelog = changelog.replace(/^## \[未发布\]$/m, `## [${next}] - ${today}`);
-  console.log(`[version] CHANGELOG：[未发布] → [${next}] - ${today}`);
-} else if (new RegExp(`^## \\[${next.replace(/\./g, '\\.')}\\]`, 'm').test(changelog)) {
+// CI 跑在 UTC，凌晨发版会算成前一天；仓库讲的是北京时间
+const today = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+}).format(new Date());
+const strictChangelog = args.includes('--strict-changelog');
+
+// 标题写法放宽到「人怎么顺手怎么写的都认」：
+// [Unreleased] / [未发布] / [待发布] / 未发布 / [0.3.2] / v0.3.2，日期可有可无，连接符 - – — 都行
+const BRACKET = /^##[ \t]+\[([^\]]+)\](?:[ \t]*[-–—][ \t]*(\d{4}[-/]\d{1,2}[-/]\d{1,2}))?[ \t]*$/;
+const PLAIN_VERSION = /^##[ \t]+v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:[ \t]*[-–—][ \t]*(\d{4}[-/]\d{1,2}[-/]\d{1,2}))?[ \t]*$/;
+const BARE_PENDING = /^##[ \t]+(unreleased|未发布|待发布|尚未发布)[ \t]*$/i;
+const PENDING = /^(unreleased|未发布|待发布|尚未发布)$/i;
+const normalize = (name) => name.trim().replace(/^v(?=\d)/i, '');
+
+function headingOf(line) {
+  const bracket = BRACKET.exec(line);
+  if (bracket) return { name: normalize(bracket[1]), date: bracket[2] ?? null };
+  const plain = PLAIN_VERSION.exec(line);
+  if (plain) return { name: normalize(plain[1]), date: plain[2] ?? null };
+  const bare = BARE_PENDING.exec(line);
+  if (bare) return { name: bare[1], date: null };
+  return null;
+}
+
+const eol = changelog.includes('\r\n') ? '\r\n' : '\n';
+const lines = changelog.split(eol);
+let pendingIndex = -1;
+let hasTarget = false;
+let firstReleaseIndex = -1;
+for (let i = 0; i < lines.length; i += 1) {
+  const heading = headingOf(lines[i]);
+  if (!heading) continue;
+  if (PENDING.test(heading.name)) {
+    if (pendingIndex < 0) pendingIndex = i;
+  } else {
+    if (heading.name === next) hasTarget = true;
+    if (firstReleaseIndex < 0) firstReleaseIndex = i;
+  }
+}
+
+const targetHeading = `## [${next}] - ${today}`;
+if (hasTarget) {
   console.log(`[version] CHANGELOG：已有 [${next}] 段，跳过`);
-} else {
+} else if (pendingIndex >= 0) {
+  console.log(`[version] CHANGELOG：${lines[pendingIndex].trim()} → ${targetHeading}`);
+  lines[pendingIndex] = targetHeading;
+  changelog = lines.join(eol);
+} else if (strictChangelog) {
   throw new Error(
-    `CHANGELOG.md 里既没有 [未发布] 段、也没有 [${next}] 段。发版必须留下变更说明：` +
-      `先加一节 "## [未发布]"，或直接写 "## [${next}] - ${today}"，再重跑。`
+    `CHANGELOG.md 里既没有待发布段（[Unreleased] / [未发布] / [待发布]），也没有 [${next}] 段。` +
+      `严格模式下拒绝发版：先补一节变更说明，或直接写 "${targetHeading}" 再重跑。`
+  );
+} else {
+  // 容忍：就地补一节占位，人再补内容。标题的写法与 CONVENTION 一致，占位条目一眼能搜到。
+  const section = [targetHeading, '', `- 发版脚本补建：本节缺少变更说明，请补充后提交。`, ''];
+  if (firstReleaseIndex >= 0) lines.splice(firstReleaseIndex, 0, ...section);
+  else lines.push('', ...section);
+  changelog = lines.join(eol);
+  console.warn(
+    `[version] CHANGELOG：既没待发布段也没 [${next}] 段，已在顶部补一节占位——记得把变更说明写进去` +
+      `（想改回硬失败就加 --strict-changelog）`
   );
 }
 
