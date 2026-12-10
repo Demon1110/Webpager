@@ -93,6 +93,12 @@
 
 ### 修复
 
+- **插件传进来的 SVG 图标不显示（宽高 0）**：图标尺寸全靠 `.wp-icon` 这个类，而插件给的是
+  裸 `<svg viewBox>`——没有类、又没有固有宽高，进了 flex/grid 按钮就被压成 0×0。新增
+  `util/iconSvg.ts` 的 `ensureIconSvg()`：补 `wp-icon` 类（已有 class 就合并）、缺 `width/height`
+  时补 `1em`（宿主没加载编辑器 CSS 也不塌）、纯填色图标打 `data-wp-fill` 免得被
+  `.wp-icon` 的 `fill: none` 清空。插槽按钮、面板按钮、左栏 tab 三处统一走它。
+  顺带修了面板按钮把图标 `escapeHtml` 掉、直接把 `<svg>` 当文字显示的老 bug。
 - **`iconsPlugin` 的 `icon` 选项只作用在顶栏按钮**：左栏图标条的 tab 还写死内置字形，
   改完看着「一点没变」。现在一个 `icon` 同时管两处（本来就是同一个图标，没必要分两个选项），
   空串按「没给」处理、回落到内置字形，不再出现「传 `''` 按钮只剩文字」。

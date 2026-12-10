@@ -502,5 +502,14 @@
     stroke-width: 1.75;
     stroke-linecap: round;
     stroke-linejoin: round;
+    /* 图标多半出现在 flex / grid 按钮里，别被挤扁 */
+    flex: none;
+  }
+
+  /* 填色图标（只给 fill、没给 stroke）：上面那条把 fill 清成 none，这里放行原色。
+     由 `ensureIconSvg()` 自动打 `data-wp-fill`，插件不用关心。 */
+  .wp-icon[data-wp-fill] {
+    fill: currentColor;
+    stroke: none;
   }
 }

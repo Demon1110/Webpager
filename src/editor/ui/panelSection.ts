@@ -10,6 +10,7 @@
  * 容易写错的细节可以脱离编辑器实例单测。
  */
 import { escapeAttr, escapeHtml } from '../util/escape';
+import { ensureIconSvg } from '../util/iconSvg';
 import type { PanelRenderContext, RailPanel } from './panels';
 
 export interface PanelSectionInput {
@@ -38,7 +39,7 @@ export function panelSectionHtml(input: PanelSectionInput): string {
         panel.id
       )}::${escapeAttr(button.id)}" aria-pressed="${active}" title="${escapeAttr(button.title ?? button.label)}"${
         attrs ? ` ${attrs}` : ''
-      }>${button.icon ? `<span aria-hidden="true">${escapeHtml(button.icon)}</span>` : ''}${escapeHtml(
+      }>${button.icon ? `<span aria-hidden="true">${ensureIconSvg(button.icon)}</span>` : ''}${escapeHtml(
         t(button.label)
       )}</button>`;
     })

@@ -12,6 +12,8 @@
  * 以后新增插槽不需要改这里。
  */
 
+import { ensureIconSvg } from '../util/iconSvg';
+
 export type SlotName = 'header' | 'inspector-tab' | 'rail-group' | 'float-bar' | 'float-menu' | (string & {});
 
 export interface SlotContext<E> {
@@ -125,7 +127,8 @@ export class SlotRegistry<E> {
         let inner = '';
         if (item.button) {
           const label = item.button.label?.trim() ?? '';
-          const icon = item.button.icon?.trim() ?? '';
+          // 插件给的是裸 `<svg>`，补 `wp-icon` 类与固有尺寸，否则按钮里会被压成 0×0
+          const icon = ensureIconSvg(item.button.icon?.trim() ?? '');
           if (!label && !icon) return '';
           // 只有「纯图标」按钮才需要 aria-label：有可见文字时让内容自己当名称，
           // 这样插件改写 textContent（如统计按钮的「统计 3·2改」）才不会和 aria-label 打架
@@ -208,3 +211,4 @@ const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 const escapeAttr = escapeHtml;
+

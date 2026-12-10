@@ -13,6 +13,7 @@
  */
 import type { AssetMeta } from '../model/types';
 import { escapeAttr, escapeHtml } from '../util/escape';
+import { ensureIconSvg } from '../util/iconSvg';
 import type { RailPanel } from './panels';
 
 /** 结构上等价于 `fragments/library` 的 `LibraryItem`，只取视图用到的字段 */
@@ -135,7 +136,7 @@ export class RailView {
           panel.id
         )}" aria-selected="${active}" aria-controls="wp-frag-list" tabindex="${active ? '0' : '-1'}" aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}">
           <span class="wp-rail-tab-ico" aria-hidden="true">${
-            panel.icon ? panel.icon : `<span class="wp-rail-tab-dot">${escapeHtml(label.slice(0, 1))}</span>`
+            panel.icon ? ensureIconSvg(panel.icon) : `<span class="wp-rail-tab-dot">${escapeHtml(label.slice(0, 1))}</span>`
           }</span>
           <span class="wp-rail-tab-tip" role="tooltip">${escapeHtml(label)}</span>
         </button>`;
