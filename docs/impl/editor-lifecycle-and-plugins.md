@@ -269,9 +269,12 @@ localStorage['webpager.plugins.history'] = {
 - `onDestroy` 里 `removePanel('elements')`，面板随插件启停
 
 插进去的是空节点（零高度既看不见也放不进东西）。这件事不在插件里补高度，而是渲染层统一处理：
-编辑态的 `renderNode` 给「能接收子节点」的元素加 `data-wp-drop="1"`，`styles/canvas.css` 对
-`[data-wp-drop]:empty` 给最小高度 + 虚线 + `::before` 提示；有子节点后 `:empty` 失效，提示自动消失。
-不写进模型、不进导出——导出走 `mode: 'export'`，压根不加这个属性。
+编辑态的 `renderNode` 分两档打标记——能接收子节点的元素挂 `data-wp-drop="1"`，其余空元素挂
+`data-wp-empty="1"`（`SIZED_TAGS` 白名单里的 `input` / `textarea` / `select` / `video` / `hr` 等本来
+就有固有尺寸，不打标记）。`styles/canvas.css` 对 `[data-wp-drop]:empty` 给最小高度 + 虚线 +
+`::before` 提示，对 `[data-wp-empty]:empty` 给一块 1.6em 的可点区域；行内元素临时变 `inline-block`，
+空 `img` 给 96×64 灰底方块，空 `button` 给最小宽度。有内容后 `:empty` 失效，占位自动消失。
+两档都只是编辑期装饰：不写进模型、不进导出——导出走 `mode: 'export'`，压根不加这些属性。
 
 `src/editor/plugins/notes.ts` 的 `init` 里也用 `addStyles('notes', …)` 给「结构」页签与片段库分组各加一条自己的样式，说明插件可以自带外观而不必改核心 CSS。
 

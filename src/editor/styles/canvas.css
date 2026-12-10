@@ -213,16 +213,15 @@
     background: rgba(13, 148, 136, 0.24);
   }
 
-  /* 空容器占位：插进来的元素是空节点，零高度既看不见也放不进东西。
-     渲染层只给「可接收子节点」的元素挂 data-wp-drop（编辑态），这里对仍然为空的那几个
-     给最小高度 + 虚线 + 一行提示；有子节点后 `:empty` 失效，样式自动消失。
-     已经用行内 height 定过高度的（样式面板写进去的）不插手——min-height 会盖掉小高度，
-     那条路要的是所见即所得，不是占位。
+  /* 空节点占位：插进来的元素是空节点，零高度既看不见也点不到（更别说拖或双击）。
+     渲染层分两档挂标记（只在编辑态）：
+     - data-wp-drop：能接收子节点的容器 → 最小高度 + 虚线 + 一行提示
+     - data-wp-empty：其余元素（p / h1 / a / span / img …）→ 只撑出一块可点的区域
+     有子节点后 `:empty` 失效，样式自动消失。已经用行内 height 定过高度的（样式面板
+     写进去的）不插手——min-height 会盖掉小高度，那条路要的是所见即所得，不是占位。
      纯编辑期装饰：不写进模型、不进导出，也不影响选中框（outline 不占位）。 */
   .wp-canvas [data-wp-drop]:empty:not([style*='height']) {
     min-height: 72px;
-    outline: 1px dashed var(--wp-border-strong, #cbd5e1);
-    outline-offset: -1px;
   }
 
   .wp-canvas [data-wp-drop]:empty:not([style*='height'])::before {
@@ -238,10 +237,41 @@
     user-select: none;
   }
 
-  /* 选中/悬停时空容器让位给正常的选择框，别两套虚线叠在一起 */
-  .wp-canvas [data-wp-drop]:empty:not([style*='height']):hover,
-  .wp-canvas [data-wp-drop]:empty:not([style*='height']).wp-is-selected {
-    outline-color: transparent;
+  /* 非容器：给一个行高左右的可点区域，不加文字提示（不然满页都是字） */
+  .wp-canvas [data-wp-empty]:empty:not([style*='height']) {
+    min-height: 1.6em;
+  }
+
+  /* 行内元素撑不出高度：空的时候临时变行内块，才有可点的盒子 */
+  .wp-canvas :is(a, span, strong, em, b, i, u, s, small, label, code, mark, sub, sup, time, abbr)[data-wp-empty]:empty:not([style*='height']) {
+    display: inline-block;
+    min-width: 2.5em;
+    vertical-align: middle;
+  }
+
+  /* 空按钮只有左右内边距，宽度会缩成十几像素，给个能点住的宽度 */
+  .wp-canvas button[data-wp-empty]:empty:not([style*='height']) {
+    min-width: 3em;
+  }
+
+  /* 图：src 为空时浏览器给的是 0×0（带 alt 才有一行字），给个方块占位。
+     显式给宽高：preflight 里 img 是 display:block + height:auto，光设 min-* 会被撑满整行。 */
+  .wp-canvas img[data-wp-empty]:empty:not([style*='height']) {
+    display: inline-block;
+    width: 96px;
+    height: 64px;
+    background: var(--wp-muted, #f2f4f7);
+  }
+
+  /* 占位虚线：悬停 / 选中时让位给正常的选择框，别两套边框叠在一起。
+     整段选择器包进 :where()，特异性压到 (0,1,0)——否则这一串 :empty/:not 会把
+     `.wp-canvas .wp-selected` 的实线框盖掉。 */
+  .wp-canvas :where(
+    [data-wp-drop]:empty:not([style*='height']),
+    [data-wp-empty]:empty:not([style*='height'])
+  ) {
+    outline: 1px dashed var(--wp-border-strong, #cbd5e1);
+    outline-offset: -1px;
   }
 
   .wp-canvas-empty {

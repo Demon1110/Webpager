@@ -57,3 +57,45 @@ test('非法标签名被拦下，不产生节点', async ({ page }) => {
   await pane.locator('[data-element-insert]').click();
   await expect.poll(() => page.locator('#wp-canvas .wp-page > [data-wp-id]').count()).toBe(0);
 });
+
+test('每个标签插进去都有可点的尺寸，且点得到（不再 0×0）', async ({ page }) => {
+  await boot(page);
+  const tags = await page.evaluate(() => {
+    const app = (window as any).__wpEditor;
+    const pane = document.querySelector('[data-panel-custom="elements"]')!;
+    const ids = [...pane.querySelectorAll<HTMLElement>('[data-element]')].map((el) => el.dataset.element!);
+    const result: Array<{ tag: string; w: number; h: number; marker: string }> = [];
+    for (const tag of ids) {
+      app.runCommand('elements:insert', { tag });
+      const el = document.querySelector<HTMLElement>(`#wp-canvas .wp-page > ${tag}[data-wp-id]`);
+      if (!el) {
+        result.push({ tag, w: -1, h: -1, marker: 'missing' });
+        continue;
+      }
+      const box = el.getBoundingClientRect();
+      const marker = el.hasAttribute('data-wp-drop') ? 'drop' : el.hasAttribute('data-wp-empty') ? 'empty' : 'none';
+      result.push({ tag, w: Math.round(box.width), h: Math.round(box.height), marker });
+      app.Nodes.remove(el.dataset.wpId!);
+    }
+    return result;
+  });
+
+  // input 这类本来就有固有尺寸的可以没有占位标记，但必须有实际大小；其余都要有标记
+  const SIZED = new Set(['input']);
+  for (const item of tags) {
+    if (!SIZED.has(item.tag)) expect(item.marker, `${item.tag} 应该有占位标记`).not.toBe('none');
+    expect(item.h, `${item.tag} 高度为 0`).toBeGreaterThan(8);
+    expect(item.w, `${item.tag} 宽度为 0`).toBeGreaterThan(8);
+  }
+});
+
+test('空 <p> 也能点中并选中', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => (window as any).__wpEditor.runCommand('elements:insert', { tag: 'p' }));
+  const p = page.locator('#wp-canvas .wp-page > p[data-wp-empty]');
+  await expect(p).toHaveCount(1);
+  await p.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__wpEditor.Selection.get()))
+    .not.toBeNull();
+});

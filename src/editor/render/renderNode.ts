@@ -98,7 +98,10 @@ function renderImage(node: ElementNode, ctx: RenderContext, classAttr: string, i
       ? ` width="${asset.width}" height="${asset.height}"`
       : '';
   const referrer = useRemote ? ' referrerpolicy="no-referrer"' : '';
-  return `<img${classAttr}${idAttr} src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${sizeAttrs}${referrer}${attrsToHtml(
+  // 还没选图（src 为空）：编辑态给个方块占位，否则 0×0 完全点不到。
+  // 只针对空 src——有图的 img 本来就 `:empty`，不能一律撑尺寸。
+  const emptyAttr = ctx.mode === 'editor' && !src ? ' data-wp-empty="1"' : '';
+  return `<img${classAttr}${idAttr}${emptyAttr} src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${sizeAttrs}${referrer}${attrsToHtml(
     Object.fromEntries(Object.entries(node.attrs).filter(([k]) => !['src', 'alt', 'width', 'height'].includes(k)))
   )}>`;
 }
@@ -172,7 +175,10 @@ export function renderNode(node: Node, ctx: RenderContext): string {
       : attrsSource
   );
 
-  if (VOID_TAGS.has(tag)) return `<${tag}${classAttr}${idAttr}${layerExportAttr}${motionAttr}${attrs}>`;
+  if (VOID_TAGS.has(tag)) {
+    const voidAttr = ctx.mode === 'editor' && needsEmptyBox(tag) ? ' data-wp-empty="1"' : '';
+    return `<${tag}${classAttr}${idAttr}${voidAttr}${layerExportAttr}${motionAttr}${attrs}>`;
+  }
 
   // 惰性子树：rawHtml 原样输出（未编辑过）
   const inner = node.children === null ? (node.rawHtml ?? '') : node.children.map((child) => renderNode(child, ctx)).join('');
@@ -186,14 +192,44 @@ export function renderNode(node: Node, ctx: RenderContext): string {
   // data-wp-nav 占位：导航是唯一真源，每次渲染按当前导航项填充；另存为片段时保留空占位
   const innerNav = navVariant && !keepNav ? navHtml(navVariant, ctx.nav) : '';
 
-  // 空容器占位：可接收子节点的元素在编辑态挂 `data-wp-drop`，画布 CSS 用
-  // `[data-wp-drop]:empty` 给它最小高度和虚线提示——空节点零高度，既看不见也放不进东西。
-  // 有子节点（inner/innerNav/slotHtml 任一非空）时 `:empty` 自然失效，不用额外判断；
-  // 只是编辑期装饰：不进模型、不进导出。
-  const dropAttr =
-    ctx.mode === 'editor' && registry.can(node, 'droppable') ? ' data-wp-drop="1"' : '';
+  // 空节点占位（只在编辑态，纯装饰：不进模型、不进导出）。空节点零高度既看不见也点不到，
+  // 分两档挂标记，具体表现交给 canvas.css：
+  // - `data-wp-drop`：能接收子节点的容器 → 最小高度 + 虚线 + 「拖内容到这里」
+  // - `data-wp-empty`：其余元素（p / h1 / a / span / img …）→ 只撑出可点的一小块，
+  //   否则插个空 <p>、空 <a> 在画布上完全找不到，更别说拖或双击
+  // 有子节点（inner/innerNav/slotHtml 任一非空）时 `:empty` 自然失效，不用额外判断。
+  const droppable = registry.can(node, 'droppable');
+  const emptyAttr =
+    ctx.mode === 'editor' ? (droppable ? ' data-wp-drop="1"' : needsEmptyBox(tag) ? ' data-wp-empty="1"' : '') : '';
 
-  return `<${tag}${classAttr}${idAttr}${dropAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
+  return `<${tag}${classAttr}${idAttr}${emptyAttr}${layerExportAttr}${motionAttr}${attrs}>${innerNav}${inner}${slotHtml}</${tag}>`;
+}
+
+/**
+ * 这些标签自己有固有尺寸或本来就是交互控件，撑高度反而会改外观：
+ * 表单控件（input / textarea / select）、媒体（video / audio / iframe / canvas）、
+ * 分隔线与换行。其余空元素（含空 button）都值得给一块可点的占位。
+ */
+const SIZED_TAGS = new Set([
+  'input',
+  'textarea',
+  'select',
+  'option',
+  'br',
+  'hr',
+  'video',
+  'audio',
+  'iframe',
+  'canvas',
+  'source',
+  'track',
+  'template',
+  'script',
+  'style'
+]);
+
+function needsEmptyBox(tag: string): boolean {
+  return !SIZED_TAGS.has(tag.toLowerCase());
 }
 
 /** 收集树中所有类名（供画布 Tailwind 运行时按需生成） */
