@@ -88,12 +88,13 @@ export class I18n {
       // 命名空间键（header.undo / section.nav）仍会告警，避免真的漏配。
       const namespaced = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$/.test(path);
       const looksLikeRawText = /[\u4e00-\u9fa5]/.test(path) || !path.includes('.');
-      if (looksLikeRawText && !namespaced) return path;
+      // 兜底键也要插值：`t('共 {count} 项', { count: 3 })` 不能把占位符漏到界面上
+      if (looksLikeRawText && !namespaced) return interpolate(path, params);
       if (!this.missing.has(path)) {
         this.missing.add(path);
         console.warn(`[webpager] 缺少文案：${path}（${this.locale}）`);
       }
-      return path;
+      return interpolate(path, params);
     }
     return interpolate(hit, params);
   }

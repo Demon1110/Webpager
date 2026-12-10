@@ -31,6 +31,12 @@ describe('I18n 内核', () => {
     expect(i18n.t('msg', { count: 3 })).toBe('共 3 项，{other}');
   });
 
+  it('缺文案时兜底返回键本身，也要完成插值', () => {
+    const i18n = new I18n();
+    expect(i18n.t('本页签由插件 {name} 提供', { name: 'notes' })).toBe('本页签由插件 notes 提供');
+    expect(i18n.t('unknown.key {name}', { name: 'x' })).toBe('unknown.key x');
+  });
+
   it('addMessages 深合并：覆盖同名键、保留兄弟键', () => {
     const i18n = new I18n({ messages: { 'zh-CN': { a: { b: '旧', c: '留' } } } });
     i18n.addMessages('zh-CN', { a: { b: '新' } });
