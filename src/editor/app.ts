@@ -117,6 +117,7 @@ import { StyleSetPanelView, type StyleSetPanelHost, type StyleScope } from './ui
 import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
 import { PagesLayerPanelView } from './ui/pagesLayerPanel';
 import { LibraryRailView } from './ui/libraryRail';
+import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
 import { openPasteDialog } from './ui/pasteDialog';
 import { panelSectionHtml } from './ui/panelSection';
 import { openSaveFragmentDialog } from './ui/saveFragmentDialog';
@@ -137,31 +138,6 @@ function hasTailwindClasses(project: Project): boolean {
     return false;
   };
   return project.pages.some((page) => visit(page.root));
-}
-
-/**
- * 画布尺寸档：`auto` 自适应 + 设备管理器里的每一档。
- * 不再写死 375/768/1024/1280 —— 宿主 / 插件注册的设备会自动出现在顶栏。
- */
-interface ViewportPreset {
-  id: string;
-  label: string;
-  icon?: string;
-  width: number;
-  height?: number;
-}
-
-function viewportPresets(table: DeviceBreakpoint[]): ViewportPreset[] {
-  return [
-    { id: 'auto', label: '自适应', width: 0 },
-    ...table.map((device) => ({
-      id: device.id,
-      label: device.label ?? '',
-      icon: device.icon,
-      width: device.width,
-      height: device.height && device.height > 0 ? device.height : undefined
-    }))
-  ];
 }
 
 /** 提交选项：合并窗口、静默（不进撤销栈） */
@@ -1761,44 +1737,22 @@ export class EditorApp {
 
   // ---------- 外壳 ----------
 
+  /** 外壳骨架见 `ui/shellHtml.ts`：这里只把「洞」填上，结构改动要去那边 */
   private shell(): string {
-    return `
-    ${this.header.html()}
-
-    <aside class="wp-rail">
-      <nav class="wp-rail-tabs" id="wp-rail-tabs" role="tablist" aria-orientation="vertical" aria-label="${escapeAttr(
-        this.t('rail.panelsAria')
-      )}"></nav>
-      <div class="wp-rail-main">
-        <h2 class="wp-rail-title"><span id="wp-panel-title">${escapeHtml(this.t('rail.title'))}</span> <span class="wp-rail-hint" id="wp-frag-count"></span></h2>
-        <input id="wp-search" class="wp-search" type="search" placeholder="${this.t('rail.searchPlaceholder')}" aria-label="${this.t('rail.search')}">
-        <button class="wp-btn wp-btn--ghost wp-rail-add" type="button" id="wp-rail-paste">＋ ${this.t('rail.paste')}</button>
-        <div id="wp-frag-list" class="wp-frag-list"></div>
-      </div>
-    </aside>
-
-    <main class="wp-stage">
-      ${layoutSplittersHtml(this.config.layout.resizable, (key) => this.t(key))}
-      <div class="wp-stage-bar">
-        <div class="wp-seg" id="wp-viewport-seg" role="group" aria-label="${escapeAttr(this.t('画布宽度'))}">
-          ${this.viewportPresetsHtml()}
-        </div>
-        <span class="wp-stage-bar-spacer"></span>
-        <span class="wp-chip" id="wp-canvas-meta">${this.t('节点数', { count: 0 })}</span>
-        <span class="wp-chip" id="wp-class-meta">${this.t('类名数', { count: 0 })}</span>
-        ${this.header.actionsHtml()}
-      </div>
-      <div class="wp-stage-scroll">
-        <div class="wp-canvas-frame" id="wp-canvas-frame">
-          <div class="wp-canvas wp-page" id="wp-canvas"></div>
-        </div>
-      </div>
-    </main>
-
-    <aside class="wp-inspector" id="wp-inspector"></aside>
-    <input id="wp-file-json" type="file" accept=".json,application/json" hidden>
-    <input id="wp-file-image" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
-    <input id="wp-file-asset" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" multiple hidden>`;
+    return shellHtml({
+      headerHtml: this.header.html(),
+      panelsAriaLabel: this.t('rail.panelsAria'),
+      railTitle: this.t('rail.title'),
+      searchPlaceholder: this.t('rail.searchPlaceholder'),
+      searchAriaLabel: this.t('rail.search'),
+      pasteLabel: this.t('rail.paste'),
+      viewportHtml: this.viewportPresetsHtml(),
+      splittersHtml: layoutSplittersHtml(this.config.layout.resizable, (key) => this.t(key)),
+      canvasAriaLabel: this.t('画布宽度'),
+      nodeCountLabel: this.t('节点数', { count: 0 }),
+      classCountLabel: this.t('类名数', { count: 0 }),
+      headerActionsHtml: this.header.actionsHtml()
+    });
   }
 
   private bindChrome(): void {
@@ -2617,19 +2571,9 @@ export class EditorApp {
     this.canvasView.applyBreakpoint();
   }
 
-  /** 顶栏尺寸分段控件：自适应 + 设备管理器里的每一档（宽度 / 高度 / 图标都来自设备） */
+  /** 顶栏尺寸分段控件：模板与档位映射都在 `ui/shellHtml.ts` */
   private viewportPresetsHtml(): string {
-    return viewportPresets(this.deviceTable.getAll())
-      .map((preset) => {
-        const label = preset.label.trim();
-        const icon = preset.icon?.trim() ?? '';
-        const size = preset.width > 0 ? (preset.height ? `${preset.width}×${preset.height}` : `${preset.width}px`) : '';
-        const hint = [label, size].filter(Boolean).join(' · ') || preset.id;
-        const cls = icon ? 'wp-seg-icon' : '';
-        const pressed = preset.id === this.viewportId;
-        return `<button type="button" data-viewport="${escapeAttr(preset.id)}" class="${cls}" title="${escapeAttr(hint)}" aria-label="${escapeAttr(hint)}" aria-pressed="${pressed}">${icon || escapeHtml(label || preset.id)}</button>`;
-      })
-      .join('');
+    return viewportSegHtml(viewportPresets(this.deviceTable.getAll()), this.viewportId);
   }
 
   /** 绑定尺寸按钮（顶栏重建后要重新绑） */

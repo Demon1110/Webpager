@@ -191,8 +191,10 @@ describe('文件体积预算', () => {
     // viewportId / activePanel 也换成状态树访问器（+12 门面）。
     // 第五轮（状态唯一化 + 监听生命周期）：selectedPageId / revealedId / runtimeMode / previewDark
     // 四组访问器 +46，全局监听成对登记 teardown +4；换来「9 个状态键都是唯一数据源」与
-    // 「销毁后 window 监听不再钉住实例」。基线 5370 → 4244，仍降 21%。
-    'editor/app.ts': 4244,
+    // 「销毁后 window 监听不再钉住实例」。
+    // 第六轮：外壳骨架 + 档位分段控件 + 档位映射搬进 ui/shellHtml.ts（140 行）－56。
+    // 基线 5370 → 4188，累计 −22.0%。
+    'editor/app.ts': 4188,
     // P12 分层后这行只剩「索引」：12 条 @import + 一条层顺序语句。
     // 原先 3320 行的正文已按功能区切进 styles/ 下 11 个分片，故大幅下调。
     'editor/styles/editor.css': 40,
