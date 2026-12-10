@@ -5,13 +5,12 @@
 import { BlockFacade } from './api/blocks';
 import { CanvasManager } from './api/canvas';
 import { CommandFacade } from './api/commands';
-import type { BlocksApi, CanvasApi, CommandsApi, DevicesApi, ModalApi, NodesApi } from './api/contracts';
-import { createReadonlyApi, type ReadonlyApi, type ViewMode } from './api/readonlyApi';
-import type { ProjectApi, SelectionApi, StylesApi, ThemeApi, TraitsApi, UndoApi, UndoState } from './api/contracts';
+import type { BlocksApi, CanvasApi, CommandsApi, DevicesApi, ModalApi, NodesApi, ProjectApi, SelectionApi, StylesApi, ThemeApi, TraitsApi, UndoApi, UndoState } from './api/contracts';
 import { DeviceFacade } from './api/devices';
 import { ModalManager } from './api/modal';
 import { NodeManager } from './api/nodes';
 import { ProjectManager } from './api/project';
+import { createReadonlyApi, type ReadonlyApi, type ViewMode } from './api/readonlyApi';
 import { SelectionManager } from './api/selection';
 import { StyleRuleManager } from './api/styles';
 import { ThemeManager } from './api/theme';
@@ -24,24 +23,24 @@ import { CanvasSpotRegistry, type SpotReason } from './canvas/spots';
 import type { CrdtSync } from './collab/bridge';
 import type { PresenceChannel } from './collab/presence';
 import { applyCommand, type Command, type Patch } from './commands/patch';
+import { registerBuiltinEffects as registerBuiltinEffectsInto } from './core/builtinEffects';
+import { ChangeChannel } from './core/changeChannel';
 import { ChangeCoalescer, type CoalescedChange } from './core/changes';
 import { CommandRegistry } from './core/commands';
+import { resolveEditorConfig, type EditorConfig, type ResolvedEditorConfig } from './core/config';
 import { Container } from './core/container';
 import { bootstrapServices, TOKENS, type EditorState } from './core/editorServices';
-import type { Store } from './core/store';
-import { resolveEditorConfig, type EditorConfig, type ResolvedEditorConfig } from './core/config';
-import { registerBuiltinEffects as registerBuiltinEffectsInto } from './core/builtinEffects';
 import { EffectPipeline, type CommitMeta, type Granularity } from './core/effects';
-import { ChangeChannel } from './core/changeChannel';
 import { EventBus } from './core/events';
-import { RenderBatch } from './core/renderBatch';
 import { applyHistoryEntry, HistoryStack, type HistoryEntry } from './core/history';
 import { I18n } from './core/i18n';
 import { KeymapRegistry } from './core/keymaps';
 import { Lifecycle, type LifecycleStage } from './core/lifecycle';
 import { ModeMachine, type EditorMode } from './core/mode';
 import { PluginManager, type PluginHistory, type PluginRecord } from './core/plugins';
+import { RenderBatch } from './core/renderBatch';
 import { SlotRegistry, type SlotContext, type SlotItem } from './core/slots';
+import type { Store } from './core/store';
 import type { SyncBridge } from './core/sync';
 import { DragController, type DragPayload } from './dnd/dragController';
 import { bindCanvasDragSource } from './dnd/dragSource';
@@ -56,11 +55,11 @@ import { BlockManager, type BlockCategory, type LibraryItemInput } from './fragm
 import { allFragments, fragmentIds, fragmentsCss, getFragment, setCustomFragments } from './fragments/registry';
 import { collectFingerprint, driftRows, type FingerprintEntry } from './geometry/fingerprint';
 import { DEFAULT_MESSAGES } from './i18n/messages';
-import { collectAssetUsage, resolveImageTarget } from './model/imageTarget';
 import { AssetManager } from './model/assets';
 import { createComponentRegistry, type ComponentCapabilities, type ComponentTypeDefinition } from './model/components';
 import { componentBlocks, registerDefaultComponents } from './model/defaultComponents';
 import { DeviceManager, type DeviceBreakpoint } from './model/devices';
+import { collectAssetUsage, resolveImageTarget } from './model/imageTarget';
 import { PageManager } from './model/pages';
 import {
     bumpSanitizeStats,
@@ -99,40 +98,40 @@ import { registerBuiltinControls, StyleControlRegistry, type StyleControl } from
 import { registerCssFields, registerCssGroup, type CssField } from './style/cssProps';
 import { baseCss, buildBaseCss, preflightLayer } from './styles/base';
 import { generateUtilityCss, mountTailwindRuntime, type TailwindRuntimeHandle } from './tailwind/runtime';
+import { bindSelectionA11y } from './ui/announcer';
 import { bindAssetUrlIntake } from './ui/assetIntake';
 import { CanvasView, type CanvasPayload } from './ui/canvas';
+import { resolveCanvasClick } from './ui/canvasClick';
+import { createCollabLayer, type CollabLayer } from './ui/collabLayer';
+import { FileIntakeView } from './ui/fileIntakes';
+import { FloatBarView } from './ui/floatBar';
 import { HEADER_ACTION_IDS, HeaderView, type HeaderActionId } from './ui/header';
+import { imagePickerHtml } from './ui/imagePicker';
 import { bindInlineText } from './ui/inlineText';
 import { attrsHtml, bindAttrs, type AttrsHost } from './ui/inspector-sections/attrs';
 import { createAttrsHost } from './ui/inspector-sections/attrsWrite';
 import { bindClasses, classesHtml, type ClassesHost } from './ui/inspector-sections/classes';
 import { bindCssPanel, cssPanelHtml, type CssHost } from './ui/inspector-sections/css';
 import { bindText, canStartText, soleTextChild, textHtml, type TextHost } from './ui/inspector-sections/text';
-import { imagePickerHtml } from './ui/imagePicker';
-import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
-import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
-import { bindSelectionA11y } from './ui/announcer';
-import { showDrawer, showToast } from './ui/overlays';
-import { createCollabLayer, type CollabLayer } from './ui/collabLayer';
-import { PagesView } from './ui/pages';
-import { PanelManager, type PanelButton, type RailPanel, type RailPanelInput } from './ui/panels';
-import { RailView } from './ui/rail';
-import { sitePanelHtml } from './ui/sitePanel';
-import { createSiteThemeDrawer, siteThemeSummaryHtml, type SiteThemeDrawer } from './ui/siteTheme';
-import { ThemePanelView } from './ui/themePanel';
-import { StyleSetPanelView, type StyleSetPanelHost, type StyleScope } from './ui/styleSetPanel';
-import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
-import { PagesPanelView } from './ui/pagesPanel';
-import { resolveCanvasClick } from './ui/canvasClick';
-import { LibraryRailView } from './ui/libraryRail';
-import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
-import { openPasteDialog } from './ui/pasteDialog';
-import { panelSectionHtml } from './ui/panelSection';
-import { openSaveFragmentDialog } from './ui/saveFragmentDialog';
-import { FileIntakeView } from './ui/fileIntakes';
-import { FloatBarView } from './ui/floatBar';
 import { InspectorFieldsView } from './ui/inspectorFields';
 import { InspectorShell } from './ui/inspectorShell';
+import { initLayout, layoutSplittersHtml, mountLayoutResizers } from './ui/layoutResizer';
+import { LibraryRailView } from './ui/libraryRail';
+import { applyModeChrome, clearModeChrome } from './ui/modeChrome';
+import { showDrawer, showToast } from './ui/overlays';
+import { PageDrawerView, type PageDrawerHost } from './ui/pageDrawer';
+import { PagesView } from './ui/pages';
+import { PagesPanelView } from './ui/pagesPanel';
+import { PanelManager, type PanelButton, type RailPanel, type RailPanelInput } from './ui/panels';
+import { panelSectionHtml } from './ui/panelSection';
+import { openPasteDialog } from './ui/pasteDialog';
+import { RailView } from './ui/rail';
+import { openSaveFragmentDialog } from './ui/saveFragmentDialog';
+import { shellHtml, viewportPresets, viewportSegHtml } from './ui/shellHtml';
+import { sitePanelHtml } from './ui/sitePanel';
+import { createSiteThemeDrawer, siteThemeSummaryHtml, type SiteThemeDrawer } from './ui/siteTheme';
+import { StyleSetPanelView, type StyleScope, type StyleSetPanelHost } from './ui/styleSetPanel';
+import { ThemePanelView } from './ui/themePanel';
 import { escapeAttr, escapeHtml } from './util/escape';
 import { normalizePath, validate } from './validate/validators';
 
@@ -3771,19 +3770,11 @@ export class EditorApp {
 
   /**
    * 同级上移 / 下移一档（快捷键与悬浮菜单共用）。
-   * 图层插件自己走 `ui/layerDrag.ts`，这里只留命令侧这一小段：到头不动、不产生空提交。
+   * 算法在 `ui/layerDrag.ts`，端口适配在 `ui/layerOrder.ts`——和图层插件是同一份实现，
+   * 到头不动、同父下移 −1、落回原位不提交都不会两边各写一套。
    */
   private nudge(nodeId: string, delta: number): void {
-    const location = this.locationOf(nodeId);
-    const parent = location ? this.nodeOf(location.parentId) : null;
-    if (!location || !parent || parent.kind !== 'element') return;
-    const siblings = location.slot ? parent.slots?.[location.slot] ?? [] : parent.children ?? [];
-    const next = location.index + delta;
-    if (next < 0 || next >= siblings.length) return;
-    const parentPath = this.pathOf(location.parentId);
-    if (!parentPath) return;
-    // 往下移时元素先被摘走，落点写成「第 next+1 个之前」（口径同 drop）
-    this.drop({ kind: 'node', nodeId }, { parentPath, index: delta > 0 ? next + 1 : next, slot: location.slot });
+    nudgeLayer(createLayerOrderPort(this), nodeId, delta);
   }
 
   private parentOf(nodeId: string): ElementNode | null {

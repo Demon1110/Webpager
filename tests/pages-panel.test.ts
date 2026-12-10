@@ -1,5 +1,5 @@
 /**
- * 左栏「页面与图层」：页面列表、页面设置、HTML 结构树与画布选中联动。
+ * 左栏「页面」：页面列表、页面设置、HTML 结构树与画布选中联动。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { EditorApp } from '../src/editor/app';

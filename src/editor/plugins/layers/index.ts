@@ -1,7 +1,7 @@
 /**
  * 图层插件：检查器里的「图层」页签，页面结构的树形视图。
  *
- * 从内置的左栏「页面与图层」面板搬过来，**唯一的展示入口就是这里**：
+ * 从内置的左栏「页面」面板搬过来，**唯一的展示入口就是这里**：
  *
  * 1. **视图是纯函数**（`tree.ts`），排序算法复用 `ui/layerDrag.ts`，插件自己不写模型；
  * 2. **写模型只走公开 API**（`moveNodeTo` / `canContain`），所以插件能被关掉，
@@ -18,7 +18,7 @@
 import type { EditorApp } from '../../app';
 import { definePlugin } from '../../core/plugins';
 import { bindLayerDrag, nudgeLayer, resolveLayerDrop, type LayerOrderPort } from '../../ui/layerDrag';
-import { createLayerPort } from './port';
+import { createLayerOrderPort } from '../../ui/layerOrder';
 import { layerTreeHtml } from './tree';
 
 export interface LayersPluginOptions {
@@ -40,7 +40,7 @@ export const layersPlugin = definePlugin<EditorApp, LayersPluginOptions>({
   },
   init(editor, options) {
     const collapsed = new Set<string>();
-    const port = createLayerPort(editor);
+    const port = createLayerOrderPort(editor);
     const disposes: Array<() => void> = [];
 
     // 检查器的正文自己有内边距，树再按左栏那套缩进就双重留白

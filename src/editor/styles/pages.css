@@ -4,7 +4,7 @@
    源码里不带层顺序语句：同一份声明写 12 遍既没用又占字节，产物里由 build-lib 补上。 */
 
 @layer wp.pages {
-  /* ---------- 左栏：页面与图层（GrapesJS Pages & Layers 风格） ---------- */
+  /* ---------- 左栏：页面（GrapesJS Pages & Layers 风格） ---------- */
   .wp-pages-panel,
   .wp-site-panel {
     display: flex;

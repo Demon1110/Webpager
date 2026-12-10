@@ -52,6 +52,6 @@ export function sitePanelHtml({ t, name, site, themeHtml, navHtml, stylesHtml }:
       </section>
       ${navHtml}
       ${stylesHtml}
-      <span class="wp-empty-hint wp-site-foot">${t('站点导航与全局规则跨页共享；单页规则仍在「页面与图层」。')}</span>
+      <span class="wp-empty-hint wp-site-foot">${t('站点导航与全局规则跨页共享；单页规则仍在「页面」。')}</span>
     </div>`;
 }
