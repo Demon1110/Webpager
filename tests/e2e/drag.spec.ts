@@ -135,6 +135,54 @@ test.describe('画布拖拽', () => {
     expect(order.indexOf(sectionId)).toBe(1);
   });
 
+  test('把最后一块拖到第一块的上四分之一：落在页面根第一位，不塞进第一块里面', async ({ page }) => {
+    await page.evaluate(() => {
+      const app = (window as any).__wpEditor;
+      app.runCommand('fragment:insert', { fragmentId: 'hero-banner' });
+      app.runCommand('fragment:insert', { fragmentId: 'text-block' });
+      app.runCommand('fragment:insert', { fragmentId: 'site-header' });
+    });
+    await expect.poll(() => rootChildIds(page)).toHaveLength(3);
+    await page.waitForSelector('#wp-canvas header');
+    const [first, , last] = await rootChildIds(page);
+    const firstBox = await boxOf(page, first!);
+    const lastBox = await boxOf(page, last!);
+
+    // 落点在第一块的 1/4 高度处（离顶边远大于 40px）：仍然是「插到它前面」
+    await drag(
+      page,
+      { x: lastBox.x + lastBox.width / 2, y: lastBox.y + lastBox.height / 2 },
+      { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height * 0.25 }
+    );
+
+    const ids = await rootChildIds(page);
+    expect(ids).toEqual([last, first, ids[2]]);
+    // 还在页面根上，没有被塞进第一块内部
+    expect(await page.evaluate((id) => !!document.querySelector(`.wp-page > [data-wp-id="${id}"]`), last!)).toBe(true);
+  });
+
+  test('反向：把第一块拖到最后一块的下四分之一，落在页面根最后一位', async ({ page }) => {
+    await page.evaluate(() => {
+      const app = (window as any).__wpEditor;
+      app.runCommand('fragment:insert', { fragmentId: 'site-header' });
+      app.runCommand('fragment:insert', { fragmentId: 'text-block' });
+      app.runCommand('fragment:insert', { fragmentId: 'hero-banner' });
+    });
+    await expect.poll(() => rootChildIds(page)).toHaveLength(3);
+    await page.waitForSelector('#wp-canvas .wp-page');
+    const [first, second, last] = await rootChildIds(page);
+    const firstBox = await boxOf(page, first!);
+    const lastBox = await boxOf(page, last!);
+
+    await drag(
+      page,
+      { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height / 2 },
+      { x: lastBox.x + lastBox.width / 2, y: lastBox.y + lastBox.height * 0.75 }
+    );
+
+    expect(await rootChildIds(page)).toEqual([second, last, first]);
+  });
+
   test('Esc 取消：浮层收干净、模型不动；拖动中源节点有淡出标记', async ({ page }) => {
     await page.evaluate(() => {
       const app = (window as any).__wpEditor;

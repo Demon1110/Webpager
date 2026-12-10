@@ -69,13 +69,14 @@ describe('nearestGap', () => {
 });
 
 describe('edgeBand', () => {
-  it('大盒子的边缘带夹在 40px', () => {
+  it('大盒子的边缘带按 30% 算、最多 45%', () => {
     const big = box('a', 0, 0, 600, 600);
     expect(edgeBand(big, { x: 20, y: 20 }, 'y')).toBe('start');
     expect(edgeBand(big, { x: 20, y: 580 }, 'y')).toBe('end');
     expect(edgeBand(big, { x: 20, y: 300 }, 'y')).toBeNull();
-    // 300px 高的盒子 24% 是 72px，被夹到 40px：45px 处已经算「中间」
-    expect(edgeBand(box('a', 0, 0, 300, 300), { x: 0, y: 45 }, 'y')).toBeNull();
+    // 300px 高的盒子边缘带 90px：45px 处算「插到它前面」，中间仍留给「进容器」
+    expect(edgeBand(box('a', 0, 0, 300, 300), { x: 0, y: 45 }, 'y')).toBe('start');
+    expect(edgeBand(box('a', 0, 0, 300, 300), { x: 0, y: 150 }, 'y')).toBeNull();
   });
 
   it('小盒子的边缘带抬到 12px，中间仍留出「进容器」区间', () => {

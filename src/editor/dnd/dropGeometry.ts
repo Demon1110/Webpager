@@ -102,13 +102,14 @@ export function nearestGap(boxes: Box[], point: { x: number; y: number }, weight
  * 指针是否贴着某个盒子的「边缘带」。
  *
  * 用来区分「插到它旁边」和「放进它里面」：边缘带里算兄弟插入，
- * 中间才算进容器。带子按尺寸的 24% 算，夹在 12–40px 之间
- * （太小的元素全成了边缘，太大的元素边缘又太宽）。
+ * 中间才算进容器。带子按尺寸的 30% 算，下限 12px，上限 45%
+ * （小元素不至于全成了「进容器」，大区块也不至于只有 40px 的一条边：
+ * 那样想把最后一整段拖到最前面时，几乎总会落进它前面的区块里）。
  */
 export function edgeBand(box: Box, point: { x: number; y: number }, axis: Axis): 'start' | 'end' | null {
   const [lo, hi] = span(box, axis);
   const size = hi - lo;
-  const band = Math.min(Math.max(size * 0.24, 12), 40);
+  const band = Math.min(Math.max(size * 0.3, 12), size * 0.45);
   const at = axis === 'x' ? point.x : point.y;
   if (at <= lo + band) return 'start';
   if (at >= hi - band) return 'end';
