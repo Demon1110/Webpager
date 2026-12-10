@@ -222,9 +222,24 @@ export class FloatBarView extends View<void, FloatBarHost> {
     bar.hidden = false;
     const { offsetWidth: width, offsetHeight: height } = bar;
     const v = view ?? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const above = box.top - height - 6;
-    // 元素顶部滚出时吸附在可视区顶部，仍可点到；完全离开才隐藏
-    const top = clampInto(above >= v.top + 4 ? above : box.top + 4, v.top + 4, v.bottom - height - 4);
+    const gap = 6;
+    const above = box.top - height - gap;
+    // 顶部放不下就翻到元素下方：绝不能退回「压在元素身上」——
+    // 小的空按钮（48×26）被工具条盖住就再也双击不到，等于这个节点点不动。
+    // 量到的还是 0（刚从 hidden 切过来、样式没算完）时先按临时高度占位，下一帧再定一次。
+    if (height === 0) {
+      bar.style.top = `${Math.max(v.top + 4, above)}px`;
+      bar.style.left = `${clampInto(box.right - width, v.left + 8, v.right - width - 8)}px`;
+      requestAnimationFrame(() => this.position());
+      return;
+    }
+    const below = box.bottom + gap;
+    const top =
+      above >= v.top + 4
+        ? above
+        : below + height <= v.bottom - 4
+          ? below
+          : clampInto(above, v.top + 4, v.bottom - height - 4);
     const left = clampInto(box.right - width, v.left + 8, v.right - width - 8);
     bar.style.top = `${top}px`;
     bar.style.left = `${left}px`;
